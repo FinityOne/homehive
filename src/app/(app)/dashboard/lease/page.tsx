@@ -116,6 +116,27 @@ type Tenancy = {
   lineItems: { id: string; category: string; label: string; amount: number; notes: string | null }[]
   scheduled: Scheduled[]
   specials: Special[]
+  /**
+   * Part payments of rent, as `rent_installments` records them.
+   *
+   * A part paid month never settles, so it never reaches the receipt list
+   * built from the charge rows — these are the tenant's only record that the
+   * money arrived. `processing` ones are also the amount already on its way,
+   * which is held back from what they are asked for again.
+   */
+  installments?: Installment[]
+}
+
+type Installment = {
+  id: string
+  scheduled_payment_id: string
+  amount: number
+  processing_fee: number
+  method: string | null
+  /** 'paid' once the money landed; 'processing' while an ACH debit clears. */
+  status: string
+  /** The day it moved, `YYYY-MM-DD`, or null if nothing recorded one. */
+  date: string | null
 }
 
 const TABS = ['overview', 'payments', 'maintenance', 'lease'] as const
@@ -423,6 +444,27 @@ export default function MyLeasePage() {
         method: s.payment_method as SettledMethod | null,
         property, unit, note: s.notes, sortDate: s.paid_date,
       })),
+      // A part payment, as its own receipt.
+      //
+      // The rest of this list is built from charges that have settled, and a
+      // part paid month has not: it carries no `paid_date` and reads
+      // `partial`. So a tenant who sent $300 toward November would see their
+      // balance drop and have nothing at all to show for the money. Each
+      // instalment is its own line, dated and priced as it actually left their
+      // account, which is also what reconciles against their bank statement.
+      ...(t.installments ?? []).filter(i => i.status === 'paid').map((i): Receipt & { sortDate: string | null } => {
+        const charge = t.scheduled.find(s => s.id === i.scheduled_payment_id)
+        return {
+          id: `part-${i.id}`, kind: 'Rent',
+          label: charge
+            ? `Rent — ${fmtDate(charge.due_date)} · part payment`
+            : 'Rent — part payment',
+          amount: i.amount, lateFee: 0, processingFee: i.processing_fee,
+          date: i.date, status: 'paid',
+          method: (i.method as SettledMethod) ?? null,
+          property, unit, note: null, sortDate: i.date,
+        }
+      }),
       ...t.specials.filter(s => isSettled(s.status)).map((s): Receipt & { sortDate: string | null } => ({
         id: s.id, kind: s.category === 'security_deposit' ? 'Deposit' : 'Charge', label: s.label,
         amount: s.amount, lateFee: 0, processingFee: s.processing_fee,
@@ -438,6 +480,20 @@ export default function MyLeasePage() {
     () => Math.round(history.reduce((n, h) => n + h.amount, 0) * 100) / 100,
     [history],
   )
+
+  /**
+   * What is owed but not in this payment.
+   *
+   * Handed to the payment sheet so it can say what stays on the account. A
+   * tenant paying November's rent and leaving October's late fee is doing the
+   * thing this flow exists for — but "left for later" and "cancelled" are very
+   * different, and only the landlord can do the second one. A sheet that
+   * simply omitted the fee would quietly imply the wrong one.
+   */
+  const skippedFrom = (rows: Payable[]) => {
+    const inPayment = new Set(rows.map(r => `${r.kind}-${r.id}`))
+    return upToDate.filter(r => !inPayment.has(`${r.kind}-${r.id}`))
+  }
 
   const toggle = (r: Payable) => {
     const key = `${r.kind}-${r.id}`
@@ -679,10 +735,23 @@ export default function MyLeasePage() {
                         Pay everything · {fmtMoney(totalOwed)}
                       </button>
                     )}
+                    {owedSum.total > 0 && (
+                      <button
+                        className="tp-btn tp-btn-ghost"
+                        onClick={() => {
+                          setSelected(new Set(owed.map(x => `${x.kind}-${x.id}`)))
+                          setPaying(owed)
+                        }}
+                      >
+                        Pay rent only · {fmtMoney(owedSum.total)}
+                      </button>
+                    )}
                     <span className="tp-hint" style={{ flexBasis: '100%' }}>
-                      You can pay these on their own, one at a time from the Payments tab, or
-                      together with your rent. Questions about a fee? Contact your landlord — they
-                      can waive it.
+                      These are yours to pay whenever: on their own, one at a time from the
+                      Payments tab, or with your rent. Leaving a fee for later is fine and does not
+                      affect your rent — but it is not cancelled, and a fee on rent that is still
+                      unpaid keeps growing. Questions about one? Contact your landlord — they can
+                      waive it.
                     </span>
                   </div>
                 )}
@@ -889,6 +958,22 @@ export default function MyLeasePage() {
                 </span>
               </div>
               <div className="tp-card-bd">
+                {/* How this works, in one line.
+
+                    Every charge below is a separate obligation and can be paid
+                    on its own: the rent without the late fee, a fee on its own,
+                    one month and not another. Rent and utilities are the one
+                    thing that cannot be separated — the month is billed as a
+                    single figure, which is said here rather than left to be
+                    discovered in the sheet. */}
+                {(owed.length > 0 || lateFees.length > 0) && (
+                  <div className="tp-hint" style={{ marginBottom: 12 }}>
+                    Tick whatever you want to pay and choose the amount on the next step — you
+                    don&apos;t have to pay a late fee to pay your rent, and nothing you leave is
+                    cancelled. Rent and utilities are billed as one monthly figure, so they are
+                    always paid together.
+                  </div>
+                )}
                 {/* Fees first, individually tickable — "separate or all
                     together" is only true if a tenant can pick one. */}
                 {lateFees.map(r => {
@@ -942,6 +1027,21 @@ export default function MyLeasePage() {
                         {r.label}
                         {(r.lateFee ?? 0) > 0 && (
                           <em className="tl-lf"> + {fmtMoney(r.lateFee!)} late fee</em>
+                        )}
+                        {/* A month already part paid, by them or by a
+                            housemate. Without this the row reads as the whole
+                            rent gone unpaid, and a tenant who sent $300 last
+                            week has no idea where it went. */}
+                        {r.paidSoFar > 0 && (
+                          <em className="tp-row-sub">
+                            {fmtMoney(r.paidSoFar)} of {fmtMoney(r.chargeTotal)} already paid
+                          </em>
+                        )}
+                        {r.clearing > 0 && (
+                          <em className="tp-row-sub">
+                            {fmtMoney(r.clearing)} sent and still clearing — you won&apos;t be
+                            asked for it again
+                          </em>
                         )}
                       </span>
                       <span className="tp-row-amt tp-money">{fmtMoney(r.amount + (r.lateFee ?? 0))}</span>
@@ -1203,6 +1303,7 @@ export default function MyLeasePage() {
       {paying && (
         <PayRentModal
           payables={paying}
+          skipped={skippedFrom(paying)}
           authToken={token}
           onClose={() => setPaying(null)}
           onPaid={(_m, ach) => {

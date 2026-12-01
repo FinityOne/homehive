@@ -45,6 +45,17 @@ import StripeModeBanner from '@/components/StripeModeBanner'
 const PUBLISHABLE = stripePublishableKey()
 const stripePromise = PUBLISHABLE ? loadStripe(PUBLISHABLE) : null
 
+const round2 = (n: number) => Math.round(n * 100) / 100
+
+/**
+ * The smallest part payment the server will take.
+ *
+ * Below a dollar the surcharge *is* the payment, and a 50-cent charge is under
+ * Stripe own floor anyway. Matches MIN_PART in POST /api/tenant/pay so the
+ * sheet never offers something the server will refuse.
+ */
+const MIN_PART = 1
+
 /** Stripe's own inputs, in the portal's language rather than Stripe's. */
 const APPEARANCE = {
   theme: 'stripe' as const,
@@ -82,6 +93,20 @@ export type Payable = {
   rentSettled?: boolean
   /** How many days past due, for the row's own explanation. */
   daysLate?: number
+  /**
+   * May this be part paid?
+   *
+   * Rent and late fees keep a running paid-to-date, so a remainder has
+   * somewhere to live. A one-off charge does not, so it is paid in one go and
+   * the sheet says so rather than offering a box that would be refused.
+   */
+  splittable?: boolean
+  /** The charge in full, for "of $795.00". */
+  chargeTotal?: number
+  /** Already paid toward it and landed. */
+  paidSoFar?: number
+  /** Already sent toward it and still clearing — never asked for twice. */
+  clearing?: number
 }
 
 /**
@@ -103,7 +128,9 @@ type ServerQuote = {
   fee: number
   total: number
   ratePct: number
-  items: { id: string; label: string; amount: number; kind: string }[]
+  items: { id: string; label: string; amount: number; kind: string; outstanding?: number }[]
+  /** Anything asked for that could not be charged, in words for the tenant. */
+  skipped: string[]
 }
 
 const METHODS: { id: PayMethod; icon: 'bank' | 'creditCard'; name: string; blurb: string }[] = [
@@ -122,9 +149,17 @@ const METHODS: { id: PayMethod; icon: 'bank' | 'creditCard'; name: string; blurb
 ]
 
 export default function PayRentModal({
-  payables, authToken, onClose, onPaid,
+  payables, skipped = [], authToken, onClose, onPaid,
 }: {
   payables: Payable[]
+  /**
+   * What the tenant owes but chose *not* to pay now.
+   *
+   * Shown as a plain statement of what stays on the account. Skipping a late
+   * fee is allowed and is the point of this flow — but it is not a waiver, and
+   * a sheet that simply omitted the fee would imply it had gone away.
+   */
+  skipped?: Payable[]
   authToken: string | null
   onClose: () => void
   onPaid: (method: PayMethod, ach: boolean) => void
@@ -138,13 +173,48 @@ export default function PayRentModal({
   /** True from `confirmPayment` until it resolves: the sheet locks shut. */
   const [charging, setCharging] = useState(false)
 
-  const rent = payables.reduce((s, p) => s + p.amount, 0)
-  const lateFees = Math.round(payables.reduce((s, p) => s + (p.lateFee ?? 0), 0) * 100) / 100
-  const feeOnly = payables.filter(p => p.kind === 'late_fee')
+  /**
+   * How much of each charge the tenant is sending, keyed `kind-id`.
+   *
+   * Absent means "all of it", which is what every row starts as. A charge is
+   * only ever in here because the tenant typed a smaller figure into it — the
+   * credit-card habit of paying what you can toward a balance rather than the
+   * statement in full. The server clamps whatever arrives to what is actually
+   * outstanding, so a stale page can only ever pay less than it quoted, never
+   * more.
+   */
+  const [partials, setPartials] = useState<Record<string, string>>({})
+
+  const keyOf = (p: Payable) => `${p.kind}-${p.id}`
+  /** What a row is worth in full — rent, charge, or the fee on a fee row. */
+  const fullOf = (p: Payable) => round2(p.kind === 'late_fee' ? (p.lateFee ?? 0) : p.amount)
+  /** What the tenant has chosen to send on this row, held inside its balance. */
+  const payingOn = (p: Payable) => {
+    const typed = partials[keyOf(p)]
+    if (typed === undefined) return fullOf(p)
+    const n = Number(typed)
+    if (!Number.isFinite(n) || n <= 0) return 0
+    return Math.min(round2(n), fullOf(p))
+  }
+  const isPart = (p: Payable) => payingOn(p) > 0 && payingOn(p) < fullOf(p)
+
+  /** A row with a box the tenant has emptied or typed nonsense into. */
+  const unpriced = payables.filter(p => payingOn(p) <= 0)
+  /** Below this the surcharge is most of the payment — the server refuses it. */
+  const tooSmall = payables.filter(p => payingOn(p) > 0 && payingOn(p) < MIN_PART && isPart(p))
+
+  const rent = round2(payables.filter(p => p.kind !== 'late_fee').reduce((s, p) => s + payingOn(p), 0))
+  const lateFees = round2(payables.filter(p => p.kind === 'late_fee').reduce((s, p) => s + payingOn(p), 0))
   // The surcharge applies to everything being charged, late fees included —
   // the same base the server recomputes, so the two figures always agree.
-  const base = Math.round((rent + lateFees) * 100) / 100
+  const base = round2(rent + lateFees)
   const quote = computeFee(base, method)
+  /** What stays owed after this payment: what was skipped, plus every remainder. */
+  const leftOwing = round2(
+    skipped.reduce((s, p) => s + fullOf(p), 0)
+    + payables.reduce((s, p) => s + Math.max(0, fullOf(p) - payingOn(p)), 0),
+  )
+  const blocked = unpriced.length > 0 || tooSmall.length > 0 || base <= 0
   const achSaving = Math.round((quote.fee - computeFee(base, 'ach').fee) * 100) / 100
 
   /**
@@ -169,7 +239,7 @@ export default function PayRentModal({
         id: p.id,
         kind: p.kind as string,
         label: p.label,
-        amount: p.kind === 'late_fee' ? (p.lateFee ?? 0) : p.amount,
+        amount: payingOn(p),
         rentSettled: p.rentSettled === true,
       })))
 
@@ -181,11 +251,12 @@ export default function PayRentModal({
         'Content-Type': 'application/json',
         ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
       },
+      // The flexible form: every charge with the amount chosen for it. The
+      // server treats each amount as a request and holds it to the balance it
+      // can see, so this is a selection, never an instruction about money.
       body: JSON.stringify({
         method,
-        scheduledIds: payables.filter(p => p.kind === 'scheduled').map(p => p.id),
-        specialIds: payables.filter(p => p.kind === 'special').map(p => p.id),
-        lateFeeIds: feeOnly.map(p => p.id),
+        items: payables.map(p => ({ kind: p.kind, id: p.id, amount: payingOn(p) })),
       }),
     }).catch(() => null)
     const json = res ? await res.json().catch(() => ({})) : {}
@@ -199,6 +270,7 @@ export default function PayRentModal({
       total: Number(json.total ?? 0),
       ratePct: Number(json.ratePct ?? quote.ratePct),
       items: Array.isArray(json.items) ? json.items : [],
+      skipped: Array.isArray(json.skipped) ? json.skipped : [],
     })
     setClientSecret(json.clientSecret)
   }
@@ -216,12 +288,105 @@ export default function PayRentModal({
       {/* Impossible to mistake a sandbox run for a real one. */}
       <StripeModeBanner detail style={{ marginBottom: 16 }} />
 
-      {/* What's being paid. Once the server has priced it, these are its
-          lines — which also drops a charge that turned out to be settled
-          already. The amount is always the server's; the wording stays the
-          tenant's, matched by charge id rather than by label. */}
+      {/* What's being paid.
+
+          Before the server has priced it, every charge that can be part paid
+          carries its own amount box, because that is the whole point of this
+          sheet: rent, late fees and one-off charges are separate obligations,
+          and a tenant settles them the way they settle a credit card — some
+          now, some later, in whatever amounts they can manage. A flow that can
+          only say "everything owed" cannot express that, and the thing tenants
+          actually ask for is to pay the rent and leave the fee for later.
+
+          Once the server has priced it, these are its lines at its amounts —
+          which also drops a charge that turned out to be settled already. The
+          wording stays the tenant's, matched by charge id rather than label. */}
       <div className="pr-lines">
-        {lines.map(l => (
+        {!clientSecret ? payables.map(p => {
+          const key = keyOf(p)
+          const full = fullOf(p)
+          const paying = payingOn(p)
+          const typed = partials[key]
+          return (
+            <div key={key} className="pr-line pr-pick">
+              <div className="pr-pick-top">
+                <span className="pr-pick-label">
+                  {p.label}
+                  {p.kind === 'late_fee' && p.rentSettled && (
+                    <em className="pr-line-note">The rent for this month is already paid.</em>
+                  )}
+                  {/* Utilities are inside the rent figure by design: the month
+                      is billed as one obligation, so there is no version of
+                      this where they travel separately. Said out loud, because
+                      a tenant choosing amounts will wonder where they went. */}
+                  {p.kind === 'scheduled' && (
+                    <em className="pr-line-note">Rent and utilities for the month, billed together.</em>
+                  )}
+                  {(p.clearing ?? 0) > 0 && (
+                    <em className="pr-line-note">
+                      {fmtMoney(p.clearing!)} is already on its way and still clearing — you are
+                      not being asked for it again.
+                    </em>
+                  )}
+                </span>
+                {p.splittable ? (
+                  <span className="pr-amt">
+                    <span className="pr-amt-cur" aria-hidden="true">$</span>
+                    <input
+                      className="pr-amt-in tp-money"
+                      type="text"
+                      inputMode="decimal"
+                      aria-label={`Amount to pay toward ${p.label}`}
+                      value={typed ?? full.toFixed(2)}
+                      onChange={e => {
+                        const v = e.target.value.replace(/[^0-9.]/g, '')
+                        setPartials(prev => ({ ...prev, [key]: v }))
+                      }}
+                      onFocus={e => e.currentTarget.select()}
+                    />
+                  </span>
+                ) : (
+                  <span className="pr-line-amt tp-money">{fmtMoney(full)}</span>
+                )}
+              </div>
+              <div className="pr-pick-foot">
+                {p.splittable ? (
+                  <>
+                    <span className="pr-pick-of">
+                      of {fmtMoney(full)} owed
+                      {(p.paidSoFar ?? 0) > 0 && ` · ${fmtMoney(p.paidSoFar!)} paid so far`}
+                    </span>
+                    {paying <= 0 ? (
+                      <em className="pr-pick-bad">Enter an amount for this charge.</em>
+                    ) : paying < MIN_PART && isPart(p) ? (
+                      <em className="pr-pick-bad">Part payments start at {fmtMoney(MIN_PART)}.</em>
+                    ) : isPart(p) ? (
+                      <em className="pr-pick-part">
+                        {fmtMoney(round2(full - paying))} of it stays owed
+                        {p.kind === 'scheduled' ? ', and keeps running late' : ''}
+                      </em>
+                    ) : null}
+                    {typed !== undefined && paying !== full && (
+                      <button
+                        className="pr-pick-link"
+                        type="button"
+                        onClick={() => setPartials(prev => {
+                          const next = { ...prev }; delete next[key]; return next
+                        })}
+                      >
+                        Pay it in full
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <span className="pr-pick-of">
+                    This one is paid in full — it can&apos;t be split.
+                  </span>
+                )}
+              </div>
+            </div>
+          )
+        }) : lines.map(l => (
           <div key={`${l.kind}-${l.id}`} className="pr-line">
             <span>
               {l.label}
@@ -233,6 +398,26 @@ export default function PayRentModal({
           </div>
         ))}
       </div>
+
+      {/* What this payment deliberately leaves behind.
+
+          Stated plainly, because a charge that merely disappears from a sheet
+          reads as forgiven — and nothing here forgives anything. Only the
+          landlord can waive a fee, and an unpaid month keeps accruing one. */}
+      {!clientSecret && leftOwing > 0 && (
+        <div className="tp-note warn" role="status" style={{ marginBottom: 16 }}>
+          <strong>{fmtMoney(leftOwing)} will still be owed after this.</strong>{' '}
+          {skipped.length > 0
+            ? `You're leaving ${skipped.map(p => p.label.toLowerCase()).join(', ')} for later. That's allowed — nothing is cancelled, and a late fee on rent that is still unpaid keeps growing until the rent is paid.`
+            : 'Nothing is cancelled by paying part of it, and a late fee on rent that is still unpaid keeps growing until the rent is paid.'}
+        </div>
+      )}
+
+      {priced && priced.skipped.length > 0 && (
+        <div className="tp-note warn" role="status" style={{ marginBottom: 16 }}>
+          {priced.skipped.map((m, i) => <div key={i}>{m}</div>)}
+        </div>
+      )}
 
       {!clientSecret ? (
         <>
@@ -271,7 +456,13 @@ export default function PayRentModal({
             {/* A fee-only payment has no rent in it. Showing "Rent &
                 charges $0.00" above a late-fee line reads like an error. */}
             {rent > 0 && (
-              <div className="pr-tot"><span>Rent &amp; charges</span><span className="tp-money">{fmtMoney(rent)}</span></div>
+              <div className="pr-tot">
+                <span>
+                  Rent &amp; charges
+                  {payables.some(p => p.kind !== 'late_fee' && isPart(p)) && <em> · part payment</em>}
+                </span>
+                <span className="tp-money">{fmtMoney(rent)}</span>
+              </div>
             )}
             {lateFees > 0 && (
               <div className="pr-tot fee">
@@ -307,9 +498,13 @@ export default function PayRentModal({
           <button
             className="tp-btn tp-btn-primary full lg"
             onClick={start}
-            disabled={starting || !stripePromise}
+            disabled={starting || blocked || !stripePromise}
           >
-            {starting ? 'Preparing…' : `Continue · ${fmtMoney(quote.total)}`}
+            {starting
+              ? 'Preparing…'
+              : blocked
+                ? 'Check the amounts above'
+                : `Continue · ${fmtMoney(quote.total)}`}
           </button>
           <div className="tp-hint" style={{ marginTop: 10, textAlign: 'center' }}>
             Nothing is charged until you confirm on the next step.
@@ -464,6 +659,33 @@ const CSS = `
   .pr-line-amt { font-weight: 700; color: var(--ink); white-space: nowrap; }
   .pr-line-note { display: block; font-style: normal; font-size: 11.5px; color: var(--ink-4);
     margin-top: 3px; }
+
+  /* A charge the tenant is choosing an amount for. Two rows: the name and the
+     box, then the small print underneath — what is owed, what stays owed. */
+  .pr-pick { flex-direction: column; gap: 6px; }
+  .pr-pick-top { display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 12px; }
+  .pr-pick-label { flex: 1; min-width: 0; }
+  .pr-pick-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+    font-size: 11.5px; color: var(--ink-4); }
+  .pr-pick-of { font-size: 11.5px; color: var(--ink-4); }
+  .pr-pick-part { font-style: normal; color: var(--fee); font-weight: 600; }
+  .pr-pick-bad { font-style: normal; color: var(--owed); font-weight: 600; }
+  /* The only interactive thing in the row, so it wears the portal's own
+     action colour and nothing else in here does. */
+  .pr-pick-link { background: none; border: none; padding: 0; font: inherit; font-size: 11.5px;
+    font-weight: 600; color: var(--primary); cursor: pointer; text-decoration: underline; }
+  .pr-pick-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px;
+    border-radius: 3px; }
+
+  .pr-amt { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0;
+    background: var(--surface); border: 1.5px solid var(--line); border-radius: var(--r-sm);
+    padding: 5px 9px; }
+  .pr-amt:focus-within { border-color: var(--primary); }
+  .pr-amt-cur { font-size: 13px; font-weight: 700; color: var(--ink-3); }
+  .pr-amt-in { width: 74px; border: none; background: none; padding: 0; text-align: right;
+    font-family: inherit; font-size: 14px; font-weight: 700; color: var(--ink); }
+  .pr-amt-in:focus { outline: none; }
 
   .pr-sec { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px;
     color: var(--ink-4); margin-bottom: 9px; }

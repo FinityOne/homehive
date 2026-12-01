@@ -883,7 +883,13 @@ export async function getOverduePaymentCount(ownerId: string): Promise<number> {
     .from('scheduled_payments')
     .select('id', { count: 'exact', head: true })
     .in('plan_id', plans.map(p => p.id))
-    .eq('status', 'pending')
+    // 'partial' belongs here as much as 'pending' does: a month the tenant
+    // part paid is still a month with rent outstanding, and the whole point of
+    // the flexible payment flow is that a tenant may send $300 toward $795. A
+    // `pending`-only count made that month vanish from the landlord's overdue
+    // badge the moment any money arrived, which is the opposite of what
+    // happened.
+    .in('status', ['pending', 'partial'])
     .lt('due_date', today)
 
   return count ?? 0

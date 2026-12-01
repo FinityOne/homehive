@@ -341,7 +341,16 @@ export async function rowsForIntent(
   scheduledIds: string[],
   specialIds: string[],
   /** Fees collected on their own: the charge they sat on, and what was paid. */
-  lateFeeRows: { id: string; amount: number }[] = []
+  lateFeeRows: { id: string; amount: number }[] = [],
+  /**
+   * Rent paid in part: the month, and the dollars this payment put toward it.
+   *
+   * Kept apart from `scheduledIds` because the amount is the installment, not
+   * the month's rent, and the wording has to say so — a receipt that reads
+   * "November 2026 rent · $300" against $795 of rent would have the tenant
+   * believing the month is closed.
+   */
+  installmentRows: { id: string; amount: number }[] = []
 ): Promise<SettledRow[]> {
   const out: SettledRow[] = []
   if (lateFeeRows.length > 0) {
@@ -374,6 +383,26 @@ export async function rowsForIntent(
       out.push({
         kind: 'scheduled', id: r.id, amount: Number(r.amount),
         label: monthLabel(r.due_date), dueDate: r.due_date,
+      })
+    }
+  }
+  if (installmentRows.length > 0) {
+    const { data } = await db
+      .from('scheduled_payments').select('id, amount, paid_amount, due_date')
+      .in('id', installmentRows.map(r => r.id))
+    for (const r of data ?? []) {
+      const part = installmentRows.find(x => x.id === r.id)
+      if (!part) continue
+      const left = Math.max(0, Math.round((Number(r.amount) - Number(r.paid_amount ?? 0)) * 100) / 100)
+      out.push({
+        kind: 'scheduled',
+        id: r.id,
+        // What this payment moved, never the month's rent.
+        amount: part.amount,
+        label: left > 0
+          ? `${monthLabel(r.due_date)} — part payment, ${fmtUsd(left)} still owing`
+          : `${monthLabel(r.due_date)} — final part payment`,
+        dueDate: r.due_date,
       })
     }
   }
