@@ -58,7 +58,20 @@ export function idsFromMetadata(pi: Stripe.PaymentIntent) {
      * charged, and for a fee on unpaid rent a recomputation minutes later is a
      * different number.
      */
-    lateFeeRows: zipLateFees(m.lateFeeIds ?? '', m.lateFeeAmounts ?? ''),
+    lateFeeRows: zipAmounts(m.lateFeeIds ?? '', m.lateFeeAmounts ?? ''),
+    /**
+     * Rent being *part* paid, as [chargeId, dollars] pairs.
+     *
+     * Carried the same way and for the same reason as `lateFeeRows`: the
+     * amount is what the tenant was actually charged, and the charge stays
+     * open, so recomputing it at settlement time would be a different figure.
+     *
+     * A charge never appears both here and in `scheduledIds`. Those are the
+     * months paid off in full, which settle by the absolute write below;
+     * these are increments, applied once each via a claim in
+     * `rent_installments`.
+     */
+    installmentRows: zipAmounts(m.installmentIds ?? '', m.installmentAmounts ?? ''),
     method: m.method === 'ach' ? ('ach' as const) : ('card' as const),
     userId: (m.userId ?? '') as string,
   }
@@ -67,7 +80,7 @@ export function idsFromMetadata(pi: Stripe.PaymentIntent) {
 export type LateFeeRow = { id: string; amount: number }
 
 /** Pair the id and amount lists, dropping anything that does not line up. */
-function zipLateFees(ids: string, amounts: string): LateFeeRow[] {
+function zipAmounts(ids: string, amounts: string): LateFeeRow[] {
   const idList = ids.split(',').filter(Boolean)
   const amountList = amounts.split(',').filter(Boolean)
   const out: LateFeeRow[] = []
@@ -76,7 +89,7 @@ function zipLateFees(ids: string, amounts: string): LateFeeRow[] {
     // A malformed pair is skipped rather than guessed at. Charging money we
     // cannot attribute to a charge is worse than failing to record it.
     if (!Number.isFinite(amount) || amount <= 0) {
-      console.error('[rent] late fee metadata malformed for charge', idList[i])
+      console.error('[rent] payment metadata malformed for charge', idList[i])
       continue
     }
     out.push({ id: idList[i], amount: Math.round(amount * 100) / 100 })
@@ -108,13 +121,17 @@ export async function settleRentPayment(
 ): Promise<{
   scheduled: number
   special: number
+  /** Part payments of rent applied by this run. */
+  installments: number
+  /** Their total, in dollars. */
+  installmentTotal: number
   /** Fee-only collections applied by this run. */
   lateFees: number
   /** Their total, in dollars. */
   lateFeeTotal: number
   conflicts: string[]
 }> {
-  const { scheduledIds, specialIds, feeDollars, lateFeeRows, method } =
+  const { scheduledIds, specialIds, feeDollars, lateFeeRows, installmentRows, method } =
     idsFromMetadata(pi)
   // The calendar date where the rent is due, not the server's. Vercel runs in
   // UTC, so `toISOString()` stamps a payment made at 6pm in Tempe with
@@ -220,6 +237,117 @@ export async function settleRentPayment(
     special++
   }
 
+  // ── Rent paid in part ──────────────────────────────────────────────────
+  //
+  // The tenant chose an amount below the month's balance. Three things make
+  // this different from the loops above, and all three are the reason it has
+  // its own claim table (`rent_installments`):
+  //
+  //   1. **The write is an increment, not an absolute.** `paid_amount + 300`
+  //      run twice books $600, and settlement runs twice by design. So the
+  //      claim decides: unique on (charge, intent), inserted first, and the
+  //      money only moves when the insert — or the promotion of this intent's
+  //      own `processing` claim — actually happened.
+  //   2. **The charge stays open.** A part paid month reads `partial`, which
+  //      no surface treats as settled, because it is not: the remainder is
+  //      still owed and the late fee is still accruing on it. Writing `paid`
+  //      here would hide the rest of the rent from everyone.
+  //   3. **It buys no grace.** `submitted_at` is the date the late fee is
+  //      judged against, so writing it for a part payment would freeze the fee
+  //      permanently — a tenant could send $1 and never owe another cent of
+  //      late fee on an unpaid month. It is written only when the payment
+  //      finishes the month off, at which point it is the truth.
+  let installmentsApplied = 0
+  let installmentTotal = 0
+  /** The installments this run applied, for the notification. */
+  const appliedInstallments: { id: string; amount: number }[] = []
+  // The surcharge rides on the first thing this payment moved. On the claim
+  // rather than on the charge, because the charge's own `processing_fee`
+  // belongs to whichever payment eventually settles it in full.
+  let installmentSurchargeLeft = feeApplied ? 0 : feeDollars
+
+  for (const row of installmentRows) {
+    const { data: charge } = await db
+      .from('scheduled_payments')
+      .select('id, plan_id, amount, paid_amount, status')
+      .eq('id', row.id)
+      .maybeSingle()
+    if (!charge) continue
+    // A month settled in full by some other payment while this one was in
+    // flight. The money is not ours to apply to it, and silently topping the
+    // row up past its rent would overstate what the landlord collected.
+    if (charge.status === 'paid' || charge.status === 'voided') {
+      conflicts.push(`scheduled_payments:${row.id} part payment arrived after the month was closed (${charge.status})`)
+      continue
+    }
+
+    const { error: claimErr } = await db.from('rent_installments').insert({
+      scheduled_payment_id: row.id,
+      plan_id: charge.plan_id,
+      stripe_payment_intent_id: pi.id,
+      amount: row.amount,
+      processing_fee: installmentSurchargeLeft,
+      method,
+      status,
+      settled_at: settledAt,
+    })
+
+    if (claimErr) {
+      // 23505 = unique violation: this charge/intent pair is already claimed.
+      if (claimErr.code !== '23505') {
+        console.error('[rent] installment claim failed', row.id, claimErr.message)
+        continue
+      }
+      // An ACH debit claims the installment while it is still clearing, and
+      // that claim deliberately adds nothing to `paid_amount`. When the money
+      // lands we arrive here blocked by our own `processing` claim, so it has
+      // to be *promoted* or the rent is never recorded: Stripe has the money
+      // and the landlord's books do not. `.eq('status', 'processing')` means
+      // only one caller can move it, so the webhook and the browser's confirm
+      // call still race safely.
+      if (status !== 'paid') continue
+      const { data: promoted } = await db
+        .from('rent_installments')
+        .update({ status: 'paid', settled_at: settledAt })
+        .eq('scheduled_payment_id', row.id)
+        .eq('stripe_payment_intent_id', pi.id)
+        .eq('status', 'processing')
+        .select('id')
+      if (!promoted || promoted.length === 0) continue
+    } else {
+      if (installmentSurchargeLeft > 0) feeApplied = true
+      installmentSurchargeLeft = 0
+    }
+
+    if (status === 'paid') {
+      const rent = Number(charge.amount)
+      // Capped at the rent: an overlapping payment must never leave a month
+      // reading as more than fully paid.
+      const next = Math.min(rent, Math.round((Number(charge.paid_amount ?? 0) + row.amount) * 100) / 100)
+      // Fractions of a cent are the arithmetic's, not the tenant's.
+      const covered = next >= rent - 0.005
+
+      const { error: bumpErr } = await db.from('scheduled_payments').update({
+        paid_amount: next,
+        status: covered ? 'paid' : 'partial',
+        paid_date: covered ? paidDate : null,
+        settled_at: covered ? settledAt : null,
+        payment_method: method,
+        recorded_by: 'tenant',
+        // Point 3 above: only a month actually finished off has been submitted.
+        ...(covered ? { submitted_at: submittedAt, stripe_payment_intent_id: pi.id } : {}),
+      }).eq('id', row.id)
+      if (bumpErr) {
+        console.error('[rent] installment not applied', row.id, bumpErr.message)
+        continue
+      }
+    }
+
+    installmentsApplied++
+    installmentTotal = Math.round((installmentTotal + row.amount) * 100) / 100
+    appliedInstallments.push({ id: row.id, amount: row.amount })
+  }
+
   // ── Late fees paid on their own ────────────────────────────────────────
   //
   // These charges are usually settled already — the fee froze when the rent
@@ -231,7 +359,7 @@ export async function settleRentPayment(
   const appliedLateFees: { id: string; amount: number }[] = []
   // The surcharge rides on the first fee row when the payment carried no rent
   // at all, so a fee-only payment still records what it cost to send.
-  let lateFeeSurchargeLeft = scheduled === 0 && special === 0 ? feeDollars : 0
+  let lateFeeSurchargeLeft = feeApplied ? 0 : feeDollars
 
   for (const row of lateFeeRows) {
     const { data: charge } = await db
@@ -319,25 +447,32 @@ export async function settleRentPayment(
   await recordPaymentAttempt({
     db, pi, status: status === 'paid' ? 'cleared' : 'processing',
     method, surcharge: feeDollars,
-    scheduledIds, specialIds, lateFeeRows, submittedAt,
+    scheduledIds, specialIds, lateFeeRows, installmentRows, submittedAt,
   })
 
   // A fee-only payment moves no rent row, so the old condition stayed silent
   // and the landlord was never told the money had arrived. The fees this run
   // actually applied count as news in their own right.
   const movedLateFees = appliedLateFees
-  if (movedScheduled.length > 0 || movedSpecial.length > 0 || movedLateFees.length > 0) {
+  // A part payment is news too: money arrived, and the landlord needs to know
+  // both that it did and that the month is still short.
+  if (movedScheduled.length > 0 || movedSpecial.length > 0 || movedLateFees.length > 0
+      || appliedInstallments.length > 0) {
     await notifyRentPayment({
       db,
       pi,
       event: status,
       method,
       fee: feeDollars,
-      rows: await rowsForIntent(db, movedScheduled, movedSpecial, movedLateFees),
+      rows: await rowsForIntent(db, movedScheduled, movedSpecial, movedLateFees, appliedInstallments),
     })
   }
 
-  return { scheduled, special, lateFees: lateFeesApplied, lateFeeTotal, conflicts }
+  return {
+    scheduled, special,
+    installments: installmentsApplied, installmentTotal,
+    lateFees: lateFeesApplied, lateFeeTotal, conflicts,
+  }
 }
 
 /**
@@ -348,10 +483,55 @@ export async function settleRentPayment(
  * settled count — reverting an already-pending row is a no-op and says nothing.
  */
 export async function revertRentPayment(db: DB, pi: Stripe.PaymentIntent) {
-  const { scheduledIds, specialIds, feeDollars, lateFeeRows, method } = idsFromMetadata(pi)
+  const { scheduledIds, specialIds, feeDollars, lateFeeRows, installmentRows, method } =
+    idsFromMetadata(pi)
 
   const revertedScheduled: string[] = []
   const revertedSpecial: string[] = []
+
+  // A part payment that bounced. Taken back off by its *own* recorded amount
+  // and then unclaimed, so the month shows the right balance again and a retry
+  // can be applied afresh. Keyed on this intent, so other installments on the
+  // same month — a tenant paying a month off in three goes — are untouched.
+  for (const row of installmentRows) {
+    const { data: claim } = await db
+      .from('rent_installments')
+      .select('id, amount, status')
+      .eq('scheduled_payment_id', row.id)
+      .eq('stripe_payment_intent_id', pi.id)
+      .maybeSingle()
+    if (!claim) continue
+
+    // Only money that was actually counted comes back off. A claim still in
+    // `processing` never reached `paid_amount` in the first place.
+    if (claim.status === 'paid') {
+      const { data: charge } = await db
+        .from('scheduled_payments')
+        .select('paid_amount, status')
+        .eq('id', row.id)
+        .maybeSingle()
+      if (charge) {
+        const next = Math.max(
+          0,
+          Math.round((Number(charge.paid_amount ?? 0) - Number(claim.amount)) * 100) / 100,
+        )
+        await db.from('scheduled_payments').update({
+          paid_amount: next,
+          // Still part paid by someone else's money, or back to untouched.
+          status: next > 0 ? 'partial' : 'pending',
+          paid_date: null,
+          settled_at: null,
+          // The grace this payment bought is withdrawn with it: the fee
+          // resumes from the due date, exactly as for a bounced full payment.
+          submitted_at: null,
+          ...(next > 0 ? {} : { payment_method: null, recorded_by: null }),
+        }).eq('id', row.id)
+      }
+    }
+
+    await db.from('rent_installments').delete().eq('id', claim.id)
+    console.warn('[rent] rent installment reverted', row.id, 'intent', pi.id)
+  }
 
   // A fee paid on its own, now bounced. Take it back off the running total and
   // drop the claim, so the fee shows as outstanding again and a later retry can
@@ -430,17 +610,18 @@ export async function revertRentPayment(db: DB, pi: Stripe.PaymentIntent) {
   // touched have just been wiped clean of it.
   await recordPaymentAttempt({
     db, pi, status: 'failed', method, surcharge: feeDollars,
-    scheduledIds, specialIds, lateFeeRows, submittedAt: submissionInstant(pi),
+    scheduledIds, specialIds, lateFeeRows, installmentRows,
+    submittedAt: submissionInstant(pi),
   })
 
-  if (revertedScheduled.length > 0 || revertedSpecial.length > 0) {
+  if (revertedScheduled.length > 0 || revertedSpecial.length > 0 || installmentRows.length > 0) {
     await notifyRentPayment({
       db,
       pi,
       event: 'failed',
       method,
       fee: feeDollars,
-      rows: await rowsForIntent(db, revertedScheduled, revertedSpecial),
+      rows: await rowsForIntent(db, revertedScheduled, revertedSpecial, [], installmentRows),
     })
   }
 }
