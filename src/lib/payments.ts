@@ -106,6 +106,27 @@ export type ScheduledPayment = {
    * figure that may be added to collected money.
    */
   late_fee_paid: number
+  /**
+   * Late fee the landlord has written off on this charge, from
+   * `late_fee_waivers`, summed and attached by `getPlansForOwner`.
+   *
+   * It lives on the row rather than being passed around beside the plans, for
+   * the same reason `late_fee_paid` does: a late fee is *derived* every time
+   * anything is rendered, by a dozen different modules, and a waiver that has
+   * to be supplied as a separate argument is a waiver that some of them will
+   * not be given. That is exactly what happened — the late-fee ledger netted
+   * waivers off correctly because it takes them as a parameter, while
+   * Financials' own totals, the tenant roster and the admin books all derived
+   * the fee gross and went on showing money the landlord had already forgiven.
+   *
+   * Carrying it here makes the netting structural: `lateFeeOutstanding(rule,
+   * sp, sp.late_fee_waived, now)` is the figure every surface wants, and no
+   * caller can forget to ask. This mirrors `TenantScheduledRow.late_fee_waived`
+   * on the tenant side, which has always worked this way.
+   *
+   * Zero when nothing is waived. Never read `late_fees_applied` instead.
+   */
+  late_fee_waived: number
   /** Surcharge the tenant paid on top (5% card, 2% ACH) — not landlord income. */
   processing_fee: number
   stripe_payment_intent_id: string | null
@@ -496,6 +517,24 @@ export async function getPlansForOwner(ownerId: string): Promise<PaymentPlan[]> 
 
   if (error || !data) { console.error('getPlansForOwner:', error); return [] }
 
+  // Waivers, attached to the rent rows they forgive. Loaded here rather than by
+  // each screen, so that *every* consumer of a plan derives the fee net of what
+  // the landlord has already written off — see `ScheduledPayment.late_fee_waived`
+  // for why this cannot be a parameter. RLS keys the table on plan ownership,
+  // so no owner filter is needed and none would be trustworthy if it were.
+  const { data: waiverRows } = await supabase
+    .from('late_fee_waivers')
+    .select('scheduled_payment_id, amount')
+  const waivedByCharge = new Map<string, number>()
+  for (const w of waiverRows ?? []) {
+    // Several waivers on one charge add up, exactly as `tenantDossierServer`
+    // treats them.
+    waivedByCharge.set(
+      w.scheduled_payment_id,
+      (waivedByCharge.get(w.scheduled_payment_id) ?? 0) + Number(w.amount ?? 0),
+    )
+  }
+
   // A demo lease is a rehearsal, and money owed on a rehearsal is not money.
   // The database forbids a plan on one, so this should find nothing — it is
   // here for the lease that gets flagged after the fact, so a stale plan can
@@ -518,7 +557,10 @@ export async function getPlansForOwner(ownerId: string): Promise<PaymentPlan[]> 
       late_fee_rule:  Array.isArray(row.late_fee_rule) ? (row.late_fee_rule[0] ?? null) : (row.late_fee_rule ?? null),
       property:       row.property   ?? undefined,
       lease:          row.lease      ?? undefined,
-      scheduled_payments: row.scheduled_payments || [],
+      scheduled_payments: (row.scheduled_payments || []).map((sp: any) => ({
+        ...sp,
+        late_fee_waived: waivedByCharge.get(sp.id) ?? 0,
+      })),
       // Deposits and one-off charges ride along so Financials can report on them
       // portfolio-wide, not just inside a single plan.
       special_payments: (row.special_payments || []).map((sp: any) => ({
@@ -556,8 +598,26 @@ export async function getPlanById(planId: string): Promise<PaymentPlan | null> {
   }))
   const tenantMap = new Map(tenants.map(t => [t.id, t]))
 
+  // Waivers ride on the rows they forgive here too, so that a plan loaded by id
+  // carries the same truth as one loaded for the portfolio — see
+  // `ScheduledPayment.late_fee_waived`. A caller that holds waivers of its own
+  // (PlanWorkspace does, for the reason/date it shows beside each one) is
+  // unaffected: this only ever makes the derived fee correct by default.
+  const { data: waiverRows } = await supabase
+    .from('late_fee_waivers')
+    .select('scheduled_payment_id, amount')
+    .eq('plan_id', planId)
+  const waivedByCharge = new Map<string, number>()
+  for (const w of waiverRows ?? []) {
+    waivedByCharge.set(
+      w.scheduled_payment_id,
+      (waivedByCharge.get(w.scheduled_payment_id) ?? 0) + Number(w.amount ?? 0),
+    )
+  }
+
   const scheduled: ScheduledPayment[] = (data.scheduled_payments || []).map((sp: any) => ({
     ...sp,
+    late_fee_waived: waivedByCharge.get(sp.id) ?? 0,
     tenant: tenantMap.has(sp.plan_tenant_id)
       ? { name: tenantMap.get(sp.plan_tenant_id)!.name, email: tenantMap.get(sp.plan_tenant_id)!.email }
       : undefined,

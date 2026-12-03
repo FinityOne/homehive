@@ -53,7 +53,7 @@ import type { Lease } from '@/lib/leases'
 import type { PaymentPlan, PaymentPlanTenant, ScheduledPayment } from '@/lib/payments'
 import {
   rentTotals, chargeTotals, sumTotals, EMPTY_TOTALS, ALL_TIME, scopeRange,
-  stageOf, lateFeeDue, billingToday, daysBetweenDates,
+  stageOf, lateFeeOutstanding, billingToday, daysBetweenDates,
   type Totals, type LeaseStage,
 } from '@/lib/financialsRollup'
 
@@ -509,8 +509,12 @@ function moneyFor(
     toDate: rentTotals(rows, toDateRange, now),
     term: rentTotals(rows, ALL_TIME, now),
     charges: chargeTotals(specials, toDateRange, now),
-    // Derived from the rule, never read from the corrupt column.
-    lateFeesDue: money(rows.reduce((s, sp) => s + lateFeeDue(rule, sp, now), 0)),
+    // Derived from the rule, never read from the corrupt column — and net of
+    // what the landlord has written off. This figure decides the roster's
+    // `overdue` badge as well as the balance (see `statusOf`), so a waived fee
+    // left in it marked a tenant who owes nothing as behind on their rent.
+    lateFeesDue: money(rows.reduce(
+      (s, sp) => s + lateFeeOutstanding(rule, sp, sp.late_fee_waived ?? 0, now), 0)),
     nextDue,
     lastPaid: paid.length > 0
       ? { date: paid[0].paid_date as string, amount: paid[0].paid_amount }
