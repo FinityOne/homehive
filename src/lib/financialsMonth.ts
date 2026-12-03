@@ -22,7 +22,7 @@ import {
 } from '@/lib/payments'
 import {
   iso, inRange, liveRent, stageOf, daysBetweenDates,
-  rentTotals, chargeTotals, sumTotals, lateFeeDue, lateFeeCappedByCharge, catLabel,
+  rentTotals, chargeTotals, sumTotals, lateFeeOutstanding, lateFeeCappedByCharge, catLabel,
   billingToday,
   type Range, type Totals, type LeaseStage, type SettleMethod,
 } from '@/lib/financialsRollup'
@@ -351,13 +351,16 @@ export function allCharges(plans: PaymentPlan[], now = new Date()): Charge[] {
       const state = rentState(sp, todayStr)
       const outstanding = Math.max(0, sp.amount - sp.paid_amount)
       // Derived from the rule, never read from `late_fees_applied` — that
-      // column is corrupt and has held fees on rent that was paid early. Fee
-      // money that already arrived is netted off: `lateFeeDue` reports what
-      // the rule *assessed*, and a tenant who has paid part of their fee does
-      // not still owe that part.
-      const lateFee = Math.max(
-        0, Math.round((lateFeeDue(rule, sp, now) - (sp.late_fee_paid ?? 0)) * 100) / 100,
-      )
+      // column is corrupt and has held fees on rent that was paid early.
+      //
+      // `lateFeeOutstanding` does the netting that was being done by hand here,
+      // and two more besides: a fee the landlord has **waived** is not owed, and
+      // nor is one the tenant overpaid as rent. Subtracting only `late_fee_paid`
+      // left every waived fee — including all of December 2026's — sitting in
+      // this figure, and `totalDue` is built from it, so the charge rows, the
+      // month view, arrears and the dashboard all quoted money that had already
+      // been forgiven.
+      const lateFee = lateFeeOutstanding(rule, sp, sp.late_fee_waived ?? 0, now)
       out.push({
         id: sp.id,
         kind: 'rent',

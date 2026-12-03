@@ -52,6 +52,22 @@ export type PaymentRow = {
   updated_at: string | null
   category?: string | null
   label?: string | null
+  /**
+   * The instant the tenant *submitted* the payment, which is the date every
+   * late fee is judged against — never `paid_date`. An ACH debit sent on the
+   * 1st and cleared on the 10th was on time, and measuring to the clearing
+   * date bills the tenant for the bank's own window. The books had no such
+   * column at all, so every ACH payment on the platform read as late here.
+   */
+  submitted_at?: string | null
+  /** Late-fee money that genuinely arrived on this charge. */
+  late_fee_paid?: Num
+  /**
+   * Late fee written off on this charge, summed from `late_fee_waivers` and
+   * attached by the caller. A forgiven fee is not owed, so anything deriving a
+   * collectable figure must subtract it — see `ScheduledPayment.late_fee_waived`.
+   */
+  late_fee_waived?: Num
 }
 export type PropertyRef = { id: string; name: string | null }
 export type PlanRow = {
