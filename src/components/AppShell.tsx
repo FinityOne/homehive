@@ -59,7 +59,10 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
   landlord: [
     {
       items: [
-        { href: '/landlord/dashboard', label: 'Overview', icon: 'grid', exact: true, primary: true },
+        // Not `exact`: the overview's depth pages (traffic report, analytics,
+        // portfolio) live under it, and the sidebar should keep saying where
+        // the landlord is rather than going dark the moment they go deeper.
+        { href: '/landlord/dashboard', label: 'Overview', icon: 'grid', primary: true },
         // The inbox sits at the top, where every product that has one puts it.
         // It is the page a landlord opens to find out whether anything needs
         // them, so it cannot be the thing they have to go looking for.
