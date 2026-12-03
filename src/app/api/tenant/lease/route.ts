@@ -65,6 +65,7 @@ export async function GET(req: NextRequest) {
     const unmatchedPlan = !!plan && (plan.tenants ?? []).length > 0 && !me
 
     let lineItems: any[] = []
+    let installments: any[] = []
     let scheduled: any[] = []
     let specials: any[] = []
     let waivers: any[] = []
@@ -95,10 +96,48 @@ export async function GET(req: NextRequest) {
       scheduled = sp.data ?? []
       specials = spec.data ?? []
 
+      // Every part payment on these months, clearing or landed.
+      //
+      // Two different jobs, from one read. The ones still clearing are held
+      // back from what the tenant is asked for (below); the ones that landed
+      // are the only record a tenant has that their $300 arrived, because a
+      // part paid month has no `paid_date` and so never reaches the receipt
+      // list built from the charge rows.
+      // Part payments still clearing. These are deliberately absent from
+      // `paid_amount` until the money lands, so without them the page would
+      // ask a tenant for rent they already sent — and, on ACH, keep asking
+      // for the days the bank takes. Named on the row rather than netted off,
+      // because what is owed has not changed until the debit clears.
+      const ids = scheduled.map((s: any) => s.id)
+      if (ids.length > 0) {
+        const { data: parts } = await supabaseAdmin
+          .from('rent_installments')
+          .select('id, scheduled_payment_id, amount, processing_fee, method, status, settled_at, created_at')
+          .in('scheduled_payment_id', ids)
+        for (const row of parts ?? []) {
+          const charge = scheduled.find((s: any) => s.id === row.scheduled_payment_id)
+          if (!charge) continue
+          if (row.status === 'processing') {
+            charge.clearing_amount = Math.round(
+              ((charge.clearing_amount ?? 0) + Number(row.amount ?? 0)) * 100,
+            ) / 100
+          }
+        }
+        installments = (parts ?? []).map(row => ({
+          id: row.id as string,
+          scheduled_payment_id: row.scheduled_payment_id as string,
+          amount: Number(row.amount ?? 0),
+          processing_fee: Number(row.processing_fee ?? 0),
+          method: row.method ?? null,
+          status: row.status as string,
+          /** The day the money moved, in the same `YYYY-MM-DD` shape as `paid_date`. */
+          date: String(row.settled_at ?? row.created_at ?? '').slice(0, 10) || null,
+        }))
+      }
+
       // Fees the landlord has written off. Without these the tenant's page
       // would quote — and the pay sheet would ask for — a fee that has already
       // been forgiven.
-      const ids = scheduled.map((s: any) => s.id)
       if (ids.length > 0) {
         const { data: w } = await supabaseAdmin
           .from('late_fee_waivers')
@@ -134,6 +173,7 @@ export async function GET(req: NextRequest) {
           ...s,
           amount: Number(s.amount),
           paid_amount: Number(s.paid_amount ?? 0),
+          clearing_amount: Number(s.clearing_amount ?? 0),
           late_fee_paid: Number(s.late_fee_paid ?? 0),
           late_fee_waived: Number(waiver?.amount ?? 0),
           // The write-off as an event the tenant can see, not merely a number
@@ -156,6 +196,7 @@ export async function GET(req: NextRequest) {
         amount: Number(s.amount),
         processing_fee: Number(s.processing_fee ?? 0),
       })),
+      installments,
     })
   }
 

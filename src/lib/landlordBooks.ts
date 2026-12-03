@@ -17,7 +17,7 @@
 //     on this database — it carries the same figure for every row sharing a due
 //     date, including rows that were paid early.
 
-import { lateFeeDue, lateFeeRuleRisk, billingToday, type LateFeeRuleLike } from './rentPayments'
+import { lateFeeOutstanding, lateFeeRuleRisk, billingToday, type LateFeeRuleLike } from './rentPayments'
 import {
   emptyEconomics, addEconomics, stripeCostCents,
   type Economics, type SettleMethod,
@@ -345,13 +345,29 @@ export function buildLandlordBooks(input: LandlordBooksInput): {
       p.worstLateDays = Math.max(p.worstLateDays, daysBetween(graceEnd, today))
     }
 
-    p.lateFeesDueCents += dollarsToCents(lateFeeDue(rule, {
-      due_date: r.due_date,
-      status: r.status,
-      paid_date: r.paid_date,
-      amount: Number(r.amount ?? 0),
-      paid_amount: Number(r.paid_amount ?? 0),
-    }, now))
+    // Only rent carries a late fee. The rule lives on the plan and is assessed
+    // against `scheduled_payments`; a deposit or a parking charge has no fee in
+    // this product, and every other surface reports `lateFee: 0` on a one-off.
+    // This ran for specials too, so a plan with a fee rule invented a late fee
+    // on each of its deposits and charges — money no tenant was ever billed.
+    //
+    // `lateFeeOutstanding`, not `lateFeeDue`: a fee the landlord has written
+    // off, or one the tenant has already paid, is not money anybody still owes.
+    // The gross assessment was being reported here as collectable, so every
+    // waived fee on the platform — including all of December 2026's — inflated
+    // this figure too.
+    if (isRent) {
+      p.lateFeesDueCents += dollarsToCents(lateFeeOutstanding(rule, {
+        due_date: r.due_date,
+        status: r.status,
+        paid_date: r.paid_date,
+        // The deadline is about when it was sent, not when the bank released it.
+        submitted_at: r.submitted_at ?? null,
+        amount: Number(r.amount ?? 0),
+        paid_amount: Number(r.paid_amount ?? 0),
+        late_fee_paid: Number(r.late_fee_paid ?? 0),
+      }, Number(r.late_fee_waived ?? 0), now))
+    }
 
     const settledCount = p.paidOnTimeCount + p.paidLateCount
     p.onTimeRate = settledCount > 0 ? p.paidOnTimeCount / settledCount : null

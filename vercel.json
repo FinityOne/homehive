@@ -17,6 +17,10 @@
       "schedule": "0 16 * * *"
     },
     {
+      "path": "/api/cron/past-due-notices",
+      "schedule": "0 16 * * *"
+    },
+    {
       "path": "/api/cron/landlord-activation",
       "schedule": "0 17 * * 2"
     },
@@ -27,6 +31,10 @@
     {
       "path": "/api/cron/renewal-windows",
       "schedule": "0 16 * * 1"
+    },
+    {
+      "path": "/api/cron/maintenance-digest",
+      "schedule": "0 16 * * 5"
     }
   ]
 }

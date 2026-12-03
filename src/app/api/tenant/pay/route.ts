@@ -21,6 +21,9 @@ import { loadTenantIdentity, tenantNames, payerBelongsToTenant } from '@/lib/ten
 
 function getStripe() { return new Stripe(stripeSecretKey()) }
 
+/** Dollars, for a sentence shown to the tenant. */
+const money = (n: number) => `$${n.toFixed(2)}`
+
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -47,19 +50,61 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}))
   const method: PayMethod = body.method === 'ach' ? 'ach' : 'card'
-  const scheduledIds: string[] = Array.isArray(body.scheduledIds) ? body.scheduledIds.slice(0, 12) : []
-  const specialIds: string[] = Array.isArray(body.specialIds) ? body.specialIds.slice(0, 12) : []
+
   /**
-   * Charges whose *late fee* is being paid, without the rent.
+   * What the tenant chose to pay, and how much of each.
    *
-   * Capped at 10 rather than 12 so the id and amount lists both stay inside
-   * Stripe's 500-character metadata limit — settlement reads them from there.
+   * `items` is the flexible form: `[{ kind, id, amount? }]`, where a missing or
+   * zero `amount` means "all of it". It exists because rent, one-off charges
+   * and late fees are separate obligations that a tenant settles the way they
+   * settle a credit card — some now, some later, in whatever order they can
+   * afford — and a flow that can only say "everything owed" cannot express
+   * that. The id-only arrays are still accepted and still mean "in full", so
+   * reminder links and any page that has not been redeployed keep working.
+   *
+   * Every amount here is a *request*. It is clamped below to what the database
+   * says is actually outstanding, so asking to pay $5,000 toward a $795 month
+   * pays $795, and asking to pay $1 pays $1.
    */
-  const lateFeeIds: string[] = Array.isArray(body.lateFeeIds) ? body.lateFeeIds.slice(0, 10) : []
+  const requested = new Map<string, number | undefined>()
+  const want = (kind: string, id: string, amount: unknown) => {
+    const key = `${kind}:${id}`
+    const n = Number(amount)
+    requested.set(key, Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : undefined)
+  }
+  const asked = (kind: string, id: string) => requested.get(`${kind}:${id}`)
+
+  const scheduledIds: string[] = []
+  const specialIds: string[] = []
+  const lateFeeIds: string[] = []
+
+  for (const raw of Array.isArray(body.items) ? body.items.slice(0, 40) : []) {
+    const id = typeof raw?.id === 'string' ? raw.id : null
+    if (!id) continue
+    if (raw.kind === 'scheduled' && scheduledIds.length < 12) { scheduledIds.push(id); want('scheduled', id, raw.amount) }
+    else if (raw.kind === 'special' && specialIds.length < 12) { specialIds.push(id); want('special', id, raw.amount) }
+    // Capped at 10 rather than 12 so the id and amount lists both stay inside
+    // Stripe's 500-character metadata limit — settlement reads them from there.
+    else if (raw.kind === 'late_fee' && lateFeeIds.length < 10) { lateFeeIds.push(id); want('late_fee', id, raw.amount) }
+  }
+
+  // The older, amount-free form. Anything named this way is paid in full.
+  for (const id of Array.isArray(body.scheduledIds) ? body.scheduledIds.slice(0, 12) : []) {
+    if (typeof id === 'string' && !scheduledIds.includes(id)) scheduledIds.push(id)
+  }
+  for (const id of Array.isArray(body.specialIds) ? body.specialIds.slice(0, 12) : []) {
+    if (typeof id === 'string' && !specialIds.includes(id)) specialIds.push(id)
+  }
+  for (const id of Array.isArray(body.lateFeeIds) ? body.lateFeeIds.slice(0, 10) : []) {
+    if (typeof id === 'string' && !lateFeeIds.includes(id)) lateFeeIds.push(id)
+  }
 
   if (scheduledIds.length === 0 && specialIds.length === 0 && lateFeeIds.length === 0) {
     return Response.json({ error: 'Nothing selected to pay.' }, { status: 400 })
   }
+
+  /** The smallest part payment worth sending. Below this the surcharge is the payment. */
+  const MIN_PART = 1
 
   // Which payer rows are this tenant's? Resolved by the same rules the lease
   // view uses (src/lib/tenantIdentity.ts) so the two can never disagree about
@@ -103,19 +148,48 @@ export async function POST(req: NextRequest) {
 
   // Load the rows and confirm every one belongs to this tenant.
   const rows: {
-    kind: 'scheduled' | 'special' | 'late_fee'
+    /**
+     * `installment` is rent being *part* paid — the tenant chose an amount
+     * below the month's remaining balance. It is its own kind all the way
+     * through because settlement applies it differently: a claim row and an
+     * increment, never the absolute `paid_amount = amount` write that a full
+     * payment is allowed to make. See `rent_installments`.
+     */
+    kind: 'scheduled' | 'special' | 'late_fee' | 'installment'
     id: string
     due: number
     lateFee: number
     label: string
     dueDate: string | null
+    /** What was outstanding before this payment — for the sheet's "of $795". */
+    outstanding: number
   }[] = []
+  /** Anything the tenant asked for that could not be charged, in their words. */
+  const refusals: string[] = []
 
   if (scheduledIds.length > 0) {
     const { data } = await supabaseAdmin
       .from('scheduled_payments')
       .select('id, plan_id, plan_tenant_id, amount, paid_amount, status, due_date, paid_date, submitted_at, late_fee_paid')
       .in('id', scheduledIds)
+
+    // Rent already part paid by a debit that has not landed yet.
+    //
+    // An in-flight installment is deliberately *not* in `paid_amount` — if it
+    // bounces the rent was never paid — so the balance this route reads still
+    // includes money the tenant has already sent. Charging it again is the one
+    // way a part payment flow can take money twice, so what is clearing is
+    // held back from what may be charged.
+    const { data: clearing } = await supabaseAdmin
+      .from('rent_installments')
+      .select('scheduled_payment_id, amount')
+      .in('scheduled_payment_id', scheduledIds)
+      .eq('status', 'processing')
+    const inFlight = new Map<string, number>()
+    for (const c of clearing ?? []) {
+      const id = c.scheduled_payment_id as string
+      inFlight.set(id, Math.round(((inFlight.get(id) ?? 0) + Number(c.amount ?? 0)) * 100) / 100)
+    }
 
     for (const r of data ?? []) {
       if (!mine.has(r.plan_tenant_id)) {
@@ -129,12 +203,49 @@ export async function POST(req: NextRequest) {
       if (r.status === 'voided') continue
       if (r.status === 'paid' || r.status === 'processing') continue
       const due = amountDue({ amount: Number(r.amount), paid_amount: Number(r.paid_amount ?? 0) })
+      if (due <= 0) continue
+
+      const clearingNow = inFlight.get(r.id) ?? 0
+      const chargeable = Math.round((due - clearingNow) * 100) / 100
+      if (chargeable <= 0) {
+        refusals.push(
+          `Your payment of ${money(clearingNow)} toward the rent due ${r.due_date} is still clearing, so there is nothing left to charge on it yet.`,
+        )
+        continue
+      }
+
+      // What they asked for, held to what is actually owed. A missing amount
+      // means the whole balance, which is the old behaviour and still the
+      // default the sheet offers.
+      const ask = asked('scheduled', r.id)
+      const pay = ask === undefined ? chargeable : Math.min(ask, chargeable)
+      // The floor applies to *choosing* a smaller figure, never to a balance
+      // that is simply small: a 60-cent remainder is payable in full, and the
+      // whole payment still has to clear Stripe's own minimum below.
+      if (pay < chargeable && pay < MIN_PART) {
+        refusals.push(`A part payment has to be at least ${money(MIN_PART)}.`)
+        continue
+      }
+
       // Rent only. A late fee is never folded into its rent line any more: it
-      // is its own selectable charge, sent in `lateFeeIds`, so a tenant can
-      // settle the rent, settle the fees, or settle everything — which is not
-      // expressible if paying the month silently drags the fee along with it.
-      // Anything the client leaves out simply is not charged.
-      if (due > 0) rows.push({ kind: 'scheduled', id: r.id, due, lateFee: 0, label: `Rent due ${r.due_date}`, dueDate: r.due_date })
+      // is its own selectable charge, sent as a `late_fee` item, so a tenant
+      // can settle the rent, settle the fees, or settle everything — which is
+      // not expressible if paying the month silently drags the fee along with
+      // it. Anything the client leaves out simply is not charged.
+      //
+      // Full balance → the proven absolute write. Anything short of it → an
+      // installment, which also means the month stays open and its late fee
+      // keeps accruing, because part-paid rent is still unpaid rent.
+      const part = pay < due
+      rows.push({
+        kind: part ? 'installment' : 'scheduled',
+        id: r.id,
+        due: pay,
+        lateFee: 0,
+        label: part ? `Part payment — rent due ${r.due_date}` : `Rent due ${r.due_date}`,
+        dueDate: r.due_date,
+        outstanding: due,
+      })
     }
   }
 
@@ -150,8 +261,19 @@ export async function POST(req: NextRequest) {
       if (demoPlanIds.has(r.plan_id)) return demoRefusal()
       if (r.status !== 'pending') continue
       const due = Number(r.amount)
+      if (due <= 0) continue
+      // A one-off charge is paid in full or not at all. `special_payments` has
+      // no `paid_amount` column, so there is nowhere to record half of one —
+      // and a charge that silently reads as settled on part of its money is
+      // worse than a charge the tenant has to pay in one go. Said out loud
+      // rather than quietly rounded up to the full amount.
+      const ask = asked('special', r.id)
+      if (ask !== undefined && ask < due) {
+        refusals.push(`${r.label} has to be paid in full (${money(due)}) — it can't be split.`)
+        continue
+      }
       // One-off charges carry no late fee: the rule is written against rent.
-      if (due > 0) rows.push({ kind: 'special', id: r.id, due, lateFee: 0, label: r.label, dueDate: r.due_date ?? null })
+      rows.push({ kind: 'special', id: r.id, due, lateFee: 0, label: r.label, dueDate: r.due_date ?? null, outstanding: due })
     }
   }
 
@@ -217,6 +339,16 @@ export async function POST(req: NextRequest) {
       )
 
       if (owed > 0) {
+        // A fee may be part paid too: `late_fee_paid` is a running total that
+        // the claim loop increments, so $40 toward a $105 fee leaves $65 owed
+        // and nothing has to be reconciled afterwards.
+        const ask = asked('late_fee', r.id)
+        const pay = ask === undefined ? owed : Math.min(ask, owed)
+        // As above: a small fee is payable, a small *slice* of one is not.
+        if (pay < owed && pay < MIN_PART) {
+          refusals.push(`A part payment toward a late fee has to be at least ${money(MIN_PART)}.`)
+          continue
+        }
         rows.push({
           kind: 'late_fee',
           id: r.id,
@@ -224,12 +356,13 @@ export async function POST(req: NextRequest) {
           // through is what lets the tenant be shown, and the landlord be
           // credited, for the right thing.
           due: 0,
-          lateFee: owed,
+          lateFee: pay,
           label: `Late fee — rent due ${r.due_date}`,
           // A fee is owed now, whatever its rent's due date was. Dating it
           // forward would push it into the pay-ahead branch below and have it
           // refused as not yet due.
           dueDate: null,
+          outstanding: owed,
         })
       }
     }
@@ -237,7 +370,9 @@ export async function POST(req: NextRequest) {
 
   if (rows.length === 0) {
     return Response.json(
-      { error: 'Those charges are already settled.' },
+      // A refusal the tenant can act on beats "already settled", which is a
+      // guess — the charge may be clearing, or be one that cannot be split.
+      { error: refusals[0] ?? 'Those charges are already settled.' },
       { status: 409 }
     )
   }
@@ -259,10 +394,11 @@ export async function POST(req: NextRequest) {
   }
 
   const feeOnlyRows = rows.filter(r => r.kind === 'late_fee')
+  const installmentRows = rows.filter(r => r.kind === 'installment')
 
   // Late fees are part of what is owed, so they are inside the base the
   // surcharge is computed on — the processor bills on the whole charge.
-  const rentBase = rows.reduce((s, r) => s + r.due, 0)
+  const rentBase = Math.round(rows.reduce((s, r) => s + r.due, 0) * 100) / 100
   const lateFeeTotal = Math.round(rows.reduce((s, r) => s + r.lateFee, 0) * 100) / 100
   const base = Math.round((rentBase + lateFeeTotal) * 100) / 100
   const fee = computeFee(base, method)
@@ -312,6 +448,12 @@ export async function POST(req: NextRequest) {
       lateFeeCents: String(Math.round(lateFeeTotal * 100)),
       scheduledIds: rows.filter(r => r.kind === 'scheduled').map(r => r.id).join(','),
       specialIds: rows.filter(r => r.kind === 'special').map(r => r.id).join(','),
+      // Rent being part paid, with the dollars for each. Settlement claims
+      // these in `rent_installments` and *increments* `paid_amount`, leaving
+      // the month open — so these ids must never also appear in
+      // `scheduledIds`, which is the absolute "paid in full" write.
+      installmentIds: installmentRows.map(r => r.id).join(','),
+      installmentAmounts: installmentRows.map(r => r.due.toFixed(2)).join(','),
       // Fees paid on their own, with the amount charged for each. Settlement
       // applies these to `late_fee_payments` without touching the rent, which
       // on these rows was settled long ago by a different payment.
@@ -345,6 +487,9 @@ export async function POST(req: NextRequest) {
     total: fee.total,
     ratePct: fee.ratePct,
     method,
+    // What the tenant asked for and could not have, so the sheet can say so
+    // instead of silently charging a different set of charges.
+    skipped: refusals,
     items: rows.map(r => ({
       // The charge's id, so the sheet can put the server's amount against its
       // own wording for that row. Without it the client has only a label to
@@ -354,7 +499,13 @@ export async function POST(req: NextRequest) {
       label: r.label,
       // A fee-only line's money is in `lateFee`, not `due`.
       amount: r.kind === 'late_fee' ? r.lateFee : r.due,
-      kind: r.kind,
+      // The whole balance this line sits on. The sheet prints "$300 of $795"
+      // from it, and prints nothing extra when the two are equal.
+      outstanding: r.outstanding,
+      // `installment` is reported as `scheduled`: to the sheet it is still the
+      // rent row the tenant ticked, matched by id, and the part/full
+      // distinction is already visible in `amount` against `outstanding`.
+      kind: r.kind === 'installment' ? 'scheduled' : r.kind,
     })),
   })
 }

@@ -1,5 +1,7 @@
 import { createSupabaseServerClient } from '@/lib/supabase-server'
+import { PUBLIC_STATUS_FILTER } from '@/lib/properties'
 import { PLANS, PLAN_ORDER, formatUsd, formatPropertyLimit } from '@/lib/landlordPlans'
+import { FREE_PROPERTY_LIMIT } from '@/lib/landlordAccess'
 import '@/styles/brand-tokens.css'
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://homehive.live'
@@ -48,11 +50,20 @@ const breadcrumbSchema = {
   ],
 }
 
+// Public social proof, so it counts what a student would actually find: test
+// listings, unapproved and archived rows are all excluded. An unfiltered count
+// here quoted our own test data back to prospective landlords.
 async function getListingCount(): Promise<number> {
   const supabase = await createSupabaseServerClient()
   const { count } = await supabase
     .from('properties')
     .select('*', { count: 'exact', head: true })
+    .eq('is_active', true)
+    .eq('admin_status', 'active')
+    .eq('is_test', false)
+    .eq('owner_plan_active', true)
+    .is('archived_at', null)
+    .or(PUBLIC_STATUS_FILTER)
   return count ?? 0
 }
 
@@ -97,7 +108,7 @@ export default async function ForLandlordsPage() {
         .hive-card-title { font-family: var(--hh-font-display); font-size: 20px; font-weight: 300; margin-bottom: 12px; letter-spacing: -0.3px; }
         .hive-points { display: flex; flex-direction: column; gap: 8px; }
         .hive-pt { font-size: 14px; display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; }
-        .hive-check { color: var(--hh-accent); flex-shrink: 0; font-weight: 700; margin-top: 1px; }
+        .hive-check { color: var(--hh-accent-strong); flex-shrink: 0; font-weight: 700; margin-top: 1px; }
 
         /* HOW IT WORKS */
         .section-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: var(--hh-text-muted); margin-bottom: 10px; }
@@ -115,7 +126,7 @@ export default async function ForLandlordsPage() {
         .type-icon { font-size: 28px; margin-bottom: 12px; }
         .type-title { font-size: 15px; font-weight: 700; color: var(--hh-text); margin-bottom: 6px; }
         .type-desc { font-size: 13px; color: var(--hh-text-muted); line-height: 1.6; margin-bottom: 12px; }
-        .type-tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 20px; background: rgba(47,74,72,0.08); color: var(--hh-primary); border: 1px solid rgba(47,74,72,0.15); }
+        .type-tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 20px; background: rgba(140,29,64,0.08); color: var(--hh-primary); border: 1px solid rgba(140,29,64,0.15); }
 
         /* PRICING */
         .tier-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; max-width: 820px; margin: 0 auto 24px; }
@@ -269,8 +280,9 @@ export default async function ForLandlordsPage() {
           <div className="section-label">Pricing</div>
           <div className="section-h2">One price. Every feature.</div>
           <div className="section-sub">
-            Plans are priced by how many properties you list — nothing else. No per-lead
-            charges, no commission when a room fills, no setup fee. Cancel any time.
+            Setting up is free — build up to {FREE_PROPERTY_LIMIT} properties before you pay anything.
+            A plan is what publishes them, priced by how many you list and nothing else. No
+            per-lead charges, no commission when a room fills, no setup fee. Cancel any time.
           </div>
 
           <div className="tier-row">

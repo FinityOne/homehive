@@ -2,9 +2,9 @@ import {
   SPECIAL_CATEGORIES,
   type PaymentPlan, type ScheduledPayment, type SpecialPayment,
 } from '@/lib/payments'
-import { lateFeeDue, lateFeeRuleRisk, billingToday } from '@/lib/rentPayments'
+import { lateFeeOutstanding, lateFeeRuleRisk, billingToday } from '@/lib/rentPayments'
 
-export { lateFeeDue, lateFeeRuleRisk, lateFeeCappedByCharge, billingToday } from '@/lib/rentPayments'
+export { lateFeeDue, lateFeeOutstanding, lateFeeRuleRisk, lateFeeCappedByCharge, billingToday } from '@/lib/rentPayments'
 export type { LateFeeRuleLike } from '@/lib/rentPayments'
 
 /**
@@ -519,7 +519,15 @@ export function summarizeLease(plan: PaymentPlan, scope: Scope, now = new Date()
 
   const rule = plan.late_fee_rule ?? null
   // Derived from the rule, never read from the corrupt column — see lateFeeDue.
-  const lateFeesDue = sps.reduce((s, sp) => s + lateFeeDue(rule, sp, now), 0)
+  //
+  // `lateFeeOutstanding`, not `lateFeeDue`: this figure is labelled *due*, and a
+  // fee the landlord has written off is not due. It had been summing the gross
+  // assessment, so every fee ever waived — $720 of them on this database, plus
+  // December 2026's — went on being reported here as collectable while the
+  // late-fee ledger, which does take waivers, correctly showed them gone. Two
+  // screens, one question, two answers.
+  const lateFeesDue = sps.reduce(
+    (s, sp) => s + lateFeeOutstanding(rule, sp, sp.late_fee_waived ?? 0, now), 0)
   const lateFeesRecorded = sps.reduce((s, sp) => s + (sp.late_fees_applied ?? 0), 0)
 
   // Everything that actually arrived, newest first, with the net/fee split and
@@ -538,7 +546,7 @@ export function summarizeLease(plan: PaymentPlan, scope: Scope, now = new Date()
           settledAt: sp.settled_at ?? null,
           daysLate: Math.max(0, daysBetweenDates(sp.due_date, sp.paid_date as string)),
           net: sp.paid_amount,
-          lateFee: lateFeeDue(rule, sp, now),
+          lateFee: lateFeeOutstanding(rule, sp, sp.late_fee_waived ?? 0, now),
           method: (sp.payment_method as SettleMethod | null) ?? null,
         }
       }),

@@ -47,7 +47,13 @@ function rentLabel(dueDate: string): string {
  */
 async function itemsForIntent(
   db: DB,
-  ids: { scheduledIds: string[]; specialIds: string[]; lateFeeRows: { id: string; amount: number }[] },
+  ids: {
+    scheduledIds: string[]
+    specialIds: string[]
+    lateFeeRows: { id: string; amount: number }[]
+    /** Rent paid in part — the month, and what this payment put toward it. */
+    installmentRows?: { id: string; amount: number }[]
+  },
 ): Promise<{ planId: string | null; items: AttemptItem[]; attempted: number }> {
   const items: AttemptItem[] = []
   let planId: string | null = null
@@ -76,6 +82,26 @@ async function itemsForIntent(
       items.push({
         kind: 'charge', id: r.id as string, label: (r.label as string) || 'Charge',
         due_date: r.due_date as string, amount: money(r.amount),
+      })
+    }
+  }
+
+  if ((ids.installmentRows ?? []).length > 0) {
+    const rows = ids.installmentRows ?? []
+    const { data } = await db
+      .from('scheduled_payments')
+      .select('id, plan_id, due_date')
+      .in('id', rows.map(r => r.id))
+    for (const r of data ?? []) {
+      const part = rows.find(x => x.id === r.id)
+      if (!part) continue
+      planId ??= r.plan_id as string
+      items.push({
+        // Rent, but only the slice this payment moved — the log has to
+        // reconcile against the bank statement, and $300 left the account.
+        kind: 'rent', id: r.id as string,
+        label: `${rentLabel(r.due_date as string)} — part payment`,
+        due_date: r.due_date as string, amount: money(part.amount),
       })
     }
   }
@@ -125,6 +151,8 @@ export async function recordPaymentAttempt(input: {
   scheduledIds: string[]
   specialIds: string[]
   lateFeeRows: { id: string; amount: number }[]
+  /** Rent paid in part on this intent, with the dollars for each month. */
+  installmentRows?: { id: string; amount: number }[]
   /** When the tenant pressed pay, ISO. Null when the intent did not say. */
   submittedAt: string | null
 }): Promise<void> {

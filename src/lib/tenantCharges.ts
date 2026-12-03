@@ -61,6 +61,17 @@ export type TenantScheduledRow = {
   late_fee_paid: number
   late_fee_waived: number
   late_fee_waiver?: { amount: number; waivedOn: string; note: string | null } | null
+  /**
+   * Rent already sent toward this month by a debit that has not landed yet.
+   *
+   * Part payments are claimed in `rent_installments` and deliberately left out
+   * of `paid_amount` until the money clears — if it bounces the rent was never
+   * paid. That makes the balance here *larger* than what the tenant still owes
+   * for the days the bank takes, so it is named rather than quietly folded in:
+   * the figure stays honest about what is owed, and the tenant is told how
+   * much of it is already on its way.
+   */
+  clearing_amount?: number
 }
 
 export type TenantSpecialRow = {
@@ -82,6 +93,22 @@ export type TenantCharge = {
   daysLate: number
   /** `late_fee` only: the rent it sits on has already been paid. */
   rentSettled?: boolean
+  /**
+   * May the tenant pay part of this, like a credit card balance?
+   *
+   * Rent and late fees can: rent keeps a running `paid_amount` and fees a
+   * running `late_fee_paid`, so a remainder has somewhere to live. A one-off
+   * charge cannot — `special_payments` has no paid-to-date column, and a
+   * charge that read as settled on half its money would be worse than one the
+   * tenant has to pay in a single go.
+   */
+  splittable: boolean
+  /** The charge in full, before anything paid toward it. */
+  chargeTotal: number
+  /** Already paid toward it, by anyone, and landed. */
+  paidSoFar: number
+  /** Already sent toward it and still clearing. Never charged twice. */
+  clearing: number
 }
 
 /** A fee the landlord forgave. Not payable, and that is the point. */
@@ -147,18 +174,6 @@ export function tenantCharges(
     // Rule 3.
     if (isVoidedStatus(s.status)) continue
 
-    // Rule 4 — collected *before* the `outstanding > 0` test below, because a
-    // fully waived fee is owed nothing and would otherwise disappear entirely.
-    if (s.late_fee_waiver && s.late_fee_waiver.amount > 0) {
-      waived.push({
-        id: s.id,
-        label: `${fmtMonthYear(s.due_date)} rent`,
-        amount: s.late_fee_waiver.amount,
-        waivedOn: s.late_fee_waiver.waivedOn,
-        note: s.late_fee_waiver.note,
-      })
-    }
-
     // Rule 2 — computed for every row, settled or not.
     const x = explainLateFee(
       rule,
@@ -174,6 +189,33 @@ export function tenantCharges(
       s.late_fee_waived,
       now,
     )
+
+    // Rule 4 — recorded *before* the `outstanding > 0` test below, because a
+    // fully waived fee is owed nothing and would otherwise disappear entirely.
+    //
+    // The figure is `x.waived`, which is `min(assessed, the waiver)`, and never
+    // the waiver's own stored amount. The two come apart whenever a landlord
+    // forgives a *month* rather than a figure: the only way to say "no late fee
+    // on December, however late it ends up being" is to waive the ceiling the
+    // fee could ever reach, so the row stores $770.67 against a fee that has so
+    // far assessed $45. Reporting the stored number told the tenant "$770.67
+    // cleared" — money that was never charged and never owed. The landlord's
+    // side has always clamped it (`chargeBreakdown` in lateFees.ts); this is the
+    // same clamp, in the engine both tenant surfaces read.
+    //
+    // Zero is therefore not shown at all: a waiver sitting on a charge that has
+    // not accrued anything yet has forgiven nothing yet, and "$0.00 cleared" is
+    // noise rather than goodwill. It appears on its own once the fee does.
+    if (s.late_fee_waiver && x.waived > 0) {
+      waived.push({
+        id: s.id,
+        label: `${fmtMonthYear(s.due_date)} rent`,
+        amount: x.waived,
+        waivedOn: s.late_fee_waiver.waivedOn,
+        note: s.late_fee_waiver.note,
+      })
+    }
+
     if (x.outstanding > 0) {
       lateFees.push({
         kind: 'late_fee',
@@ -183,6 +225,21 @@ export function tenantCharges(
         lateFee: x.outstanding,
         daysLate: x.daysPastDue,
         rentSettled: x.rentSettled,
+        splittable: true,
+        chargeTotal: x.assessed,
+        // Everything already settled against the assessed fee, by the one
+        // identity that keeps the part-payment UI coherent:
+        //
+        //     chargeTotal − paidSoFar === lateFee (what is still owed)
+        //
+        // Derived rather than re-added for two reasons. `late_fee_waived` is
+        // the waiver's stored amount, which overshoots whenever a month was
+        // forgiven wholesale — the tenant was shown "$770.67 of $45.00 already
+        // paid". And summing by hand missed `overpaymentCredit`, the fee money
+        // that arrived recorded as rent, so a tenant who had genuinely covered
+        // their fee that way saw none of it credited here.
+        paidSoFar: Math.max(0, round2(x.assessed - x.outstanding)),
+        clearing: 0,
       })
       explanations.set(s.id, x)
     }
@@ -200,6 +257,10 @@ export function tenantCharges(
       // Zero all the way through the due day — rule 1 again, on the label this
       // time. "1 day late" on the morning rent is due is its own small lie.
       daysLate: today > s.due_date ? daysSince(s.due_date, today) : 0,
+      splittable: true,
+      chargeTotal: round2(s.amount),
+      paidSoFar: round2(s.paid_amount),
+      clearing: round2(s.clearing_amount ?? 0),
     }
     // Rule 5.
     ;(s.due_date <= today ? owed : upcoming).push(row)
@@ -209,6 +270,7 @@ export function tenantCharges(
     if (s.status !== 'pending' || s.amount <= 0) continue
     const row: TenantCharge = {
       kind: 'special', id: s.id, label: s.label, amount: s.amount, lateFee: 0, daysLate: 0,
+      splittable: false, chargeTotal: round2(s.amount), paidSoFar: 0, clearing: 0,
     }
     ;(!s.due_date || s.due_date <= today ? owed : upcoming).push(row)
   }

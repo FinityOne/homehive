@@ -9,6 +9,9 @@ import { usePostHog } from 'posthog-js/react'
 import Icon, { type IconName } from '@/components/NavIcons'
 import { useLandlordPlan } from '@/lib/useLandlordPlan'
 import { navItemLocked } from '@/lib/landlordAccess'
+import ActivityBell from '@/components/activity/ActivityBell'
+import { useLandlordActivity, prefetchActivity } from '@/lib/useLandlordActivity'
+import { BADGE_CAP } from '@/lib/landlordActivity'
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 function getInitials(email: string, fullName?: string): string {
@@ -33,16 +36,6 @@ type NavItem = {
 }
 /** A labelled run of nav items. An unlabelled group renders with no heading. */
 type NavGroup = { label?: string; items: NavItem[] }
-
-type Notification = {
-  id: string
-  type: string
-  title: string
-  body: string | null
-  href: string | null
-  is_read: boolean
-  created_at: string
-}
 
 /**
  * Nav is grouped by where the landlord is in the tenancy lifecycle, in the order
@@ -70,6 +63,10 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
         // portfolio) live under it, and the sidebar should keep saying where
         // the landlord is rather than going dark the moment they go deeper.
         { href: '/landlord/dashboard', label: 'Overview', icon: 'grid', primary: true },
+        // The inbox sits at the top, where every product that has one puts it.
+        // It is the page a landlord opens to find out whether anything needs
+        // them, so it cannot be the thing they have to go looking for.
+        { href: '/landlord/activity', label: 'Activity', icon: 'bell', primary: true },
       ],
     },
     {
@@ -114,21 +111,32 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
         { href: '/admin', label: 'Overview', icon: 'grid', exact: true, primary: true },
       ],
     },
+    // Grouped on the same principle as the landlord nav above: the groups
+    // follow the work, not the database. Who is on the platform → what they
+    // list → what it earns → how we grow it. "Operations" previously held
+    // properties, leads, payments and role requests in one undifferentiated
+    // run, so the money hub — the page an admin opens daily — was the third
+    // item in a four-item miscellany.
     {
       label: 'People',
       items: [
-        { href: '/admin/users/tenants',   label: 'Tenants',    icon: 'user',   primary: true },
-        { href: '/admin/users/landlords', label: 'Landlords',  icon: 'home',   primary: true },
-        { href: '/admin/users/admins',    label: 'Admin Team', icon: 'shield' },
+        { href: '/admin/users/tenants',   label: 'Tenants',          icon: 'user',   primary: true },
+        { href: '/admin/users/landlords', label: 'Landlords',        icon: 'home',   primary: true },
+        { href: '/admin/users/admins',    label: 'Admin Team',       icon: 'shield' },
+        { href: '/admin/upgrade-requests', label: 'Upgrade Requests', icon: 'arrowUpCircle', short: 'Upgrades' },
       ],
     },
     {
-      label: 'Operations',
+      label: 'Portfolio',
       items: [
-        { href: '/admin/properties',       label: 'Properties',       icon: 'building',      primary: true, short: 'Props' },
-        { href: '/admin/leads',            label: 'Leads',            icon: 'target' },
-        { href: '/admin/payments',         label: 'Payments',         icon: 'creditCard',    primary: true, short: 'Money' },
-        { href: '/admin/upgrade-requests', label: 'Upgrade Requests', icon: 'arrowUpCircle', short: 'Upgrades' },
+        { href: '/admin/properties', label: 'Properties', icon: 'building', primary: true, short: 'Props' },
+        { href: '/admin/leads',      label: 'Leads',      icon: 'target' },
+      ],
+    },
+    {
+      label: 'Money',
+      items: [
+        { href: '/admin/payments', label: 'Payments & Revenue', icon: 'creditCard', primary: true, short: 'Money' },
       ],
     },
     {
@@ -143,31 +151,45 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
 
 // ─── THEMES ───────────────────────────────────────────────────────────────────
 const THEMES = {
+  /**
+   * The tenant portal chrome.
+   *
+   * These are the same values as the tokens in `src/lib/tenantTheme.ts`, which
+   * is the stylesheet every tenant *page* now runs on. They were close but not
+   * equal — the workspace behind the content was a cool grey `#f5f4f0` against
+   * the pages' cream, the hairlines were a different warmth from the cards
+   * sitting on them, and the ink was a neutral `#1a1a1a` where the pages use
+   * the logo's warm `#1F1517`. Small gaps, but they are the ones that make a
+   * sidebar look stuck onto a page rather than part of it, so the shell and
+   * the content now read from one palette.
+   */
   tenant: {
     '--sb-bg':            '#ffffff',
-    '--sb-border':        '#e8e4db',
+    '--sb-border':        '#E3D9D5',
     '--tb-bg':            '#ffffff',
-    '--tb-border':        '#e8e4db',
-    '--logo-color':       '#1a1a1a',
+    '--tb-border':        '#E3D9D5',
+    '--logo-color':       '#1F1517',
     '--logo-em':          '#FFC627',
-    '--nav-color':        '#6b6b6b',
-    '--nav-hover-bg':     '#faf9f6',
-    '--nav-hover-color':  '#1a1a1a',
-    '--nav-active-bg':    '#fdf2f5',
+    '--nav-color':        '#6E5B59',
+    '--nav-hover-bg':     '#FBF8F5',
+    '--nav-hover-color':  '#1F1517',
+    '--nav-active-bg':    '#FBEEF2',
     '--nav-active-color': '#8C1D40',
     '--avatar-bg':        '#8C1D40',
     '--avatar-color':     '#FFC627',
-    '--user-text':        '#1a1a1a',
-    '--user-sub':         '#9b9b9b',
-    '--divider':          '#e8e4db',
-    '--so-color':         '#9b9b9b',
-    '--so-hover-bg':      '#fdf2f5',
+    '--user-text':        '#1F1517',
+    '--user-sub':         '#8E7B79',
+    '--divider':          '#E3D9D5',
+    '--so-color':         '#8E7B79',
+    '--so-hover-bg':      '#FBEEF2',
     '--so-hover-color':   '#8C1D40',
-    '--ham-color':        '#6b6b6b',
-    '--main-bg':          '#f5f4f0',
-    '--psw-hover-bg':     'rgba(0,0,0,0.04)',
+    '--ham-color':        '#6E5B59',
+    // The page field, from the logo's cream. Every tenant card is white and
+    // sits on this, so it has to be the cream the pages assume.
+    '--main-bg':          '#FFF7F2',
+    '--psw-hover-bg':     'rgba(74,15,34,0.04)',
     '--dd-bg':            '#ffffff',
-    '--dd-shadow':        '0 4px 20px rgba(0,0,0,0.10)',
+    '--dd-shadow':        '0 4px 20px rgba(74,15,34,0.12)',
   },
   /**
    * The landlord portal: a light admin shell with a green accent.
@@ -216,35 +238,56 @@ const THEMES = {
     '--brand-ink':        '#0b6336',
     '--brand-soft':       '#e8f4ed',
   },
+  /**
+   * The admin portal: the landlord shell, in teal.
+   *
+   * It was a dark zinc rail with a violet accent, and it made the back office
+   * look like a different product from the thing it administers — an admin who
+   * moves between the two all day was re-learning the chrome on every switch.
+   * The structure here is deliberately identical to `landlord` above (light
+   * rail, near-black active pill, one saturated accent reserved for actions),
+   * because it *is* the same application.
+   *
+   * Only the accent differs: teal rather than green. Enough to answer "which
+   * portal am I in" at a glance — together with the ADMIN badge beside the
+   * logo — without turning admin into its own visual language. Teal is also
+   * what the money area already uses for structure, and the admin portal is
+   * mostly money.
+   */
   admin: {
-    '--sb-bg':            '#18181b',
-    '--sb-border':        '#27272a',
-    '--tb-bg':            '#18181b',
-    '--tb-border':        '#27272a',
-    '--logo-color':       '#fafafa',
-    '--logo-em':          '#a78bfa',
-    '--nav-color':        'rgba(250,250,250,0.45)',
-    '--nav-hover-bg':     'rgba(250,250,250,0.06)',
-    '--nav-hover-color':  '#fafafa',
-    '--nav-active-bg':    'rgba(167,139,250,0.18)',
-    '--nav-active-color': '#c4b5fd',
-    '--avatar-bg':        'rgba(167,139,250,0.22)',
-    '--avatar-color':     '#a78bfa',
-    '--user-text':        '#fafafa',
-    '--user-sub':         'rgba(250,250,250,0.38)',
-    '--divider':          '#27272a',
-    '--so-color':         'rgba(250,250,250,0.38)',
-    '--so-hover-bg':      'rgba(250,250,250,0.06)',
-    '--so-hover-color':   '#fafafa',
-    '--ham-color':        'rgba(250,250,250,0.6)',
-    '--main-bg':          '#f4f4f5',
-    '--psw-hover-bg':     'rgba(250,250,250,0.06)',
-    '--dd-bg':            '#27272a',
-    '--dd-shadow':        '0 4px 20px rgba(0,0,0,0.40)',
+    '--sb-bg':            '#ffffff',
+    '--sb-border':        '#e7ebec',
+    '--tb-bg':            '#ffffff',
+    '--tb-border':        '#e7ebec',
+    '--logo-color':       '#14181b',
+    '--logo-em':          '#146b7d',
+    '--nav-color':        '#5c6360',
+    '--nav-hover-bg':     '#f2f5f6',
+    '--nav-hover-color':  '#14181b',
+    // Same dark pill as the landlord portal: position is marked by weight, not
+    // by colour, so the accent is free to mean "pressable".
+    '--nav-active-bg':    '#15191c',
+    '--nav-active-color': '#ffffff',
+    '--avatar-bg':        '#def0f3',
+    '--avatar-color':     '#146b7d',
+    '--user-text':        '#14181b',
+    '--user-sub':         '#8a918e',
+    '--divider':          '#eceeef',
+    '--so-color':         '#8a918e',
+    '--so-hover-bg':      '#fdeceb',
+    '--so-hover-color':   '#d13b30',
+    '--ham-color':        '#5c6360',
+    '--main-bg':          '#f5f8f8',
+    '--psw-hover-bg':     '#f2f5f6',
+    '--dd-bg':            '#ffffff',
+    '--dd-shadow':        '0 8px 30px rgba(20,24,27,0.12)',
+    '--brand':            '#146b7d',
+    '--brand-ink':        '#0f5663',
+    '--brand-soft':       '#e4f1f4',
   },
 }
 
-const PSW_DOT   = { tenant: '#FFC627', landlord: '#10b981', admin: '#a78bfa' }
+const PSW_DOT   = { tenant: '#FFC627', landlord: '#10b981', admin: '#146b7d' }
 const PSW_LABEL = { tenant: 'Tenant',  landlord: 'Landlord', admin: 'Admin' }
 
 // ─── COMPONENT ────────────────────────────────────────────────────────────────
@@ -262,14 +305,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   /** Collapsed nav groups, keyed as `${portal}:${groupLabel}`. Persisted too. */
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [profileOpen, setProfileOpen] = useState(false)
-  const [notifOpen, setNotifOpen] = useState(false)
   const [pendingUpgradeCount, setPendingUpgradeCount] = useState(0)
   const [overduePaymentsCount, setOverduePaymentsCount] = useState(0)
   const [newUserCounts, setNewUserCounts] = useState<Record<string, number>>({ tenant: 0, landlord: 0, admin: 0 })
-  const [notifications, setNotifications] = useState<Notification[]>([])
-  const [unreadCount, setUnreadCount] = useState(0)
   const profileRef = useRef<HTMLDivElement>(null)
-  const notifRef = useRef<HTMLDivElement>(null)
 
   // ── Restore sidebar shape (rail + collapsed groups) ──
   useEffect(() => {
@@ -330,20 +369,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           .then((data: { count: number }) => setOverduePaymentsCount(data.count))
           .catch(() => {})
       }
-      // Fetch notifications for landlord
-      if (role === 'landlord') {
-        const { data: { session } } = await supabase.auth.getSession()
-        if (session?.access_token) {
-          fetch('/api/notifications', { headers: { Authorization: `Bearer ${session.access_token}` } })
-            .then(r => r.json())
-            .then((data: { notifications?: Notification[] }) => {
-              const notifs = data.notifications || []
-              setNotifications(notifs)
-              setUnreadCount(notifs.filter(n => !n.is_read).length)
-            })
-            .catch(() => {})
-        }
-      }
+      // The activity feed is shared with the bell and the sidebar badge, and
+      // cached at module scope — so this is one request for all three, started
+      // as soon as we know who is looking.
+      if (role === 'landlord' || role === 'admin') prefetchActivity()
     }
     loadUser()
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, session) => {
@@ -363,35 +392,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('mousedown', handler)
   }, [profileOpen])
 
-  // Close notif dropdown on outside click
-  useEffect(() => {
-    if (!notifOpen) return
-    const handler = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) setNotifOpen(false)
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [notifOpen])
-
-  const handleNotifOpen = async () => {
-    setNotifOpen(o => !o)
-    if (!notifOpen && unreadCount > 0) {
-      // Mark all as read
-      const { data: { session } } = await supabase.auth.getSession()
-      if (session?.access_token) {
-        fetch('/api/notifications', {
-          method: 'PATCH',
-          headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
-        }).then(() => {
-          setUnreadCount(0)
-          setNotifications(prev => prev.map(n => ({ ...n, is_read: true })))
-        }).catch(() => {})
-      }
-    }
-  }
-
-  useEffect(() => { setSidebarOpen(false); setProfileOpen(false); setNotifOpen(false) }, [pathname])
+  useEffect(() => { setSidebarOpen(false); setProfileOpen(false) }, [pathname])
   useEffect(() => {
     document.body.style.overflow = sidebarOpen ? 'hidden' : ''
     return () => { document.body.style.overflow = '' }
@@ -429,6 +430,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   // The lock is the honest version: visible, labelled, and one click from the
   // screen that explains it.
   const plan = useLandlordPlan(role === 'landlord' && currentPortal === 'landlord')
+  // The same shared feed the bell reads, so the sidebar badge and the bell can
+  // never show two different numbers — and marking read in one clears both.
+  const { unreadCount: activityUnread } = useLandlordActivity(currentPortal === 'landlord')
   const onFreeTier = plan?.hasAccess === false
   const isLocked = (href: string) => onFreeTier && navItemLocked(href)
 
@@ -437,17 +441,27 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     (!item.exact && item.href !== '/' && pathname.startsWith(item.href + '/'))
 
   // Count badges, keyed by the nav item they belong to.
-  const badgeFor = (href: string): { count: number; color: string; prefix?: string } | null => {
+  const badgeFor = (href: string): {
+    count: number; color: string; prefix?: string; suffix?: string
+  } | null => {
     if (href === '/admin/upgrade-requests' && pendingUpgradeCount > 0)
       return { count: pendingUpgradeCount, color: '#f59e0b' }
+    // One badge colour per audience, all from the portal's own palette — these
+    // were a violet and a navy left over from the dark admin shell, which on a
+    // white rail read as three unrelated products' badges in one list.
     if (href === '/admin/users/tenants' && newUserCounts['tenant'] > 0)
-      return { count: newUserCounts['tenant'], color: '#0f766e', prefix: '+' }
+      return { count: newUserCounts['tenant'], color: '#146b7d', prefix: '+' }
     if (href === '/admin/users/landlords' && newUserCounts['landlord'] > 0)
-      return { count: newUserCounts['landlord'], color: '#6b21a8', prefix: '+' }
+      return { count: newUserCounts['landlord'], color: '#0f7a43', prefix: '+' }
     if (href === '/admin/users/admins' && newUserCounts['admin'] > 0)
-      return { count: newUserCounts['admin'], color: '#1e3a8a', prefix: '+' }
+      return { count: newUserCounts['admin'], color: '#15191c', prefix: '+' }
     if (href === '/landlord/financials' && overduePaymentsCount > 0)
       return { count: overduePaymentsCount, color: '#ef4444' }
+    // Capped by `badgeLabel`'s rule rather than this function's, because the
+    // bell shows the same number and the two must read identically.
+    if (href === '/landlord/activity' && activityUnread > 0)
+      return { count: Math.min(activityUnread, BADGE_CAP), color: '#ef4444',
+               suffix: activityUnread > BADGE_CAP ? '+' : undefined }
     return null
   }
 
@@ -508,67 +522,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
         /* Spacer pushes profile to the right */
         .tb-spacer { flex: 1; }
-
-        /* Notification bell */
-        .tb-notif {
-          position: relative; flex-shrink: 0; margin-right: 8px;
-        }
-        .tb-notif-btn {
-          display: flex; align-items: center; justify-content: center;
-          width: 36px; height: 36px; border-radius: 8px;
-          background: none; border: none; cursor: pointer;
-          position: relative; color: var(--nav-color);
-          transition: background 0.15s, color 0.15s;
-        }
-        .tb-notif-btn:hover { background: var(--nav-hover-bg); color: var(--nav-hover-color); }
-        .tb-notif-badge {
-          position: absolute; top: 4px; right: 4px;
-          background: #ef4444; color: #fff;
-          font-size: 9px; font-weight: 700;
-          min-width: 15px; height: 15px; border-radius: 8px;
-          display: flex; align-items: center; justify-content: center;
-          padding: 0 3px; font-family: 'DM Sans', sans-serif;
-          border: 2px solid var(--tb-bg);
-        }
-        .tb-notif-panel {
-          position: absolute; top: calc(100% + 8px); right: 0;
-          width: 320px; max-height: 400px; overflow-y: auto;
-          background: var(--dd-bg); border: 1px solid var(--tb-border);
-          border-radius: 12px; box-shadow: var(--dd-shadow); z-index: 300;
-        }
-        .tb-notif-header {
-          padding: 12px 16px 10px; border-bottom: 1px solid var(--divider);
-          font-size: 12px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase;
-          color: var(--user-sub); font-family: 'DM Sans', sans-serif;
-        }
-        .tb-notif-item {
-          display: flex; align-items: flex-start; gap: 10px;
-          padding: 12px 16px; border-bottom: 1px solid var(--divider);
-          text-decoration: none; transition: background 0.15s;
-        }
-        .tb-notif-item:hover { background: var(--nav-hover-bg); }
-        .tb-notif-item:last-child { border-bottom: none; }
-        .tb-notif-dot {
-          width: 7px; height: 7px; border-radius: 50%; margin-top: 5px; flex-shrink: 0;
-        }
-        .tb-notif-content { flex: 1; min-width: 0; }
-        .tb-notif-title {
-          font-size: 13px; font-weight: 600; color: var(--user-text);
-          font-family: 'DM Sans', sans-serif; line-height: 1.4;
-          white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
-        .tb-notif-body {
-          font-size: 12px; color: var(--user-sub); font-family: 'DM Sans', sans-serif;
-          margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        }
-        .tb-notif-time {
-          font-size: 11px; color: var(--user-sub); font-family: 'DM Sans', sans-serif;
-          margin-top: 3px;
-        }
-        .tb-notif-empty {
-          padding: 24px 16px; text-align: center; font-size: 13px;
-          color: var(--user-sub); font-family: 'DM Sans', sans-serif;
-        }
 
         /* Mobile hamburger — hidden on desktop */
         .tb-hamburger {
@@ -946,51 +899,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
           <div className="tb-spacer" />
 
-          {/* Notification bell — landlord only */}
-          {user && currentPortal === 'landlord' && (
-            <div className="tb-notif" ref={notifRef}>
-              <button className="tb-notif-btn" onClick={handleNotifOpen} aria-label="Notifications">
-                <Icon name="bell" size={18} />
-                {unreadCount > 0 && (
-                  <span className="tb-notif-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>
-                )}
-              </button>
-              {notifOpen && (
-                <div className="tb-notif-panel">
-                  <div className="tb-notif-header">Notifications</div>
-                  {notifications.length === 0 ? (
-                    <div className="tb-notif-empty">No notifications yet</div>
-                  ) : (
-                    notifications.map(n => {
-                      const ICON: Record<string, IconName> = { lead_in: 'target', prescreen_filled: 'clipboardCheck', tour_booked: 'calendar' }
-                      const DOT: Record<string, string> = { lead_in: '#10b981', prescreen_filled: '#3b82f6', tour_booked: '#f59e0b' }
-                      const diff = Date.now() - new Date(n.created_at).getTime()
-                      const mins = Math.floor(diff / 60000)
-                      const timeAgo = mins < 60 ? `${mins}m ago` : mins < 1440 ? `${Math.floor(mins / 60)}h ago` : `${Math.floor(mins / 1440)}d ago`
-                      const inner = (
-                        <>
-                          <span className="tb-notif-dot" style={{ background: DOT[n.type] || '#6b6b6b' }} />
-                          <div className="tb-notif-content">
-                            <div className="tb-notif-title">
-                              <Icon name={ICON[n.type] ?? 'dot'} size={13} style={{ display: 'inline-block', verticalAlign: '-2px', marginRight: 5 }} />
-                              {n.title}
-                            </div>
-                            {n.body && <div className="tb-notif-body">{n.body}</div>}
-                            <div className="tb-notif-time">{timeAgo}</div>
-                          </div>
-                        </>
-                      )
-                      return n.href ? (
-                        <Link key={n.id} href={n.href} className="tb-notif-item" style={{ opacity: n.is_read ? 0.65 : 1 }} onClick={() => setNotifOpen(false)}>{inner}</Link>
-                      ) : (
-                        <div key={n.id} className="tb-notif-item" style={{ opacity: n.is_read ? 0.65 : 1 }}>{inner}</div>
-                      )
-                    })
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+          {/* One inbox for everything: rent, email, sign-ins, leads. */}
+          {user && currentPortal === 'landlord' && <ActivityBell />}
 
           {/* Profile dropdown */}
           {user && (
@@ -1065,7 +975,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                               <span className="sb-nav-label">{item.label}</span>
                               {badge ? (
                                 <span className="sb-nav-badge" style={{ background: badge.color }}>
-                                  {badge.prefix ?? ''}{badge.count}
+                                  {badge.prefix ?? ''}{badge.count}{badge.suffix ?? ''}
                                 </span>
                               ) : locked ? (
                                 <span className="sb-nav-lock" aria-hidden="true">🔒</span>
@@ -1152,7 +1062,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 <span className="mob-tab-label">{item.short ?? item.label}</span>
                 {badge ? (
                   <span style={{ position: 'absolute', top: 6, right: '50%', marginRight: -18, background: badge.color, color: '#fff', fontSize: '9px', fontWeight: 700, padding: '1px 5px', borderRadius: '10px', minWidth: 16, textAlign: 'center' }}>
-                    {badge.prefix ?? ''}{badge.count}
+                    {badge.prefix ?? ''}{badge.count}{badge.suffix ?? ''}
                   </span>
                 ) : isLocked(item.href) ? (
                   <span aria-hidden="true" style={{ position: 'absolute', top: 5, right: '50%', marginRight: -16, fontSize: 9, opacity: 0.8 }}>🔒</span>

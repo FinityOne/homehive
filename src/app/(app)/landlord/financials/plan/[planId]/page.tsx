@@ -30,13 +30,14 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { fmtCurrency, fmtDate } from '@/lib/payments'
 import { useMoney } from '@/lib/useMoney'
-import { buildTree, leaseHref } from '@/lib/financialsTree'
+import { buildTree, leaseHref, propertyHref } from '@/lib/financialsTree'
 import MoneyHub from '@/components/finance/MoneyHub'
 import CommandPalette, { usePaletteShortcut } from '@/components/finance/CommandPalette'
 import { GLYPH_CSS } from '@/components/finance/Glyph'
 import { ProgressBar, VIZ_CSS } from '@/components/finance/Charts'
 import { dayOrdinal } from '@/components/finance/ChargeSheet'
 import { FINANCE_THEME } from '@/lib/financeTheme'
+import ActivityInline from '@/components/activity/ActivityInline'
 
 const PlanWorkspace = dynamic(() => import('@/components/payments/PlanWorkspace'), { ssr: false })
 
@@ -74,7 +75,7 @@ export default function PlanLedgerPage({
             { label: 'Portfolio', href: '/landlord/financials/portfolio' },
             ...(lease
               ? [
-                  { label: lease.propertyName, href: `/landlord/financials/portfolio#p-${lease.propertyId}` },
+                  { label: lease.propertyName, href: propertyHref(lease.propertyId) },
                   { label: lease.label, href: leaseHref(lease.key) },
                 ]
               : []),
@@ -181,6 +182,18 @@ export default function PlanLedgerPage({
         )}
 
         <PlanWorkspace planId={planId} embedded />
+
+        {/* The ledger says what each charge *is*. This says what happened to
+            it — paid, submitted and still clearing, declined, chased, opened.
+            Together they are the answer to "why does this row still say
+            unpaid", which the ledger alone has never been able to give. */}
+        <ActivityInline
+          planId={planId}
+          title="Recent activity on this tenancy"
+          limit={8}
+          lane="money"
+          emptyHint="Payments, reminders and receipts on this plan will show up here."
+        />
       </div>
 
       <CommandPalette tree={tree} open={find} onClose={() => setFind(false)} />

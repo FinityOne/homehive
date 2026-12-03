@@ -12,24 +12,11 @@ import {
   type Economics, type SettleMethod, type RevenueSource,
 } from './platformFees'
 
-/**
- * List price of each thing a landlord can buy, in cents.
- *
- * The retired plans stay here: their rows are still in the database and a
- * revenue report that silently prices them at zero is worse than no report.
- */
-const PLAN_PRICE_CENTS: Record<string, number> = {
-  // Current tiers, priced by property count.
-  starter:         1999,
-  growth:          4999,
-  unlimited:      19999,
-  // Retired — historical rows only.
-  single_listing:  2999,
-  two_listing:     4999,
-  lifetime:       29900,
-  per_lead:         199,
-  legacy_free:        0,
-}
+// List prices — live tiers and retired plans alike — come from
+// `landlordPlans.ts`, which is the one place a price is written down. This file
+// used to keep its own copy, which is how the admin API ended up pricing the
+// live tiers at zero while this one priced them correctly.
+import { planPriceCents } from './landlordPlans'
 
 /** What a subscription line should read as on the ledger. */
 const PLAN_LINE_ITEM: Record<string, string> = {
@@ -65,6 +52,22 @@ export type PaymentRow = {
   updated_at: string | null
   category?: string | null
   label?: string | null
+  /**
+   * The instant the tenant *submitted* the payment, which is the date every
+   * late fee is judged against — never `paid_date`. An ACH debit sent on the
+   * 1st and cleared on the 10th was on time, and measuring to the clearing
+   * date bills the tenant for the bank's own window. The books had no such
+   * column at all, so every ACH payment on the platform read as late here.
+   */
+  submitted_at?: string | null
+  /** Late-fee money that genuinely arrived on this charge. */
+  late_fee_paid?: Num
+  /**
+   * Late fee written off on this charge, summed from `late_fee_waivers` and
+   * attached by the caller. A forgiven fee is not owed, so anything deriving a
+   * collectable figure must subtract it — see `ScheduledPayment.late_fee_waived`.
+   */
+  late_fee_waived?: Num
 }
 export type PropertyRef = { id: string; name: string | null }
 export type PlanRow = {
@@ -247,7 +250,7 @@ export function buildFinancials(input: FinancialsInput) {
 
   for (const s of subs) {
     if (isComped(s.stripe_subscription_id)) continue
-    const priceCents = PLAN_PRICE_CENTS[s.plan_type] ?? 0
+    const priceCents = planPriceCents(s.plan_type)
     if (priceCents === 0 || !s.created_at) continue
     const start = String(s.created_at).slice(0, 10)
 
@@ -291,7 +294,7 @@ export function buildFinancials(input: FinancialsInput) {
   for (const u of unlocks) {
     if (u.unlock_type !== 'per_lead' || !u.created_at) continue
     const date = String(u.created_at).slice(0, 10)
-    const e = economics({ passThroughCents: 0, feeCents: PLAN_PRICE_CENTS.per_lead, method: 'card' })
+    const e = economics({ passThroughCents: 0, feeCents: planPriceCents('per_lead'), method: 'card' })
     txns.push({
       id: `unlock:${u.id}`, kind: 'per_lead', source: 'per_lead',
       date, month: monthKey(date), status: 'paid', method: 'card', onPlatform: true, ...e,
