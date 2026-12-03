@@ -1,15 +1,14 @@
 /**
- * Waive the late fees on **December 2026 rent**, and remind the tenants who
- * still owe that rent to pay it.
+ * Waive the late fees on **December 2026 rent**, and tell the tenants.
  *
- * This exists because the landlord asked for both, and there was no browser
+ * This exists because the landlord asked for it and there was no browser
  * session to press the buttons with. It is the admin path, not a second
  * implementation: it imports `explainLateFee` (the one engine that decides what
- * a fee is), `buildRentReminderEmail` and `logPaymentEmail` — the same
- * functions POST /api/landlord/late-fees/waive and POST
- * /api/payments/[planId]/remind call — so the waiver rows, the email and the
- * history are what the portal would have produced. The only thing it skips is
- * the bearer-token check; ownership is asserted below against
+ * a fee is), `buildRentReminderEmail`, `buildWaiverTenantEmail` and
+ * `logPaymentEmail` — the same functions POST /api/landlord/late-fees/waive and
+ * POST /api/payments/[planId]/remind call — so the waiver rows, the emails and
+ * the history are what the portal would have produced. The only thing it skips
+ * is the bearer-token check; ownership is asserted below against
  * `payment_plans.owner_id`, so a wrong id fails rather than mailing a
  * stranger's tenant.
  *
@@ -20,53 +19,71 @@
  * late fee" means precisely *the fee assessed on a `scheduled_payments` row
  * whose `due_date` falls in December 2026*. The window below is therefore the
  * definition of the instruction, and every row it finds is printed before
- * anything is written. Gina's $30 fee on **October** rent and Abigail's
- * already-waived **September** fee are both outside it and are not touched.
+ * anything is written. Gina's fee on **October** rent, Gauge's on **November**
+ * and Abigail's already-waived **September** fee are all outside it and are
+ * never touched.
  *
- * ── Two readings of "waive", and why the mode is explicit ───────────────────
+ * ── Two readings of "waive" ─────────────────────────────────────────────────
  *
  * A waiver stores a **fixed amount**, because it is a record of what was
- * forgiven on the day it was forgiven. The fee itself keeps being derived. So:
+ * forgiven. The fee itself keeps being derived. So:
  *
- *   --mode=accrued   Waive what has accrued so far ($30 a head on 3 December).
- *                    Clears the balance today. Tomorrow the rule assesses $45,
- *                    subtracts the $30, and $15 is owed again — so this is
- *                    goodwill for the delay to date, not an exemption, and the
- *                    email says exactly that.
+ *   --mode=accrued   Waive what has accrued so far. Clears the balance today,
+ *                    but tomorrow the rule assesses more, subtracts the stored
+ *                    figure, and the difference is owed again. Goodwill for the
+ *                    delay to date, not an exemption.
  *
- *   --mode=month     Waive December's late fee outright, whenever they pay. The
- *                    rule here has no ceiling, so `explainLateFee` caps the fee
- *                    at the size of the charge; waiving that amount forgives
- *                    every fee December's rent can ever carry.
+ *   --mode=month     Waive December's late fee outright, whenever they pay.
+ *                    There is no "forgive this month" flag, and the honest way
+ *                    to express it is to waive the ceiling the fee could ever
+ *                    reach: `explainLateFee` caps an uncapped rule at the size
+ *                    of the charge, so waiving that forgives every fee December
+ *                    can carry. Every consumer clamps the stored figure to what
+ *                    was actually assessed — `chargeBreakdown` on the landlord
+ *                    side, `tenantCharges` on the tenant side — so nobody is
+ *                    ever shown the ceiling as though it were money forgiven.
  *
  * There is no default. Picking one silently would either under-deliver (the fee
- * reappears the next morning, after we have emailed three people that it was
- * waived) or forgive 25× more than was asked.
+ * reappears the next morning, after people have been told it was waived) or
+ * forgive far more than was asked.
  *
- * ── One email, not two ──────────────────────────────────────────────────────
+ * ── Which email, and why it depends on the mode ─────────────────────────────
  *
- * The waive route would send a "your fee is waived" notice and the remind route
- * a "please pay" notice. Two emails to the same person in the same minute turns
- * goodwill into noise — the waive route says so itself about batching. So the
- * waiver is recorded quietly and *announced inside the rent reminder*, via its
- * `customMessage`, which is one email that says both things. `tenant_notified_at`
- * is stamped only when that email actually leaves, so the ledger never claims a
- * waiver was announced when the send failed.
+ * The two modes are *different promises*, so they cannot share a template.
+ *
+ *   accrued  `buildWaiverTenantEmail` says "nothing further will be charged for
+ *            that month", which in this mode would be false by tomorrow. So the
+ *            waiver is recorded quietly and announced inside the rent reminder
+ *            via `customMessage`, whose wording says plainly that the fee
+ *            restarts if the rent stays unpaid. One email that says both
+ *            things, rather than two in the same minute — which is what the
+ *            waive route itself says about batching.
+ *
+ *   month    `buildWaiverTenantEmail` is exactly right, and its promise is now
+ *            true. No rent demand goes with it: that is a separate message, it
+ *            has already been sent, and repeating it alongside good news reads
+ *            as a mistake. The rent still outstanding is stated once at the
+ *            foot of the waiver notice, which is what that template's
+ *            `rentOutstanding` is for.
+ *
+ * Either way `tenant_notified_at` is stamped only once the send succeeds, so
+ * the ledger never claims a waiver was announced when the mail failed.
  *
  * Dry run (default — prints every figure and every email, writes nothing):
  *   node --experimental-strip-types --no-warnings \
  *     --env-file=/Users/hpmaharaja/hustle/FinityOne/tech/homehive/.env.local \
  *     --import ./scripts/ts-resolve.mjs \
- *     scripts/waive-december-2026-late-fees.mjs --mode=accrued
+ *     scripts/waive-december-2026-late-fees.mjs --mode=month
  *
  * For real:
- *   … --mode=accrued --send
+ *   … --mode=month --send
  */
 import { createClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
 
 const { explainLateFee, billingToday, fmtMoney } = await import('../src/lib/rentPayments.ts')
 const { buildRentReminderEmail } = await import('../src/lib/rentReminderEmails.ts')
+const { buildWaiverTenantEmail } = await import('../src/lib/lateFeeWaiverEmails.ts')
 const { logPaymentEmail } = await import('../src/lib/paymentEmailLog.ts')
 
 const SEND = process.argv.includes('--send')
@@ -75,7 +92,8 @@ const MODE = modeArg ? modeArg.slice('--mode='.length) : null
 
 if (MODE !== 'accrued' && MODE !== 'month') {
   console.error('Refusing to run without an explicit --mode=accrued or --mode=month.')
-  console.error('See the file note: the two forgive very different amounts.')
+  console.error('See the file note: the two forgive very different amounts and make')
+  console.error('different promises to the tenant.')
   process.exit(1)
 }
 
@@ -85,18 +103,10 @@ if (MODE !== 'accrued' && MODE !== 'month') {
 // scripts hard-code theirs: a script that forgives money and mails real tenants
 // should be read before it is run, and these are the values a reader checks.
 const OWNER_ID = '16f7ab29-9a38-4883-9fa9-816185f73f60'
+const LANDLORD_NAME = 'Heran Patel'
+const LANDLORD_EMAIL = 'heran@maharajaestates.com'
 const WINDOW = { from: '2026-12-01', toExclusive: '2027-01-01' }
 const MONTH_LABEL = 'December 2026'
-
-/** The landlord's own words on the waiver, shown verbatim in the reminder. */
-const TENANT_NOTE = MODE === 'month'
-  ? `We've waived the late fee on your ${MONTH_LABEL} rent in full — you won't be charged a late fee on this month's rent at all, whenever it reaches us. The rent itself is still outstanding, so please settle it when you can.`
-  : `We've cleared the late fee that had built up on your ${MONTH_LABEL} rent, so nothing is owed in fees today. Please note it isn't an exemption: the fee starts adding up again from tomorrow if the rent is still unpaid, so settling it now is what keeps it at zero.`
-
-/** The landlord's private reason, on the waiver row. */
-const REASON = MODE === 'month'
-  ? `${MONTH_LABEL} late fees waived in full by the landlord.`
-  : `${MONTH_LABEL} late fees accrued to ${billingToday(new Date())} waived by the landlord.`
 
 const db = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -109,6 +119,16 @@ const round2 = (n) => Math.round(n * 100) / 100
 const now = new Date()
 const today = billingToday(now)
 
+/** The landlord's words to the tenant. Never the private `reason`. */
+const TENANT_NOTE = MODE === 'month'
+  ? `We've waived the late fee on your ${MONTH_LABEL} rent in full — there'll be no late fee on this month at all, whenever the rent reaches us. The rent itself is still outstanding, so please settle it when you can.`
+  : `We've cleared the late fee that had built up on your ${MONTH_LABEL} rent, so nothing is owed in fees today. Please note it isn't an exemption: the fee starts adding up again from tomorrow if the rent is still unpaid, so settling it now is what keeps it at zero.`
+
+/** The landlord's private reason, on the waiver row. */
+const REASON = MODE === 'month'
+  ? `${MONTH_LABEL} late fees waived in full by the landlord — no late fee is to be collected on this month's rent whenever it is paid.`
+  : `${MONTH_LABEL} late fees accrued to ${today} waived by the landlord.`
+
 console.log(`\nMode: ${MODE}   Billing day: ${today}   ${SEND ? '*** LIVE SEND ***' : '(dry run)'}`)
 console.log(`Scope: scheduled_payments.due_date in [${WINDOW.from}, ${WINDOW.toExclusive})\n`)
 
@@ -118,7 +138,7 @@ const { data: charges, error } = await db
   .select(`
     id, plan_id, plan_tenant_id, due_date, amount, status,
     paid_amount, paid_date, submitted_at, late_fee_paid,
-    reminder_count, reminder_sent_at,
+    reminder_count, reminder_sent_at, late_fee_reminder_count,
     plan:payment_plans (
       id, owner_id, name,
       property:properties ( name ),
@@ -159,6 +179,10 @@ for (const c of charges ?? []) {
     paid_amount: num(c.paid_amount), late_fee_paid: num(c.late_fee_paid),
   }, 0, now)
 
+  // The ceiling a fee on this charge can ever reach. With no `max_total_fees`
+  // the rule is held to the size of the charge — see `explainLateFee`.
+  const ceiling = rule?.max_total_fees != null ? num(rule.max_total_fees) : num(c.amount)
+
   rows.push({
     charge: c, plan, payer, rule, x,
     propertyName: one(plan.property)?.name ?? plan.name,
@@ -166,6 +190,11 @@ for (const c of charges ?? []) {
     // A `processing` row is money already sent; its rent is not chased.
     rentChased: !(c.status === 'paid' || c.status === 'processing'
       || num(c.paid_amount) >= num(c.amount)),
+    waiveAmount: MODE === 'month' ? round2(ceiling) : x.outstanding,
+    // What the tenant is actually being forgiven *today*. In `month` mode the
+    // stored figure is a ceiling, so this — not `waiveAmount` — is what any
+    // email may quote.
+    forgivenNow: MODE === 'month' ? x.assessed : x.outstanding,
   })
 }
 
@@ -173,42 +202,54 @@ for (const c of charges ?? []) {
 console.log(`Found ${rows.length} ${MONTH_LABEL} rent charge(s) on active leases.\n`)
 
 const toWaive = []
+const toAnnounce = []
 const toRemind = []
 
 for (const r of rows) {
-  // The ceiling a fee on this charge can ever reach. With no `max_total_fees`
-  // the rule is held to the size of the charge — see `explainLateFee`.
-  const ceiling = r.rule?.max_total_fees != null
-    ? num(r.rule.max_total_fees)
-    : num(r.charge.amount)
-  const waiveAmount = MODE === 'month' ? round2(ceiling) : r.x.outstanding
-
-  const bits = [
+  console.log('  ' + [
     r.payer.name.padEnd(18),
     `rent ${fmtMoney(num(r.charge.amount)).padStart(9)} ${r.charge.status.padEnd(10)}`,
     `fee now ${fmtMoney(r.x.outstanding).padStart(7)}`,
+    `assessed ${fmtMoney(r.x.assessed).padStart(7)}`,
     `${r.x.daysPastDue}d late`,
     r.x.frozen ? 'frozen' : 'accruing',
-  ]
-  console.log('  ' + bits.join(' | '))
+  ].join(' | '))
 
-  if (waiveAmount > 0 && (r.x.outstanding > 0 || MODE === 'month')) {
-    toWaive.push({ ...r, waiveAmount })
-    console.log(`      → waive ${fmtMoney(waiveAmount)}`)
+  // In `month` mode every December charge gets the waiver, including the ones
+  // whose fee is currently zero because the rent was submitted on time: if that
+  // debit later fails and the row reverts to unpaid, December is still forgiven.
+  if (r.waiveAmount > 0 && (MODE === 'month' || r.x.outstanding > 0)) {
+    toWaive.push(r)
+    console.log(`      → waive ${fmtMoney(r.waiveAmount)}` +
+      (MODE === 'month' ? ` (ceiling; ${fmtMoney(r.forgivenNow)} assessed so far)` : ''))
   } else {
     console.log(`      → no fee to waive`)
   }
 
-  if (r.rentChased && r.rentOutstanding > 0) {
+  // Only worth telling someone about a fee that actually existed. "We have
+  // waived a fee you never had" is noise.
+  if (r.forgivenNow > 0) {
+    toAnnounce.push(r)
+    console.log(`      → announce ${fmtMoney(r.forgivenNow)} forgiven`)
+  } else {
+    console.log(`      → nothing to announce (no fee was ever assessed)`)
+  }
+
+  // The rent demand rides along only in `accrued` mode — see the file note.
+  if (MODE === 'accrued' && r.rentChased && r.rentOutstanding > 0) {
     toRemind.push(r)
     console.log(`      → remind: ${fmtMoney(r.rentOutstanding)} of ${MONTH_LABEL} rent outstanding`)
-  } else {
-    console.log(`      → no reminder (rent ${r.charge.status})`)
   }
 }
 
-console.log(`\nWaivers: ${toWaive.length} totalling ${fmtMoney(toWaive.reduce((s, r) => s + r.waiveAmount, 0))}`)
-console.log(`Reminders: ${toRemind.length} to ${toRemind.map(r => r.payer.email).join(', ') || '(nobody)'}\n`)
+console.log(`\nWaivers:   ${toWaive.length}`)
+console.log(`Announced: ${toAnnounce.length} (${MODE === 'month' ? 'waiver notice' : 'inside the rent reminder'})`)
+if (MODE === 'month') {
+  console.log(`Reminders: 0 — the rent demand is a separate message and has already been sent.`)
+} else {
+  console.log(`Reminders: ${toRemind.length}`)
+}
+console.log()
 
 // ── Record the waivers ──────────────────────────────────────────────────────
 if (toWaive.length > 0) {
@@ -226,65 +267,93 @@ if (toWaive.length > 0) {
         tenant_notified_email: null,
       })),
       // Waiving twice is the same decision, so a repeat updates rather than
-      // failing on the unique constraint.
+      // failing on the unique constraint. That is also how `accrued` is
+      // upgraded to `month`: the stored figure is replaced, not added to.
       { onConflict: 'scheduled_payment_id' },
     )
     if (wErr) { console.error('waiver write failed:', wErr.message); process.exit(1) }
     console.log(`✓ recorded ${toWaive.length} waiver(s)`)
   } else {
-    console.log(`(dry run) would record ${toWaive.length} waiver(s) with reason: "${REASON}"`)
+    console.log(`(dry run) would record ${toWaive.length} waiver(s), reason: "${REASON}"`)
   }
 }
 
-// ── The one email: pay December's rent, and the fee has been waived ─────────
+// ── Tell the tenants ────────────────────────────────────────────────────────
 const resend = SEND ? new Resend(process.env.RESEND_API_KEY) : null
 const FROM = 'HomeHive <hello@homehive.live>'
 const PAY_URL = 'https://homehive.live/dashboard/lease?tab=payments&pay=1'
 
-for (const r of toRemind) {
-  const waived = toWaive.find(w => w.charge.id === r.charge.id)
+/** The waiver notice (month mode): good news, and the rent said once at the end. */
+const buildMonthEmail = (r) => buildWaiverTenantEmail({
+  tenantName: r.payer.name,
+  propertyName: r.propertyName,
+  rows: [{
+    label: `${MONTH_LABEL} rent`,
+    dueDate: r.charge.due_date,
+    // What was actually assessed, never the stored ceiling.
+    amount: r.forgivenNow,
+    // No late-fee reminder was ever sent for this charge, so they were not
+    // chased for it — claiming otherwise would be a small invention.
+    askedBefore: num(r.charge.late_fee_reminder_count) > 0,
+  }],
+  tenantNote: TENANT_NOTE,
+  landlordName: LANDLORD_NAME,
+  landlordEmail: LANDLORD_EMAIL,
+  rentOutstanding: r.rentOutstanding,
+})
 
-  const built = buildRentReminderEmail({
-    tenantName: r.payer.name,
-    propertyName: r.propertyName,
-    // DELIBERATELY the December charge alone. This plan carries seven further
-    // pending months (Jan–Jul 2027) that are not yet due; asking for all of
-    // them would turn a $770 reminder into a $6,165 demand.
-    rows: [{
-      label: `Rent — ${MONTH_LABEL}`,
-      dueDate: r.charge.due_date,
-      amount: r.rentOutstanding,
-      daysLate: r.x.daysPastDue,
-      kind: 'rent',
-    }],
-    payUrl: PAY_URL,
-    landlordName: 'Heran Patel',
-    landlordEmail: 'heran@maharajaestates.com',
-    // The rule is deliberately not quoted. `customMessage` below already says
-    // what happened to the fee and, in `accrued` mode, that it restarts —
-    // which is the honest version. Printing "$15 every day, no maximum"
-    // underneath a sentence forgiving that very fee reads as a threat.
-    lateFeeNote: null,
-    customMessage: waived ? TENANT_NOTE : null,
-  })
+/** The rent reminder carrying the waiver note (accrued mode). */
+const buildAccruedEmail = (r) => buildRentReminderEmail({
+  tenantName: r.payer.name,
+  propertyName: r.propertyName,
+  // DELIBERATELY the December charge alone. This plan carries seven further
+  // pending months (Jan–Jul 2027) that are not yet due; asking for all of
+  // them would turn a $770 reminder into a $6,165 demand.
+  rows: [{
+    label: `Rent — ${MONTH_LABEL}`,
+    dueDate: r.charge.due_date,
+    amount: r.rentOutstanding,
+    daysLate: r.x.daysPastDue,
+    kind: 'rent',
+  }],
+  payUrl: PAY_URL,
+  landlordName: LANDLORD_NAME,
+  landlordEmail: LANDLORD_EMAIL,
+  // The rule is deliberately not quoted. `customMessage` already says what
+  // happened to the fee and that it restarts, which is the honest version;
+  // printing "$15 every day, no maximum" under a sentence forgiving that very
+  // fee reads as a threat.
+  lateFeeNote: null,
+  customMessage: TENANT_NOTE,
+})
+
+// In `month` mode the recipients are the people whose fee actually existed; in
+// `accrued` mode the reminder is the vehicle, so it is the people who owe rent.
+const recipients = MODE === 'month' ? toAnnounce : toRemind
+
+for (const r of recipients) {
+  const built = MODE === 'month' ? buildMonthEmail(r) : buildAccruedEmail(r)
+  const kind = MODE === 'month' ? 'late_fee_waived' : 'rent_request'
+  const amount = MODE === 'month' ? r.forgivenNow : r.rentOutstanding
 
   console.log(`\n── ${r.payer.name} <${r.payer.email}> ──`)
   console.log(`SUBJECT: ${built.subject}`)
-  if (!SEND) console.log(built.text)
-
-  if (!SEND) continue
+  if (!SEND) { console.log(built.text); continue }
 
   const items = [{
-    scheduledPaymentId: r.charge.id, specialPaymentId: null,
-    label: `Rent — ${MONTH_LABEL}`, dueDate: r.charge.due_date,
-    amount: r.rentOutstanding, kind: 'rent',
+    scheduledPaymentId: r.charge.id,
+    specialPaymentId: null,
+    label: MODE === 'month' ? `Late fee — ${MONTH_LABEL} rent` : `Rent — ${MONTH_LABEL}`,
+    dueDate: r.charge.due_date,
+    amount,
+    kind: MODE === 'month' ? 'late_fee' : 'rent',
   }]
 
   try {
     const { data, error: sErr } = await resend.emails.send({
       from: FROM, to: r.payer.email,
       subject: built.subject, html: built.html, text: built.text,
-      replyTo: 'heran@maharajaestates.com',
+      replyTo: LANDLORD_EMAIL,
     })
     // Resend reports a rejection in `error` rather than throwing, so without
     // this a bounced address would be logged and counted as delivered.
@@ -293,40 +362,39 @@ for (const r of toRemind) {
     await logPaymentEmail({
       planId: r.charge.plan_id, planTenantId: r.payer.id,
       recipientEmail: r.payer.email, recipientName: r.payer.name,
-      subject: built.subject, kind: 'rent_request', audience: 'tenant',
+      subject: built.subject, kind, audience: 'tenant',
       trigger: 'manual', status: 'sent', providerId: data?.id ?? null,
-      customMessage: waived ? TENANT_NOTE : null,
-      sentBy: OWNER_ID, items,
+      customMessage: TENANT_NOTE, sentBy: OWNER_ID, items,
     })
 
     // The waiver was announced in this email, so now it is true to say so.
-    if (waived) {
-      await db.from('late_fee_waivers')
-        .update({ tenant_notified_at: new Date().toISOString(), tenant_notified_email: r.payer.email })
-        .eq('scheduled_payment_id', r.charge.id)
-    }
+    await db.from('late_fee_waivers')
+      .update({ tenant_notified_at: new Date().toISOString(), tenant_notified_email: r.payer.email })
+      .eq('scheduled_payment_id', r.charge.id)
 
-    // Keep the route's bookkeeping, so Financials shows the tenant was chased.
-    await db.from('scheduled_payments')
-      .update({
-        reminder_sent_at: new Date().toISOString(),
-        reminder_count: (r.charge.reminder_count ?? 0) + 1,
-      })
-      .eq('id', r.charge.id)
+    // Only a rent demand is a reminder. Bumping this for a waiver notice would
+    // corrupt the one number the rent-reminder flow reasons about.
+    if (MODE === 'accrued') {
+      await db.from('scheduled_payments')
+        .update({
+          reminder_sent_at: new Date().toISOString(),
+          reminder_count: num(r.charge.reminder_count) + 1,
+        })
+        .eq('id', r.charge.id)
+    }
 
     console.log(`✓ sent to ${r.payer.email}`)
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e)
     console.error(`✗ FAILED ${r.payer.email}: ${why}`)
-    // A failed send is history too — silence in the log reads as "never
-    // chased" rather than "never arrived".
+    // A failed send is history too — silence in the log reads as "never told"
+    // rather than "never arrived".
     await logPaymentEmail({
       planId: r.charge.plan_id, planTenantId: r.payer.id,
       recipientEmail: r.payer.email, recipientName: r.payer.name,
-      subject: built.subject, kind: 'rent_request', audience: 'tenant',
+      subject: built.subject, kind, audience: 'tenant',
       trigger: 'manual', status: 'failed', error: why,
-      customMessage: waived ? TENANT_NOTE : null,
-      sentBy: OWNER_ID, items,
+      customMessage: TENANT_NOTE, sentBy: OWNER_ID, items,
     })
   }
 }

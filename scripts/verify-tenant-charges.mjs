@@ -37,6 +37,8 @@ const check = (name, got, want) => {
   ;(ok ? pass : fail).push(`${name} — got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
 }
 
+const round2 = (n) => Math.round(n * 100) / 100
+
 const rent = (over = {}) => ({
   id: 'sp1', due_date: '2026-11-01', amount: 900, status: 'pending',
   paid_amount: 0, paid_date: null, submitted_at: null,
@@ -171,6 +173,68 @@ const rent = (over = {}) => ({
   const h = tenantCharges([half], [], DAILY, new Date('2026-12-01T20:00:00Z'))
   check('half waived: half still owed', h.lateFees[0]?.lateFee, 30)
   check('…and the waiver is visible too', h.waived.length, 1)
+}
+
+// ── 5b. A whole month forgiven, not a figure ────────────────────────────────
+//
+// The only way to say "no late fee on December, however late it ends up being"
+// is to waive the ceiling the fee could ever reach — under an uncapped rule
+// that is the size of the charge. So the row stores $900 against a fee that has
+// so far assessed $45, and every figure the tenant reads must be the $45.
+{
+  const forgiven = rent({
+    late_fee_waived: 900,
+    late_fee_waiver: { amount: 900, waivedOn: '2026-11-03T12:00:00Z', note: 'Waived in full.' },
+  })
+  // 2026-11-04 noon Phoenix: three days past due, $45 assessed.
+  const c = tenantCharges([forgiven], [], DAILY, new Date('2026-11-04T19:00:00Z'))
+
+  check('a month-wide waiver owes nothing', [c.lateFees.length, c.lateFeeTotal], [0, 0])
+  // The bug: the stored $900 was reported, telling the tenant that $900 of
+  // late fees had been cleared — money never charged and never owed.
+  check('…and reports only what was actually assessed', c.waived[0]?.amount, 45)
+  check('…still carrying the landlord\'s note', c.waived[0]?.note, 'Waived in full.')
+
+  // It grows with the fee it forgives, rather than being frozen at the stored
+  // figure — six days past due is $90 forgiven.
+  const later = tenantCharges([forgiven], [], DAILY, new Date('2026-11-07T19:00:00Z'))
+  check('the figure tracks the fee it forgives', later.waived[0]?.amount, 90)
+
+  // Nothing accrued yet means nothing forgiven yet. "$0.00 cleared" is noise,
+  // not goodwill, so the row stays out until there is something to show.
+  const notYet = tenantCharges([forgiven], [], DAILY, new Date('2026-11-01T19:00:00Z'))
+  check('a waiver on a charge that has not accrued shows nothing', notYet.waived.length, 0)
+
+  // And the part-payment figures stay coherent. The tenant page prints
+  // "$paidSoFar of $chargeTotal already paid", so the identity that has to hold
+  // is chargeTotal − paidSoFar === what is still owed.
+  const partly = rent({
+    late_fee_paid: 15,
+    late_fee_waived: 900,
+    late_fee_waiver: { amount: 900, waivedOn: '2026-11-03T12:00:00Z', note: null },
+  })
+  const p = tenantCharges([partly], [], DAILY, new Date('2026-11-04T19:00:00Z'))
+  check('a fully forgiven fee leaves nothing payable', p.lateFees.length, 0)
+
+  // Half forgiven, so a fee row survives and its arithmetic is checkable.
+  const capped = rent({
+    late_fee_waived: 20,
+    late_fee_waiver: { amount: 20, waivedOn: '2026-11-03T12:00:00Z', note: null },
+  })
+  const q = tenantCharges([capped], [], DAILY, new Date('2026-11-04T19:00:00Z'))
+  const row = q.lateFees[0]
+  check('assessed is the charge total', row?.chargeTotal, 45)
+  check('…paid so far is the $20 forgiven, not the stored amount', row?.paidSoFar, 20)
+  check('…and the identity holds', round2(row.chargeTotal - row.paidSoFar), row?.lateFee)
+
+  // Fee money that arrived recorded as rent is credited here too — it was
+  // missing from the old hand-summed figure.
+  const overpaid = rent({
+    status: 'paid', paid_amount: 930, paid_date: '2026-11-04',
+    submitted_at: '2026-11-04T19:00:00Z',
+  })
+  const o = tenantCharges([overpaid], [], DAILY, new Date('2026-11-10T19:00:00Z'))
+  check('an overpayment counts as fee already paid', o.lateFees[0]?.paidSoFar, 30)
 }
 
 // ── 6. Cancelled rent charges nothing at all ───────────────────────────────
