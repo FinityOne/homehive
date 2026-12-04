@@ -59,6 +59,35 @@
  * normally. A phone cannot show five panes and a rail at once, and pretending
  * otherwise would mean five illegible ones.
  *
+ * ── Where the depth went ───────────────────────────────────────────────────
+ *
+ * Fitting on the screen means some things had to leave it, and they live on
+ * three sub-routes under this one. The deck is what you read; these are what
+ * you go and study:
+ *
+ *   • `dashboard/portfolio` — every property as a card, with its rooms,
+ *     leases, leads and what it is owed. Reached from the Properties pane's
+ *     foot, because it is that pane with the detail put back.
+ *   • `dashboard/pulse` — the traffic report at full width, away from the
+ *     rail. Reached from the Traffic pane's foot, for the same reason.
+ *   • `dashboard/analytics` — the lead, occupancy and collection trends.
+ *     Reached from the *header*, not a pane foot, because it is the one page
+ *     that is not behind a single figure: it is three panes' worth of history
+ *     in one place.
+ *
+ * Every one of those links goes through `withScope`, so a landlord who has
+ * narrowed the deck to one building stays narrowed when they go deeper. The
+ * figures on the far side derive from this same model, so they cannot disagree
+ * with the figure that sent the landlord looking — which is the whole reason
+ * the depth is a route rather than a second implementation.
+ *
+ * Each pane gets exactly one way out, at its foot, and no pane gets two — a
+ * pane with two ways out stops having a point of view. For Properties and
+ * Traffic that way out is the depth page above. For Money, Demand and People
+ * it is the section that owns the work instead (collections, the pipeline,
+ * renewals), because those panes are a prompt to go and do something rather
+ * than a summary to go and study.
+ *
  * ── What is not here ───────────────────────────────────────────────────────
  *
  * The figures. They are all derived in `src/lib/overviewModel.ts`, which is
@@ -87,6 +116,9 @@ import {
 import TrendArea, { TREND_AREA_CSS, type TrendPoint } from './TrendArea'
 import { useSize } from './useSize'
 import ListingPulse from './ListingPulse'
+// Carries the chosen property through to a depth page, so a landlord who has
+// scoped the deck to one building does not arrive at the full portfolio.
+import { withScope } from './ScopePills'
 
 // ─── THE PANES ───────────────────────────────────────────────────────────────
 
@@ -357,6 +389,14 @@ export default function LandlordOverview() {
                 label="Property"
               />
             )}
+            {/* Trends belong up here rather than on a pane, because they are
+                the only depth page that is not *behind* one figure: it holds
+                the lead, occupancy and collection charts together, which is
+                three panes' worth. A tile's own depth page hangs off that
+                tile's pane instead — see the pane feet below. */}
+            <Link className="btn-secondary" href={withScope('/landlord/dashboard/analytics', scope)}>
+              Analytics
+            </Link>
             <Link className="btn-secondary" href="/landlord/financials">Financials</Link>
             <Link className="btn-primary" href="/landlord/listings/new">
               <Glyph name="building" size={15} />
@@ -469,12 +509,23 @@ export default function LandlordOverview() {
             <div className="pane-body">
               {pane === 'money'      && <MoneyPane o={s} bars={bars} span={span} router={router} />}
               {pane === 'demand'     && <DemandPane o={s} trend={trend} total={trendTotal} range={range} />}
-              {pane === 'properties' && <PropertiesPane o={s} />}
+              {pane === 'properties' && <PropertiesPane o={s} scope={scope} />}
               {pane === 'people'     && <PeoplePane o={s} properties={properties} router={router} />}
               {pane === 'traffic'    && (
-                <div className="pane-scroll">
-                  <ListingPulse slug={scope === 'all' ? null : scope} />
-                </div>
+                <>
+                  <div className="pane-scroll">
+                    <ListingPulse slug={scope === 'all' ? null : scope} />
+                  </div>
+                  {/* The same report, on its own route at full width. This is
+                      the one pane the rail genuinely costs: the pulse's funnel
+                      and per-listing table are the widest things in the
+                      product, and here they share the screen with it. */}
+                  <div className="pane-foot">
+                    <Link className="btn-secondary sm" href={withScope('/landlord/dashboard/pulse', scope)}>
+                      Open the traffic report
+                    </Link>
+                  </div>
+                </>
               )}
             </div>
           </section>
@@ -737,13 +788,24 @@ function readShape(points: TrendPoint[], range: 30 | 90) {
   }
 }
 
-function PropertiesPane({ o }: { o: Overview }) {
+function PropertiesPane({ o, scope }: { o: Overview; scope: string }) {
   return (
-    <div className="pane-scroll">
-      <div className="peers">
-        {o.properties.map(p => <Peer key={p.id} p={p} />)}
+    <>
+      <div className="pane-scroll">
+        <div className="peers">
+          {o.properties.map(p => <Peer key={p.id} p={p} />)}
+        </div>
       </div>
-    </div>
+      {/* A peer card is a glance: a name, a rent, a fill bar. The portfolio
+          page is the same properties with the rooms, leases, leads and the
+          money owed on each — it derives from this very model, so a figure
+          there cannot disagree with the one that sent them looking. */}
+      <div className="pane-foot">
+        <Link className="btn-secondary sm" href={withScope('/landlord/dashboard/portfolio', scope)}>
+          Open the portfolio
+        </Link>
+      </div>
+    </>
   )
 }
 
@@ -1099,6 +1161,20 @@ const CSS = `
   /* The two regions allowed to scroll inside themselves — a list with no
      natural end, never a chart. */
   .fin .pane-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+
+  /* The foot of a full-bleed pane, holding its one way deeper.
+     flex-shrink:0 is what keeps the promise at the top of this file: the link
+     is taken out of the height before the scroll region is handed what is
+     left, so adding it cannot push the pane past the fold. It is right-aligned
+     and auto-width rather than the .btn-secondary.full the side columns use —
+     that is a 286px column, and the same rule across a 1200px pane reads as a
+     slab rather than an action. */
+  .fin .pane-foot {
+    display: flex; justify-content: flex-end;
+    padding-top: 10px; margin-top: 2px;
+    border-top: 1px solid var(--line-2);
+    flex-shrink: 0;
+  }
 
   /* ── A pane's main/side split ─────────────────────────────────────────── */
   .fin .split {
