@@ -36,7 +36,10 @@
 import { useState } from 'react'
 import { loadStripe } from '@stripe/stripe-js'
 import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js'
-import { computeFee, fmtMoney, FEE_RATES, type PayMethod } from '@/lib/rentPayments'
+import {
+  computeFee, fmtMoney, FEE_RATES, achEligibility, ACH_LEAD_DAYS, ACH_CLEARING_WINDOW,
+  type PayMethod,
+} from '@/lib/rentPayments'
 import Icon from '@/components/NavIcons'
 import TenantSheet from '@/components/tenant/TenantSheet'
 import { stripePublishableKey } from '@/lib/stripeEnv'
@@ -94,6 +97,16 @@ export type Payable = {
   /** How many days past due, for the row's own explanation. */
   daysLate?: number
   /**
+   * The charge's due date, `YYYY-MM-DD`.
+   *
+   * Null on a late fee, and on a one-off charge with no date: both are owed
+   * now. It is here because the payment *method* depends on it — a bank
+   * transfer needs ACH_LEAD_DAYS days of clearing time before the due date, so
+   * this is what decides whether the option may be offered at all. See
+   * `achEligibility`.
+   */
+  dueDate?: string | null
+  /**
    * May this be part paid?
    *
    * Rent and late fees keep a running paid-to-date, so a remainder has
@@ -138,7 +151,7 @@ const METHODS: { id: PayMethod; icon: 'bank' | 'creditCard'; name: string; blurb
     id: 'ach',
     icon: 'bank',
     name: 'Bank account',
-    blurb: 'Lower fee. Your rent is credited straight away and the transfer settles in 2–5 business days.',
+    blurb: `Lower fee. Your rent is credited straight away and the transfer settles in ${ACH_CLEARING_WINDOW} — which is why it has to be sent at least ${ACH_LEAD_DAYS} days before the due date.`,
   },
   {
     id: 'card',
@@ -164,7 +177,28 @@ export default function PayRentModal({
   onClose: () => void
   onPaid: (method: PayMethod, ach: boolean) => void
 }) {
-  const [method, setMethod] = useState<PayMethod>('ach')
+  /**
+   * Whether a bank transfer can still reach the landlord in time.
+   *
+   * Decided by the soonest due date in the selection, by the same function the
+   * payment API refuses with — so the sheet never offers a method the server
+   * will reject, and never quotes the 2% rate on a payment that has to go by
+   * card. Computed before `useState` because it also decides the default: a
+   * sheet that opens on "bank account" for rent due tomorrow is offering
+   * something that does not exist.
+   */
+  const ach = achEligibility(payables.map(p => p.dueDate))
+  const [method, setMethod] = useState<PayMethod>(ach.allowed ? 'ach' : 'card')
+  /**
+   * The server's own refusal of a bank transfer, when it disagrees with us.
+   *
+   * It can, legitimately: a sheet left open overnight crosses the cutoff, and
+   * the browser's clock is not the property's. The server is the authority on
+   * the deadline, so its sentence replaces ours and the option closes here
+   * too — rather than the tenant pressing Continue against an error they can
+   * do nothing about.
+   */
+  const [cardOnly, setCardOnly] = useState<string | null>(null)
   const [clientSecret, setClientSecret] = useState<string | null>(null)
   /** The server's own pricing, once it has priced it. Authoritative. */
   const [priced, setPriced] = useState<ServerQuote | null>(null)
@@ -208,14 +242,27 @@ export default function PayRentModal({
   // The surcharge applies to everything being charged, late fees included —
   // the same base the server recomputes, so the two figures always agree.
   const base = round2(rent + lateFees)
-  const quote = computeFee(base, method)
+  /**
+   * The method actually in force.
+   *
+   * `method` is what the radio group holds; this is what is quoted and sent. A
+   * tenant can tick a future month, choose bank transfer, then untick it and
+   * leave a late fee selected — at which point the choice they made is no
+   * longer available, and the fee's 2% quote would be a figure nothing can
+   * charge. The eligibility check wins, silently and always.
+   */
+  const achOpen = ach.allowed && !cardOnly
+  const payMethod: PayMethod = achOpen ? method : 'card'
+  const quote = computeFee(base, payMethod)
   /** What stays owed after this payment: what was skipped, plus every remainder. */
   const leftOwing = round2(
     skipped.reduce((s, p) => s + fullOf(p), 0)
     + payables.reduce((s, p) => s + Math.max(0, fullOf(p) - payingOn(p)), 0),
   )
   const blocked = unpriced.length > 0 || tooSmall.length > 0 || base <= 0
-  const achSaving = Math.round((quote.fee - computeFee(base, 'ach').fee) * 100) / 100
+  const achSaving = achOpen
+    ? Math.round((quote.fee - computeFee(base, 'ach').fee) * 100) / 100
+    : 0
 
   /**
    * The rows as they should be shown right now.
@@ -255,14 +302,20 @@ export default function PayRentModal({
       // server treats each amount as a request and holds it to the balance it
       // can see, so this is a selection, never an instruction about money.
       body: JSON.stringify({
-        method,
+        method: payMethod,
         items: payables.map(p => ({ kind: p.kind, id: p.id, amount: payingOn(p) })),
       }),
     }).catch(() => null)
     const json = res ? await res.json().catch(() => ({})) : {}
     setStarting(false)
     if (!res) { setError('We couldn’t reach HomeHive. Check your connection and try again — nothing has been charged.'); return }
-    if (!res.ok) { setError(json.error || 'Could not start the payment.'); return }
+    if (!res.ok) {
+      // The deadline passed while this sheet was open, or the clock here is
+      // not the clock the rent is due on. Close the option and say why.
+      if (json.achBlocked) { setCardOnly(String(json.error ?? '')); setMethod('card') }
+      setError(json.error || 'Could not start the payment.')
+      return
+    }
     setPriced({
       rent: Number(json.rent ?? 0),
       lateFee: Number(json.lateFee ?? 0),
@@ -280,7 +333,7 @@ export default function PayRentModal({
   return (
     <TenantSheet
       kicker={clientSecret ? 'Step 2 of 2' : 'Step 1 of 2'}
-      title={clientSecret ? (method === 'ach' ? 'Your bank details' : 'Your card details') : 'Make a payment'}
+      title={clientSecret ? (payMethod === 'ach' ? 'Your bank details' : 'Your card details') : 'Make a payment'}
       subtitle={`${payableCount} ${payableCount === 1 ? 'charge' : 'charges'} · ${fmtMoney(priced ? priced.total : quote.total)} total`}
       onClose={onClose}
       dismissible={!charging}
@@ -425,27 +478,41 @@ export default function PayRentModal({
           <div className="pr-methods" role="radiogroup" aria-labelledby="pr-method-label">
             {METHODS.map(m => {
               const q = computeFee(base, m.id)
-              const on = method === m.id
+              const on = payMethod === m.id
+              // Shown, not removed. A tenant who has always paid from their
+              // bank needs to see *why* the option they are looking for is not
+              // available this time, and be told the date it closed — an option
+              // that silently disappears reads as a broken page, and they go
+              // looking for it instead of paying.
+              const off = m.id === 'ach' && !achOpen
               return (
-                <label key={m.id} className={`tp-option${on ? ' on' : ''} pr-method`}>
+                <label
+                  key={m.id}
+                  className={`tp-option${on ? ' on' : ''}${off ? ' off' : ''} pr-method`}
+                >
                   <input
                     type="radio"
                     name="pay-method"
                     value={m.id}
                     checked={on}
+                    disabled={off}
                     onChange={() => setMethod(m.id)}
                     className="pr-radio"
                   />
-                  <span className="pr-method-ic"><Icon name={m.icon} size={18} /></span>
+                  <span className="pr-method-ic"><Icon name={off ? 'clock' : m.icon} size={18} /></span>
                   <span className="pr-method-bd">
                     <span className="pr-method-top">
                       <span className="pr-method-name">{m.name}</span>
-                      <span className="pr-method-rate">{FEE_RATES[m.id] * 100}% fee</span>
+                      <span className="pr-method-rate">
+                        {off ? 'Unavailable' : `${FEE_RATES[m.id] * 100}% fee`}
+                      </span>
                     </span>
-                    <span className="pr-method-sub">{m.blurb}</span>
-                    <span className="pr-method-total tp-money">
-                      {fmtMoney(q.total)} <em>total</em>
-                    </span>
+                    <span className="pr-method-sub">{off ? (cardOnly ?? ach.reason) : m.blurb}</span>
+                    {!off && (
+                      <span className="pr-method-total tp-money">
+                        {fmtMoney(q.total)} <em>total</em>
+                      </span>
+                    )}
                   </span>
                 </label>
               )
@@ -482,7 +549,18 @@ export default function PayRentModal({
             <div className="pr-tot grand"><span>Total</span><span className="tp-money">{fmtMoney(quote.total)}</span></div>
           </div>
 
-          {method === 'card' && achSaving > 0 && (
+          {!achOpen && (
+            <div className="tp-note warn" style={{ display: 'flex', gap: 9 }} role="status">
+              <Icon name="clock" size={16} style={{ marginTop: 1, flexShrink: 0 }} />
+              <span>
+                <strong>Card only for this payment.</strong> {cardOnly ?? ach.reason}{' '}
+                Next month, submit a bank transfer at least {ACH_LEAD_DAYS} days before the due
+                date and you pay the lower 2% fee.
+              </span>
+            </div>
+          )}
+
+          {payMethod === 'card' && achSaving > 0 && (
             <div className="tp-note good" style={{ display: 'flex', gap: 9 }}>
               <Icon name="info" size={16} style={{ marginTop: 1, flexShrink: 0 }} />
               <span>
@@ -520,7 +598,7 @@ export default function PayRentModal({
           <PayForm
             clientSecret={clientSecret}
             authToken={authToken}
-            method={method}
+            method={payMethod}
             total={priced ? priced.total : quote.total}
             lateFee={priced ? priced.lateFee : lateFees}
             processingFee={priced ? priced.fee : quote.fee}
@@ -531,7 +609,7 @@ export default function PayRentModal({
               ? quote.total : null}
             onBack={() => { setClientSecret(null); setPriced(null) }}
             onCharging={setCharging}
-            onPaid={() => onPaid(method, method === 'ach')}
+            onPaid={() => onPaid(payMethod, payMethod === 'ach')}
           />
         </Elements>
       )}
@@ -691,6 +769,11 @@ const CSS = `
     color: var(--ink-4); margin-bottom: 9px; }
 
   .pr-methods { display: flex; flex-direction: column; gap: 9px; margin-bottom: 16px; }
+  /* Unavailable, not hidden: readable enough to be understood, plainly not
+     selectable. Kept above AA on the body text so the reason can be read. */
+  .tp-option.off { opacity: 0.72; cursor: not-allowed; background: var(--surface-2, #f7f4f3); }
+  .tp-option.off .pr-method-name { color: var(--ink-3); }
+  .tp-option.off .pr-method-ic { background: transparent; color: var(--ink-4); }
   .pr-method { display: flex; align-items: flex-start; gap: 12px; }
   /* The radio stays in the DOM for the keyboard and the accessibility tree,
      but the whole card is the target — so it is positioned, not hidden. */

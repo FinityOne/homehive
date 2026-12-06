@@ -46,7 +46,7 @@
  * Pure: every figure arrives in `PastDueNotice`, so the landlord's preview and
  * the tenant's inbox cannot drift.
  */
-import { fmtMoney, type LateFeeRuleLike } from './rentPayments'
+import { fmtMoney, achEmailNote, achFooterNote, type LateFeeRuleLike } from './rentPayments'
 import type { PastDueNotice } from './pastDue'
 import type { WarningLine } from './tenantRecord'
 
@@ -212,6 +212,11 @@ export function buildPastDueEmail(input: PastDueEmailInput): BuiltEmail {
     '',
     `Pay online: ${payUrl}`,
     '',
+    // Everything on this statement is past due by definition, so the bank
+    // transfer window closed days ago. Said here so a tenant trying to pay
+    // the cheap way discovers it in the email rather than at the last step.
+    `How to pay: ${achEmailNote(null)}`,
+    '',
     helpLine,
     '',
     landlordName ? `— ${landlordName}${landlordEmail ? `, ${landlordEmail}` : ''}` : 'HomeHive',
@@ -313,7 +318,7 @@ export function buildPastDueEmail(input: PastDueEmailInput): BuiltEmail {
         Pay ${fmtMoney(total)} now &rarr;
       </a>
       <div style="font-size:11px;color:#94a3b8;margin-top:9px;">
-        Pay by bank transfer (2% fee) or card (5% fee). Part payments are accepted.
+        ${esc(achFooterNote(null))} Part payments are accepted.
       </div>
     </div>
 

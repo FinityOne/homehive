@@ -16,6 +16,7 @@
     "verify:tenant-record": "NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder SUPABASE_SERVICE_ROLE_KEY=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-tenant-record.mjs",
     "verify:tenant-contrast": "node scripts/verify-tenant-contrast.mjs",
     "verify:tenant-actions": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-tenant-actions.mjs",
+    "verify:ach-window": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-ach-window.mjs",
     "verify:tenant-charges": "NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder SUPABASE_SERVICE_ROLE_KEY=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-tenant-charges.mjs",
     "verify:payment-emails": "NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder SUPABASE_SERVICE_ROLE_KEY=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-payment-email-breakdown.mjs",
     "verify:payments-log": "NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder SUPABASE_SERVICE_ROLE_KEY=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-payments-log.mjs",
@@ -37,6 +38,8 @@
     "verify:activity": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-landlord-activity.mjs",
     "amendment:preview": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/send-aleeya-pet-amendment.mjs",
     "amendment:send": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/send-aleeya-pet-amendment.mjs --send",
+    "ach-notice:preview": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/send-ach-policy-notice.mjs",
+    "ach-notice:send": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/send-ach-policy-notice.mjs --send",
     "remind:preview": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/send-gauge-rent-reminder.mjs",
     "remind:send": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/send-gauge-rent-reminder.mjs --send"
   },

@@ -94,6 +94,17 @@ export type TenantCharge = {
   /** `late_fee` only: the rent it sits on has already been paid. */
   rentSettled?: boolean
   /**
+   * The due date this charge is judged by, `YYYY-MM-DD`.
+   *
+   * Null means owed now: a late fee, which has no deadline of its own, and a
+   * one-off charge the landlord dated nothing. It is carried because the
+   * payment *method* turns on it — a bank transfer needs `ACH_LEAD_DAYS` days
+   * of clearing time before the due date, so this is the field the payment
+   * sheet and `POST /api/tenant/pay` both read to decide whether bank transfer
+   * can be offered. See `achEligibility`.
+   */
+  dueDate: string | null
+  /**
    * May the tenant pay part of this, like a credit card balance?
    *
    * Rent and late fees can: rent keeps a running `paid_amount` and fees a
@@ -225,6 +236,9 @@ export function tenantCharges(
         lateFee: x.outstanding,
         daysLate: x.daysPastDue,
         rentSettled: x.rentSettled,
+        // A fee is owed the moment it is assessed; there is no future date it
+        // becomes due on, so a bank transfer can never be in time for one.
+        dueDate: null,
         splittable: true,
         chargeTotal: x.assessed,
         // Everything already settled against the assessed fee, by the one
@@ -257,6 +271,7 @@ export function tenantCharges(
       // Zero all the way through the due day — rule 1 again, on the label this
       // time. "1 day late" on the morning rent is due is its own small lie.
       daysLate: today > s.due_date ? daysSince(s.due_date, today) : 0,
+      dueDate: s.due_date,
       splittable: true,
       chargeTotal: round2(s.amount),
       paidSoFar: round2(s.paid_amount),
@@ -270,6 +285,7 @@ export function tenantCharges(
     if (s.status !== 'pending' || s.amount <= 0) continue
     const row: TenantCharge = {
       kind: 'special', id: s.id, label: s.label, amount: s.amount, lateFee: 0, daysLate: 0,
+      dueDate: s.due_date ?? null,
       splittable: false, chargeTotal: round2(s.amount), paidSoFar: 0, clearing: 0,
     }
     ;(!s.due_date || s.due_date <= today ? owed : upcoming).push(row)

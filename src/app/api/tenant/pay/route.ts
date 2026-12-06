@@ -14,6 +14,7 @@ import { createClient } from '@supabase/supabase-js'
 import { NextRequest } from 'next/server'
 import {
   computeFee, amountDue, MIN_CHARGE_CENTS, lateFeeOutstanding, billingToday,
+  achEligibility, ACH_LEAD_DAYS,
   type PayMethod, type LateFeeRuleLike,
 } from '@/lib/rentPayments'
 import { stripeSecretKey, stripeMode } from '@/lib/stripeEnv'
@@ -391,6 +392,35 @@ export async function POST(req: NextRequest) {
   }
   if (dueNow.length === 0 && ahead.length === 0) {
     return Response.json({ error: 'Nothing is due right now.' }, { status: 409 })
+  }
+
+  // ── The bank-transfer deadline ────────────────────────────────────────────
+  //
+  // An ACH debit is money that *will* arrive, 2–5 business days from now. Rent
+  // paid that way has to be sent early enough to land by the due date, so a
+  // transfer is only accepted at least ACH_LEAD_DAYS days ahead of the soonest
+  // charge in the basket; inside that window, and on anything already due, card
+  // is the only option.
+  //
+  // Enforced here rather than only in the sheet because the sheet is a browser:
+  // a page left open across the cutoff, or a crafted request, would otherwise
+  // start a debit that cannot land in time. `achEligibility` is the same
+  // function the portal greys the option out with, so the refusal a tenant
+  // reads here is the sentence they were already shown.
+  if (method === 'ach') {
+    const eligibility = achEligibility(rows.map(r => r.dueDate), new Date())
+    if (!eligibility.allowed) {
+      return Response.json(
+        {
+          error: eligibility.reason
+            ?? `Bank transfers have to be submitted at least ${ACH_LEAD_DAYS} days before the due date. Please pay by card.`,
+          // So the sheet can switch itself to card rather than just apologise.
+          achBlocked: true,
+          cardOnly: true,
+        },
+        { status: 409 },
+      )
+    }
   }
 
   const feeOnlyRows = rows.filter(r => r.kind === 'late_fee')

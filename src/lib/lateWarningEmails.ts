@@ -45,7 +45,7 @@
  * Pure: every figure comes in from `warningBasis` (src/lib/tenantRecord.ts), so
  * what the preview shows and what the recipient reads cannot drift.
  */
-import { fmtMoney, type LateFeeRuleLike } from './rentPayments'
+import { fmtMoney, achEmailNote, achFooterNote, type LateFeeRuleLike } from './rentPayments'
 import type { WarningBasis, WarningLine } from './tenantRecord'
 
 export type BuiltEmail = { subject: string; html: string; text: string }
@@ -213,7 +213,7 @@ export function buildLateWarningEmail(input: LateWarningInput): BuiltEmail {
     ...(feeSentence && growing ? ['', feeSentence] : []),
     '',
     nextStep,
-    ...(toCosigner ? [] : ['', `Pay online: ${payUrl}`]),
+    ...(toCosigner ? [] : ['', `Pay online: ${payUrl}`, '', `How to pay: ${achEmailNote(null)}`]),
     '',
     helpLine,
     ...(copyNote ? ['', copyNote] : []),
@@ -309,7 +309,7 @@ export function buildLateWarningEmail(input: LateWarningInput): BuiltEmail {
         Pay ${fmtMoney(total)} now &rarr;
       </a>
       <div style="font-size:11px;color:#94a3b8;margin-top:9px;">
-        Pay by bank transfer (2% fee) or card (5% fee).
+        ${esc(achFooterNote(null))}
       </div>
     </div>`}
 
