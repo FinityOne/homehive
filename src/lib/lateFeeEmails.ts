@@ -22,7 +22,7 @@
  *     getting worse and the email does not imply it is. Only a fee still
  *     accruing gets the daily-rate line, because only there is it true.
  */
-import { fmtMoney, type LateFeeRuleLike } from './rentPayments'
+import { fmtMoney, achEmailNote, achFooterNote, type LateFeeRuleLike } from './rentPayments'
 
 export type LateFeeEmailRow = {
   /** 'September 2026 rent' */
@@ -114,7 +114,9 @@ export function buildLateFeeEmail(input: {
   const subject = `${growing ? 'Late fee accruing' : 'Outstanding late fee'} — ${fmtMoney(total)} for ${propertyName}`
 
   const howToPay = payUrl
-    ? `Pay online: ${payUrl}`
+    // A late fee has no due date of its own — it is owed now — so it can only
+    // be paid by card. The clearing window is the reason, and it is given.
+    ? `Pay online: ${payUrl}\n\n${achEmailNote(null)}`
     : `To settle it, reply to this email and ${landlordName || 'your landlord'} will confirm how to send it.`
 
   const text = [
@@ -234,7 +236,7 @@ export function buildLateFeeEmail(input: {
         Settle this now →
       </a>
       <div style="font-size:11px;color:#94a3b8;margin-top:9px;">
-        Pay by bank transfer (2% fee) or card (5% fee).
+        ${esc(achFooterNote(null))}
       </div>
     </div>` : `
     <div style="margin-top:22px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:13px 15px;font-size:13px;color:#334155;line-height:1.6;">

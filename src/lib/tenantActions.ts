@@ -28,7 +28,9 @@
  * Pure, so it can be verified without a database: `npm run verify:tenant-actions`.
  */
 
-import { billingToday, isPastDue, fmtMoney } from '@/lib/rentPayments'
+import {
+  billingToday, isPastDue, fmtMoney, ACH_LEAD_DAYS, ACH_CLEARING_WINDOW,
+} from '@/lib/rentPayments'
 
 /** How loudly an action is drawn, and in what order it sits. */
 export type ActionUrgency = 'now' | 'soon' | 'info'
@@ -139,7 +141,13 @@ export function tenantActions(input: TenantActionInput, now = new Date()): Tenan
         urgency: 'soon',
         icon: 'creditCard',
         title: `${fmtMoney(input.nextDueAmount)} due ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`}`,
-        body: `Your next rent is due ${shortDate(input.nextDueDate)}. Paying by bank transfer costs less than by card and takes 2–5 business days to clear.`,
+        // The deadline, not just the saving. This card fires inside a week of
+        // the due date, which is exactly the window where a bank transfer
+        // stops being an option — so telling a tenant it "costs less" without
+        // saying by when sends them to a method they can no longer use.
+        body: d >= ACH_LEAD_DAYS
+          ? `Your next rent is due ${shortDate(input.nextDueDate)}. Paying from a bank account costs less than a card, but it takes ${ACH_CLEARING_WINDOW} to clear — submit it in the next ${d - ACH_LEAD_DAYS === 0 ? 'day' : `${d - ACH_LEAD_DAYS + 1} days`} or it has to go by card.`
+          : `Your next rent is due ${shortDate(input.nextDueDate)}. Bank transfers take ${ACH_CLEARING_WINDOW} to clear and had to be sent ${ACH_LEAD_DAYS} days ahead, so this one goes by card.`,
         cta: { label: 'Pay early', href: '/dashboard/lease?tab=payments' },
       })
     }

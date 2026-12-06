@@ -5,7 +5,7 @@
 // read like a friendly ping. Every version ends in the same place: the amount,
 // and a button that actually pays it.
 
-import { fmtMoney } from './rentPayments'
+import { fmtMoney, achEmailNote, achFooterNote } from './rentPayments'
 
 export type ReminderRow = {
   label: string
@@ -87,6 +87,17 @@ export function buildRentReminderEmail(input: {
 
   const total = rows.reduce((s, r) => s + r.amount, 0)
   const maxLate = Math.max(0, ...rows.map(r => r.daysLate))
+  /**
+   * The due date that decides how this can be paid.
+   *
+   * The soonest one in the email, because one payment is one debit: if
+   * anything in here is inside the bank-transfer window, the whole payment has
+   * to go by card. Said in the email rather than discovered at the till — a
+   * tenant who reads "pay by bank transfer, 2% fee" and then cannot is being
+   * misled by their own reminder.
+   */
+  const soonestDue = rows.map(r => r.dueDate).filter(Boolean).sort()[0] ?? null
+  const achNote = achEmailNote(soonestDue)
   const anyRent   = rows.some(r => (r.kind ?? 'rent') === 'rent')
   const anyCharge = rows.some(r => r.kind === 'charge')
   const t = tone(maxLate, anyRent && anyCharge ? 'mixed' : anyCharge ? 'charge' : 'rent')
@@ -105,6 +116,8 @@ export function buildRentReminderEmail(input: {
     ),
     '',
     `Total due: ${fmtMoney(total)}`,
+    '',
+    `How to pay: ${achNote}`,
     ...(lateFeeNote ? ['', lateFeeNote] : []),
     ...(customMessage ? ['', customMessage] : []),
     '',
@@ -169,12 +182,23 @@ export function buildRentReminderEmail(input: {
       ${esc(lateFeeNote)}
     </div>` : ''}
 
+    <!-- How it can be paid, and by when.
+
+         The clearing window is the reason for the rule, so it is given in the
+         same breath: a tenant told only "card only" reads a fee grab, and a
+         tenant told "a transfer takes 2–5 business days to land" understands
+         why it had to be sent earlier. -->
+    <div style="margin-top:16px;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:9px;padding:11px 13px;font-size:12px;color:#334155;line-height:1.6;">
+      <strong style="color:#0f172a;">How to pay</strong><br />
+      ${esc(achNote)}
+    </div>
+
     <div style="margin-top:24px;text-align:center;">
       <a href="${payUrl}" style="display:inline-block;background:#0f172a;color:#34d399;font-size:15px;font-weight:700;text-decoration:none;padding:14px 30px;border-radius:10px;">
         Pay ${fmtMoney(total)} now →
       </a>
       <div style="font-size:11px;color:#94a3b8;margin-top:9px;">
-        Pay by bank transfer (2% fee) or card (5% fee).
+        ${esc(achFooterNote(soonestDue))}
       </div>
     </div>
 

@@ -31,7 +31,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
-import { fmtMoney, METHOD_META, type SettledMethod } from '@/lib/rentPayments'
+import {
+  fmtMoney, METHOD_META, ACH_LEAD_DAYS, ACH_CLEARING_WINDOW, type SettledMethod,
+} from '@/lib/rentPayments'
 import { tenantCharges } from '@/lib/tenantCharges'
 import type { Payable } from '@/components/tenant/PayRentModal'
 import type { Receipt } from '@/components/tenant/ReceiptSheet'
@@ -1211,8 +1213,11 @@ export default function MyLeasePage() {
                     )}
                     <div className="tp-hint" style={{ marginTop: 12 }}>
                       A fee stops growing the moment you submit the payment, not when it clears —
-                      so a bank transfer sent on the due date is on time even though it takes a few
-                      days to arrive.
+                      so a bank transfer already in flight is on time even though it takes a few
+                      days to arrive. That is also why a bank transfer has to be submitted at
+                      least {ACH_LEAD_DAYS} days before the due date: it takes{' '}
+                      {ACH_CLEARING_WINDOW} to reach your landlord. Inside those{' '}
+                      {ACH_LEAD_DAYS} days, and on anything already due, card is the only option.
                     </div>
                   </>
                 ) : (

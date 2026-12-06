@@ -264,6 +264,167 @@ export function daysPastDueOn(dueDate: string, onDate: string): number {
   return onDate > dueDate ? daysBetweenDates(dueDate, onDate) : 0
 }
 
+// ─── BANK TRANSFERS AND THE CLEARING WINDOW ─────────────────────────────────
+//
+// A bank debit is not a payment, it is a *promise* of one. Stripe submits an
+// ACH debit and the money lands 2–5 business days later, and anything can
+// happen in between: insufficient funds, a closed account, a tenant who typed
+// the wrong routing number. Until it lands the landlord has nothing.
+//
+// That window is why rent paid by bank transfer has to be sent *early*. The
+// platform credits the tenant on submission — a fee freezes the moment they
+// press pay, and that stays true — but the landlord's rent genuinely is not
+// there on the due date, and a debit that bounces on day four leaves a month
+// that was never paid and is now four days late with no time left to fix it.
+//
+// So there is a single rule, enforced in one place and quoted everywhere:
+//
+//   **A bank transfer must be submitted at least ACH_LEAD_DAYS days before the
+//   charge's due date. Inside that window, and on anything already due, card
+//   is the only option.**
+//
+// It is a deadline on the *calendar date in the property's timezone*, not a
+// rolling 120 hours, because that is how a tenant reads "five days before the
+// 1st" and because every other rent deadline here is a calendar date
+// (`billingToday`). Rent due 1 January may be sent by bank transfer up to and
+// including 27 December; from 28 December onwards it is card only.
+//
+// A late fee has no due date of its own — it is owed now — so it is never
+// payable by bank transfer. Paying a future month ahead is, since the whole
+// point of the rule is that the money has time to arrive.
+
+/** Days of clearing time a bank transfer must be given before the due date. */
+export const ACH_LEAD_DAYS = 5
+
+/** How long a submitted debit actually takes, in the words tenants are told. */
+export const ACH_CLEARING_WINDOW = '2–5 business days'
+
+/** The last calendar date a bank transfer may be submitted for this charge. */
+export function achCutoffDate(dueDate: string): string {
+  return addDays(dueDate, -ACH_LEAD_DAYS)
+}
+
+/**
+ * Calendar days from today to a due date, where the rent is due.
+ *
+ * Positive is the future, 0 is today, negative is past due. The mirror image of
+ * `daysPastDue`, and deliberately the same arithmetic.
+ */
+export function daysUntilDue(dueDate: string, now = new Date()): number {
+  return daysBetweenDates(billingToday(now), dueDate)
+}
+
+/** May this one charge still be paid by bank transfer? */
+export function achAllowedForDueDate(dueDate: string | null | undefined, now = new Date()): boolean {
+  // No due date means owed now — a late fee, or a charge with no date on it.
+  if (!dueDate) return false
+  return daysUntilDue(dueDate, now) >= ACH_LEAD_DAYS
+}
+
+export type AchEligibility = {
+  /** Whether bank transfer may be offered for this selection at all. */
+  allowed: boolean
+  /** The due date that decided it — the soonest in the selection. */
+  soonestDueDate: string | null
+  /** The last day a bank transfer could have been sent for that charge. */
+  cutoffDate: string | null
+  /** Days from today to `soonestDueDate`. Null when nothing carries a date. */
+  daysUntil: number | null
+  /** Why not, in the tenant's own terms. Null when it is allowed. */
+  reason: string | null
+}
+
+/**
+ * Whether a whole selection may be paid by bank transfer.
+ *
+ * The *soonest* due date governs, because one payment is one debit: a tenant
+ * paying February's rent together with a late fee that is owed today cannot
+ * have the fee wait for the bank. If any part of the basket needs the money
+ * now, the basket is card only — which is also what stops a stale page from
+ * smuggling an overdue month in behind a future one.
+ */
+export function achEligibility(
+  dueDates: (string | null | undefined)[],
+  now = new Date(),
+): AchEligibility {
+  const dated = dueDates.filter((d): d is string => !!d).sort()
+  const undatedCount = dueDates.length - dated.length
+  const soonest = dated[0] ?? null
+
+  // Anything with no due date is owed now, and that settles it.
+  if (undatedCount > 0) {
+    return {
+      allowed: false,
+      soonestDueDate: soonest,
+      cutoffDate: soonest ? achCutoffDate(soonest) : null,
+      daysUntil: soonest ? daysUntilDue(soonest, now) : null,
+      reason:
+        `Bank transfers take ${ACH_CLEARING_WINDOW} to clear, so they can only be used at least ` +
+        `${ACH_LEAD_DAYS} days before a charge is due. Part of this payment is owed now, ` +
+        `so it has to go by card.`,
+    }
+  }
+
+  if (!soonest) {
+    return { allowed: false, soonestDueDate: null, cutoffDate: null, daysUntil: null,
+      reason: `Bank transfers can only be used at least ${ACH_LEAD_DAYS} days before a charge is due.` }
+  }
+
+  const daysUntil = daysUntilDue(soonest, now)
+  const cutoffDate = achCutoffDate(soonest)
+  if (daysUntil >= ACH_LEAD_DAYS) {
+    return { allowed: true, soonestDueDate: soonest, cutoffDate, daysUntil, reason: null }
+  }
+
+  const overdue = daysUntil < 0
+  return {
+    allowed: false,
+    soonestDueDate: soonest,
+    cutoffDate,
+    daysUntil,
+    reason: overdue
+      ? `Bank transfers take ${ACH_CLEARING_WINDOW} to clear, so they can only be used at least ` +
+        `${ACH_LEAD_DAYS} days before a charge is due. This one is already past due — pay by card ` +
+        `and it is credited today.`
+      : `Bank transfers take ${ACH_CLEARING_WINDOW} to clear, so they had to be sent by ` +
+        `${fmtDueDate(cutoffDate)} for rent due ${fmtDueDate(soonest)}. Pay by card and it is ` +
+        `credited today.`,
+  }
+}
+
+/** "December 27" — a due date in the one format every rent surface uses. */
+function fmtDueDate(d: string): string {
+  return new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+}
+
+/**
+ * The bank-transfer sentence for an email about one charge.
+ *
+ * Every reminder, statement and notice that offers a pay link says this, and
+ * says it from here, so the deadline a tenant reads in their inbox is the one
+ * the payment API will actually enforce. `dueDate` null — a late fee, a
+ * statement about several months — means "owed now", which is the card-only
+ * wording.
+ */
+export function achEmailNote(dueDate: string | null | undefined, now = new Date()): string {
+  if (achAllowedForDueDate(dueDate, now)) {
+    return `Paying from a bank account costs less (2% rather than 5%), but it takes ` +
+      `${ACH_CLEARING_WINDOW} to clear, so it has to be submitted at least ${ACH_LEAD_DAYS} days ` +
+      `before the due date — by ${fmtDueDate(achCutoffDate(dueDate!))} for this one. After that, ` +
+      `card is the only way to pay it on time.`
+  }
+  return `Bank transfer is no longer available for this${dueDate ? '' : ' balance'}: a transfer takes ` +
+    `${ACH_CLEARING_WINDOW} to clear, so it has to be submitted at least ${ACH_LEAD_DAYS} days before ` +
+    `the due date. Card is the only option now, and it is credited the moment you pay.`
+}
+
+/** The same rule in one short line, for a footer under a pay button. */
+export function achFooterNote(dueDate: string | null | undefined, now = new Date()): string {
+  return achAllowedForDueDate(dueDate, now)
+    ? `Pay by bank transfer (2% fee, until ${fmtDueDate(achCutoffDate(dueDate!))}) or card (5% fee).`
+    : `Card only (5% fee) — bank transfers need ${ACH_LEAD_DAYS} days to clear and must be sent ${ACH_LEAD_DAYS} days before the due date.`
+}
+
 /**
  * What a late fee on one rent row is actually worth.
  *
