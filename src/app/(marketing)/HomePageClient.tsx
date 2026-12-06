@@ -418,6 +418,50 @@ function ListYourPlaceCta() {
   )
 }
 
+// ─── "TELL US WHAT YOU NEED" BAND ────────────────────────────────────────────
+// The demand-side counterpart to the listings grid above it, and it sits
+// directly under that grid on purpose: the moment a student has scrolled past
+// everything we have and not found it is the moment this band is worth having.
+// Anywhere higher and it competes with the inventory; anywhere lower and it is
+// below the landlord pitch, which is the wrong audience for it.
+//
+// The chips are not decoration — each one deep-links the form with that answer
+// already given (see `?for=` in the /looking form), so the most common requests
+// start on step 2 rather than step 1.
+const NEED_SHORTCUTS = [
+  { for: 'room',           label: 'A room' },
+  { for: 'whole_place',    label: 'A whole place' },
+  { for: 'lease_takeover', label: 'A lease takeover' },
+  { for: 'sublease',       label: 'Something short-term' },
+  { for: 'roommate',       label: 'A roommate' },
+]
+
+function TellUsBand() {
+  return (
+    <section className="need-band">
+      <div className="need-copy">
+        <div className="need-eyebrow">Can&rsquo;t find it above?</div>
+        <h2 className="need-title">
+          Tell us what you need.<br /><em>We&rsquo;ll find it.</em>
+        </h2>
+        <p className="need-sub">
+          Six quick questions — no account, about 90 seconds. You see matching homes
+          the moment you finish, and we keep looking as new places go live.
+        </p>
+        <div className="need-chips">
+          {NEED_SHORTCUTS.map(c => (
+            <Link key={c.for} href={`/looking?for=${c.for}`} className="need-chip">{c.label}</Link>
+          ))}
+        </div>
+      </div>
+      <div className="need-action">
+        <Link href="/looking" className="need-btn">Start my request →</Link>
+        <span className="need-note">Free for students &middot; no login</span>
+      </div>
+    </section>
+  )
+}
+
 // ─── MAIN ─────────────────────────────────────────────────────────────────────
 type HomePageProps = {
   initialProperties?: Property[]
@@ -664,6 +708,26 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
         .list-cta-btn { background: var(--hh-accent); color: var(--hh-ink-900); font-size: 15px; font-weight: 700; padding: 15px 30px; border-radius: 100px; text-decoration: none; white-space: nowrap; font-family: var(--hh-font-ui); box-shadow: var(--hh-shadow-cta); transition: background 0.15s, transform 0.15s, box-shadow 0.15s; flex-shrink: 0; }
         .list-cta-btn:hover { background: var(--hh-accent-strong); color: #fff; transform: translateY(-1px); }
 
+        /* ── "TELL US WHAT YOU NEED" BAND ──
+           Tinted cream rather than the dark surface the landlord band uses:
+           two dark full-bleed bands in a row flatten the page, and this one is
+           addressed to the same reader as the listings above it, so it should
+           feel like a continuation of them and not a different product. The
+           honey button is the only accent, and it carries ink — gold is 1.6:1
+           on cream and never holds text on a light band. */
+        .need-band { display: grid; grid-template-columns: 1fr auto; gap: 48px; align-items: center; background: var(--hh-hive-100); border: 1px solid var(--hh-honey-200); border-radius: 24px; padding: 42px 46px; margin-bottom: 28px; }
+        .need-eyebrow { font-size: var(--hh-sz-eyebrow); font-weight: var(--hh-wt-eyebrow); letter-spacing: var(--hh-ls-eyebrow); text-transform: uppercase; color: var(--hh-hive-800); opacity: 0.75; margin-bottom: 12px; }
+        .need-title { font-family: var(--hh-font-display); font-size: clamp(28px, 3.4vw, 40px); font-weight: 300; line-height: 1.12; letter-spacing: -0.03em; color: var(--hh-hive-800); margin-bottom: 14px; }
+        .need-title em { font-style: italic; }
+        .need-sub { font-size: 14.5px; line-height: 1.65; color: var(--hh-ink-700); max-width: 50ch; margin-bottom: 20px; }
+        .need-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+        .need-chip { display: inline-flex; align-items: center; background: rgba(255,255,255,0.75); border: 1px solid var(--hh-border-faint); color: var(--hh-ink-700); font-size: 13px; font-weight: 500; padding: 9px 16px; border-radius: 100px; text-decoration: none; transition: background 0.15s, border-color 0.15s, color 0.15s; min-height: 40px; }
+        .need-chip:hover { background: #fff; border-color: var(--hh-hive-800); color: var(--hh-hive-800); }
+        .need-action { display: flex; flex-direction: column; align-items: center; gap: 10px; flex-shrink: 0; }
+        .need-btn { background: var(--hh-accent); color: var(--hh-ink-900); font-size: 15px; font-weight: 700; padding: 16px 30px; border-radius: 100px; text-decoration: none; white-space: nowrap; font-family: var(--hh-font-ui); box-shadow: var(--hh-shadow-cta); transition: background 0.15s, transform 0.15s, color 0.15s; }
+        .need-btn:hover { background: var(--hh-hive-800); color: #fff; transform: translateY(-1px); }
+        .need-note { font-size: var(--hh-sz-small); color: var(--hh-ink-500); }
+
         /* ── SHIMMER ── */
         @keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
 
@@ -696,6 +760,12 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
         @media (max-width: 900px) {
           .trust-section { grid-template-columns: 1fr; gap: 36px; padding: 36px; }
           .trust-right { grid-template-columns: 1fr 1fr; }
+          /* The button stops being a column of its own and becomes the band's
+             last line, full width — a 300px-wide target under the thumb. */
+          .need-band { grid-template-columns: 1fr; gap: 26px; padding: 32px 26px; }
+          .need-action { align-items: stretch; }
+          .need-btn { text-align: center; }
+          .need-note { text-align: center; }
         }
         @media (max-width: 640px) {
           .wrap { padding: 0 16px; }
@@ -830,6 +900,7 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
               <div style={{ fontFamily: 'var(--hh-font-display)', fontSize: '22px', fontWeight: 300, color: 'var(--hh-text)', marginBottom: '8px' }}>No listings right now</div>
               <div style={{ fontSize: '14px', color: 'var(--hh-text-muted)' }}>Check back soon — new homes are added regularly.</div>
             </div>
+            <TellUsBand />
             <ListYourPlaceCta />
           </>
         ) : (
@@ -845,6 +916,8 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
             </div>
 
             <hr className="section-divider" />
+
+            <TellUsBand />
 
             <TrustSection />
 

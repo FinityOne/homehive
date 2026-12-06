@@ -14,8 +14,14 @@ function getInitials(email: string, fullName?: string): string {
   return email[0].toUpperCase()
 }
 
+// `/looking` sits immediately after Browse because it is the other half of the
+// same job: Browse answers "show me what you have", and Looking answers "I've
+// looked and it isn't there". A student who browsed and found nothing is
+// exactly who needs the second link, and burying it under "How it works" is
+// how they leave instead.
 const NAV_LINKS = [
   { href: '/homes',         label: 'Browse',      live: true  },
+  { href: '/looking',       label: 'Looking for a place', live: false },
   { href: '/roommates',     label: 'Roommates',   live: false },
   { href: '/how-it-works',  label: 'How it works', live: false },
 ]
