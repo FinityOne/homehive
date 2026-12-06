@@ -49,6 +49,11 @@ export type EmailType =
   // already shared with them. Not suppressed by `email_opt_outs`, which covers
   // marketing.
   | 'maintenance_completed_tenant'
+  // The public listing form (/list-your-place). Transactional: somebody
+  // anonymous just wrote a listing, and this email is the only copy of the
+  // claim token that hands it back to them. It is also the one place that
+  // says, in a subject line, that the listing is not live yet.
+  | 'listing_draft_saved'
 
 /**
  * Record an email we sent.

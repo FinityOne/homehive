@@ -22,6 +22,13 @@ export type PlanPickerProps = {
   currentTier?: string | null
   /** Live properties they own — used to flag a tier that would not fit. */
   propertyCount?: number
+  /**
+   * A tier they already chose somewhere else — on the public /list-your-place
+   * form, before they had an account. Marked "YOUR PICK" so the choice they
+   * made two screens ago is still visible here; it is not pressed for them,
+   * because the one button on this page charges a card.
+   */
+  pickedTier?: string | null
   /** Called after an in-place upgrade; a first purchase redirects to Stripe. */
   onChanged?: (tier: PlanTier) => void
   compact?: boolean
@@ -30,6 +37,7 @@ export type PlanPickerProps = {
 export default function PlanPicker({
   currentTier = null,
   propertyCount = 0,
+  pickedTier = null,
   onChanged,
   compact = false,
 }: PlanPickerProps) {
@@ -119,17 +127,22 @@ export default function PlanPicker({
         {PLAN_ORDER.map(tier => {
           const def = PLANS[tier]
           const isCurrent = currentTier === tier
+          // A tier they picked before signing up outranks "most popular": it is
+          // their own decision rather than our suggestion.
+          const isPicked = !isCurrent && pickedTier === tier
           const tooSmall = propertyCount > def.propertyLimit
           const features = compact ? def.features.slice(0, 4) : def.features
 
           return (
             <div
               key={tier}
-              className={`pp-card${def.highlight && !isCurrent ? ' featured' : ''}${isCurrent ? ' current' : ''}`}
+              className={`pp-card${(def.highlight || isPicked) && !isCurrent ? ' featured' : ''}${isCurrent ? ' current' : ''}`}
             >
               {isCurrent
                 ? <span className="pp-flag yours">YOUR PLAN</span>
-                : def.highlight && <span className="pp-flag best">MOST POPULAR</span>}
+                : isPicked
+                  ? <span className="pp-flag best">YOUR PICK</span>
+                  : def.highlight && <span className="pp-flag best">MOST POPULAR</span>}
 
               <div className="pp-name">{def.name}</div>
               <div className="pp-limit">

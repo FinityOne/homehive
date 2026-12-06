@@ -703,7 +703,11 @@ export default function Nav() {
           )}
 
           {/* Primary CTA */}
-          <a href="/for-landlords" className="nav-cta">List your place</a>
+          {/* The label is the action, so it opens the form that performs it
+              rather than the pitch page about it. /for-landlords is still
+              linked from the form's first screen for anyone who wants the
+              pitch first. */}
+          <a href="/list-your-place" className="nav-cta">List your place</a>
         </div>
 
         {/* Mobile: minimal CTA + hamburger */}
@@ -759,7 +763,7 @@ export default function Nav() {
 
         {/* Bottom actions */}
         <div className="mob-bottom">
-          <a href="/for-landlords" className="mob-main-cta" onClick={() => setMobileOpen(false)}>
+          <a href="/list-your-place" className="mob-main-cta" onClick={() => setMobileOpen(false)}>
             List your place →
           </a>
           <a href="/homes" className="mob-browse-cta" onClick={() => setMobileOpen(false)}>

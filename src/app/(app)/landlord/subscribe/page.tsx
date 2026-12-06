@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import PlanPicker from '@/components/billing/PlanPicker'
 import { EMPTY_STATS, formatCount, formatFloor, type PlatformStats } from '@/lib/platformStats'
+import { PLANS, isPlanTier } from '@/lib/landlordPlans'
 
 /**
  * The paywall a landlord lands on after signing up — and the only page on the
@@ -87,6 +88,11 @@ function SubscribeInner() {
   // Tenants approved for landlord access arrive with ?from=upgrade, so the page
   // can greet the handover instead of reading as a wall they hit by accident.
   const fromUpgrade = params.get('from') === 'upgrade'
+  // The tier they chose on the public /list-your-place form, carried through
+  // signup. Marked on the card rather than pressed for them — the button here
+  // charges a card, and nothing picked before an account existed should.
+  const pickedParam = params.get('plan')
+  const picked = isPlanTier(pickedParam) ? pickedParam : null
 
   const [state, setState] = useState<PlanState | null>(null)
   const [stats, setStats] = useState<PlatformStats>(EMPTY_STATS)
@@ -253,7 +259,21 @@ function SubscribeInner() {
         </div>
       )}
 
-      <PlanPicker currentTier={null} propertyCount={state?.propertyCount ?? 0} />
+      {picked && (
+        <div style={{
+          background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 10,
+          padding: '12px 16px', fontSize: 13, color: '#92400e', marginBottom: 20, textAlign: 'center',
+        }}>
+          You picked <strong>{PLANS[picked].name}</strong> when you wrote your listing — it is
+          marked below. Nothing has been charged yet.
+        </div>
+      )}
+
+      <PlanPicker
+        currentTier={null}
+        pickedTier={picked}
+        propertyCount={state?.propertyCount ?? 0}
+      />
 
       {/* ── VALUE STACK ── */}
       <div style={{ marginTop: 40 }}>

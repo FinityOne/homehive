@@ -175,7 +175,11 @@ export default async function ForLandlordsPage() {
             Skip Zillow fees and the endless scroll of Marketplace posts. HomeHive puts your listing in front of pre-vetted ASU students actively looking for housing — no noise, no scams.
           </p>
           <div className="hero-cta-row">
-            <a href="/signup?role=landlord" className="btn-primary">Start listing — $19.99/mo →</a>
+            {/* Writing the listing is free and needs no account; the price is
+                stated under the fold and again at the end of the form. Asking
+                for a card before anybody has seen a question was the old
+                order, and it is the wrong one. */}
+            <a href="/list-your-place" className="btn-primary">Write your listing — free →</a>
             <a href="#how-it-works" className="btn-ghost">See how it works ↓</a>
           </div>
         </div>
@@ -322,8 +326,8 @@ export default async function ForLandlordsPage() {
             </div>
           </div>
 
-          <a href="/signup?role=landlord" className="btn-primary" style={{ display: 'block', textAlign: 'center', maxWidth: '320px', margin: '0 auto' }}>
-            Create your account →
+          <a href="/list-your-place" className="btn-primary" style={{ display: 'block', textAlign: 'center', maxWidth: '320px', margin: '0 auto' }}>
+            Write your listing →
           </a>
           <div style={{ marginTop: '12px', fontSize: '12px', color: 'var(--hh-text-muted)', textAlign: 'center' }}>
             {listingCount} propert{listingCount === 1 ? 'y' : 'ies'} already listed on HomeHive.
@@ -336,7 +340,7 @@ export default async function ForLandlordsPage() {
         <div className="bottom-cta">
           <div className="bottom-cta-h2">Your next tenant is already<br /><em>searching on HomeHive.</em></div>
           <div className="bottom-cta-sub">It takes 5 minutes to list, and plans start at $19.99 a month. The students are ready. All that's missing is you.</div>
-          <a href="/signup?role=landlord" className="btn-gold">Get started →</a>
+          <a href="/list-your-place" className="btn-gold">Get started →</a>
         </div>
       </div>
     </>
