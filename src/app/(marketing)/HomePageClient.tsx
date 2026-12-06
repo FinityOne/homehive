@@ -403,17 +403,49 @@ function LiveActivityStrip({
 // Rendered in both the empty and populated branches, so it lives here rather
 // than inline twice. The price comes from the landlord paywall's own source of
 // truth — a hardcoded one drifted into claiming the product was free.
+//
+// It used to send everyone to /landlord/signup, which asked for an account
+// before showing anybody a single question. Most of the people this band is
+// aimed at are not landlords and would not describe themselves as one: they are
+// students with a spring semester to cover, and the Facebook group they use
+// instead costs them nothing and asks for nothing. So the button now opens the
+// public form (/list-your-place), where writing the listing is free and the
+// account and the card come at the end — which is also why the price still
+// appears here, in the same breath. Finding out it is paid at the end would be
+// a worse experience than knowing now.
+//
+// The chips are not decoration. Each one deep-links the form with the first
+// question already answered (`?kind=`), so the two most common cases — a
+// sublease and a lease handoff — start on step 2 rather than step 1.
+const LIST_SHORTCUTS = [
+  { kind: 'sublease',         label: 'Sublease my place' },
+  { kind: 'lease_takeover',   label: 'Hand off my lease' },
+  { kind: 'room_in_my_place', label: 'Rent out a room' },
+  { kind: 'whole_place',      label: 'Rent the whole place' },
+]
+
 function ListYourPlaceCta() {
   return (
     <div className="list-cta">
       <div>
-        <div className="list-cta-eyebrow">For landlords &amp; ASU students subleasing</div>
-        <div className="list-cta-title">Have a place near ASU?<br /><em>Get it in front of ASU students.</em></div>
+        <div className="list-cta-eyebrow">For ASU students subleasing &amp; landlords</div>
+        <div className="list-cta-title">
+          Got a place near ASU?<br /><em>Post it in two minutes.</em>
+        </div>
         <div className="list-cta-sub">
-          Plans from {formatMonthly(PLANS.starter.priceCents)}. ASU student leads straight to your inbox.
+          Subleasing a semester, handing off a lease, or renting out one room — no account
+          needed to write it, and nothing goes live until you say so.
+          Plans from {formatMonthly(PLANS.starter.priceCents)} when you publish.
+        </div>
+        <div className="list-cta-chips">
+          {LIST_SHORTCUTS.map(c => (
+            <Link key={c.kind} href={`/list-your-place?kind=${c.kind}`} className="list-cta-chip">
+              {c.label}
+            </Link>
+          ))}
         </div>
       </div>
-      <a href="/landlord/signup" className="list-cta-btn">List your place →</a>
+      <Link href="/list-your-place" className="list-cta-btn">List your place →</Link>
     </div>
   )
 }
@@ -704,7 +736,12 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
         .list-cta-eyebrow { font-size: var(--hh-sz-eyebrow); font-weight: var(--hh-wt-eyebrow); letter-spacing: var(--hh-ls-eyebrow); text-transform: uppercase; color: rgba(255,255,255,0.35); margin-bottom: 10px; }
         .list-cta-title { font-family: var(--hh-font-display); font-size: 30px; font-weight: 300; color: #fff; letter-spacing: -0.5px; line-height: 1.15; }
         .list-cta-title em { font-style: italic; color: var(--hh-accent); }
-        .list-cta-sub { font-size: var(--hh-sz-small); color: rgba(255,255,255,0.45); margin-top: 8px; }
+        .list-cta-sub { font-size: var(--hh-sz-small); color: rgba(255,255,255,0.45); margin-top: 8px; max-width: 52ch; line-height: 1.6; }
+        /* Shortcut chips on the dark band. Outlined rather than filled: gold is
+           the action colour and the one gold thing here has to be the button. */
+        .list-cta-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+        .list-cta-chip { font-size: 13px; font-weight: 500; color: rgba(255,255,255,0.78); text-decoration: none; border: 1px solid rgba(255,255,255,0.22); border-radius: 100px; padding: 9px 15px; white-space: nowrap; transition: border-color 0.15s, color 0.15s, background 0.15s; }
+        .list-cta-chip:hover { border-color: var(--hh-accent); color: var(--hh-accent); background: rgba(255,255,255,0.04); }
         .list-cta-btn { background: var(--hh-accent); color: var(--hh-ink-900); font-size: 15px; font-weight: 700; padding: 15px 30px; border-radius: 100px; text-decoration: none; white-space: nowrap; font-family: var(--hh-font-ui); box-shadow: var(--hh-shadow-cta); transition: background 0.15s, transform 0.15s, box-shadow 0.15s; flex-shrink: 0; }
         .list-cta-btn:hover { background: var(--hh-accent-strong); color: #fff; transform: translateY(-1px); }
 
@@ -805,6 +842,8 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           .list-cta { padding: 28px 24px; flex-direction: column; align-items: stretch; gap: 20px; }
           .list-cta-title { font-size: 24px; }
           .list-cta-btn { width: 100%; text-align: center; }
+          .list-cta-chips { gap: 7px; }
+          .list-cta-chip { font-size: 12.5px; padding: 8px 13px; }
 
           /* Announcement bars: let the copy wrap and keep the close button
              out of the text rather than centred on top of it. */
