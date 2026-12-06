@@ -1,5 +1,7 @@
+import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ARTICLES } from '../articles'
+import { ARTICLE_BODIES, BESPOKE_SLUGS, type Block } from '../content'
 
 export async function generateStaticParams() {
   return ARTICLES.map(a => ({ slug: a.slug }))
@@ -16,10 +18,12 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   return {
     title: `${article.title} | HomeHive`,
     description: article.excerpt,
+    // Per-article keywords first — the blog-wide terms are a fallback tail, not
+    // the target. Every article competes for a different query.
     keywords: [
+      ...article.keywords,
       'ASU off campus housing',
       'student housing Tempe AZ',
-      article.category.toLowerCase(),
       'Arizona State University housing',
     ],
     openGraph: {
@@ -415,146 +419,91 @@ function ResearchArticle() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Standard article — placeholder articles
+// Structured article — one renderer for every block-based article
 // ─────────────────────────────────────────────────────────────────────────────
-const STANDARD_CONTENT: Record<string, { sections: { heading?: string; body: string }[] }> = {
-  'fall-2026-asu-housing-guide': {
-    sections: [
-      {
-        body: `Moving off campus is one of the most liberating — and occasionally stressful — transitions in your ASU career. You're trading the structured environment of university housing for the real world of leases, landlords, utilities, and roommate dynamics. Done right, it's one of the best decisions you'll make. Done poorly, you end up locked in a 12-month lease you can't afford, miles from campus.
-
-This guide is designed to save you from the latter.`,
-      },
-      {
-        heading: 'Start your search earlier than you think',
-        body: `The Tempe rental market moves fast — especially for the fall semester. The best listings near campus are typically claimed by February or March for August move-ins. If you're starting your search in June, you've already missed the prime inventory window.
-
-Set a reminder: if you're planning to move off campus for the fall, begin seriously browsing in January. You don't need to sign anything, but you should know what the market looks like.`,
-      },
-      {
-        heading: 'Budget for more than just rent',
-        body: `Your monthly rent number is a starting point, not the full picture. Before you sign a lease, make sure you've accounted for all of the following:
-
-• Utilities (water, electricity, gas) — in Arizona, summer AC costs can run $80–150/month
-• Renters insurance — typically $12–20/month and almost always worth it
-• Parking — if not included, budget $50–150/month depending on proximity to campus
-• Internet — factor in $40–80/month unless the landlord includes it
-• First month's rent + security deposit — often due at signing
-
-A good rule of thumb: total housing costs should not exceed 30% of your monthly income (or financial aid disbursement).`,
-      },
-      {
-        heading: 'Know the neighborhoods',
-        body: `Not all areas near ASU are created equal. The neighborhoods closest to Tempe campus — particularly the area around Mill Avenue and University Drive — come with a premium on rent but unbeatable walkability. If you have a car or a bike, you can save significant money by living slightly further east or south.
-
-Tempe's light rail line is a legitimate commute option, connecting several off-campus neighborhoods to the main campus efficiently. Factor your transportation costs into your budget before assuming the cheapest rent is the best deal.`,
-      },
-      {
-        heading: 'Read the entire lease before signing',
-        body: `This sounds obvious. Most people don't do it. A lease is a legally binding contract, and the details matter — particularly around early termination fees, sublease policies (critical if you're doing a summer internship), late fee structures, and what constitutes normal wear and tear.
-
-If you're ever uncertain, ASU's Off-Campus Housing office offers lease review resources. Use them. The 30 minutes it takes to understand your lease is worth infinitely more than the months of headaches a poorly-understood clause can cause.`,
-      },
-      {
-        heading: 'Final checklist before you sign',
-        body: `Before you put pen to paper on any lease, run through this list:
-
-✓ You've toured the unit in person (never rent sight-unseen)
-✓ You understand the lease term and move-out date
-✓ You know exactly what utilities are included vs. not
-✓ You've confirmed the landlord's identity and the management contact
-✓ You've documented the unit's condition in photos before move-in
-✓ You understand the security deposit return process
-
-Good luck with your search. HomeHive is here to help make it a lot easier.`,
-      },
-    ],
-  },
-  'lease-mistakes-asu-students': {
-    sections: [
-      {
-        body: `Every fall, thousands of ASU students sign leases they don't fully understand. Some get lucky. Many don't. From paying double rent during a move-out overlap to losing an entire security deposit over something they thought was cosmetic damage, the consequences of lease carelessness are real — and avoidable.
-
-Here are the five most common mistakes we see, and exactly what to do instead.`,
-      },
-      {
-        heading: '1. Signing without reading the entire lease',
-        body: `The #1 mistake by a wide margin. A lease is not a formality — it's a contract. And buried inside almost every lease are clauses that will directly affect your life: early termination fees (sometimes two or three months' rent), the notice period required to not auto-renew, restrictions on guests or pets, and what happens if a roommate leaves.
-
-Read every page. If something is unclear, ask for clarification in writing before you sign. If the landlord pressures you to sign immediately without time to read, consider that a red flag.`,
-      },
-      {
-        heading: '2. Ignoring the sublease clause',
-        body: `Many ASU students do internships, study abroad, or summer programs that take them away from Tempe for weeks or months at a time. If your lease doesn't allow subleasing — or allows it only with landlord approval — you could be stuck paying rent on an empty apartment.
-
-Before signing, look specifically for the sublease policy. If you anticipate needing to sublet, negotiate this into the lease up front or choose a landlord whose standard lease permits it.`,
-      },
-      {
-        heading: '3. Not documenting move-in condition',
-        body: `Security deposit disputes are one of the most common landlord-tenant conflicts, and the outcome almost always comes down to documentation. If you didn't photograph and note every scuff, stain, and door that didn't close right when you moved in, you may be blamed for damage that was already there.
-
-On your first day in the unit, spend 20 minutes photographing every room, every wall, every appliance. Email the photos to your landlord immediately as a timestamped record. This one step saves most deposit disputes before they start.`,
-      },
-      {
-        heading: '4. Misunderstanding "all-inclusive" rent',
-        body: `"Utilities included" is not always what it sounds like. Some landlords include water but not electricity. Others include internet at a shared speed that's unusable during finals. A few include utilities only up to a capped dollar amount — and charge you the overage.
-
-Ask for the exact list of what is and isn't included, in writing. Then verify with the prior tenants if possible.`,
-      },
-      {
-        heading: '5. Not giving proper move-out notice',
-        body: `Most leases require 30 to 60 days written notice before move-out — even if your lease has a fixed end date. Miss this window and you may be charged an extra month of rent, or your lease may auto-renew for another term entirely.
-
-Put a reminder in your phone for the correct notice date the day you sign your lease. It takes ten seconds and can save you hundreds of dollars.`,
-      },
-    ],
-  },
-  'tempe-neighborhoods-ranked': {
-    sections: [
-      {
-        body: `Tempe is a genuinely great city for students — compact, walkable in the right areas, connected by light rail, and dense with the restaurants, coffee shops, and nightlife that make off-campus life worth living. But "near ASU" covers a wide range of experiences, and the right neighborhood depends heavily on what you're optimizing for.
-
-Here's a frank breakdown of the most popular areas, ranked and assessed across the metrics that actually matter for a student.`,
-      },
-      {
-        heading: '1. University Area (Mill Ave corridor) — Best for walkability',
-        body: `The gold standard for ASU proximity. Most addresses here are a 5–15 minute walk from the main campus, and Mill Avenue itself is a hub of student life — bars, coffee shops, restaurants, and the Saturday Farmers Market.
-
-The downside is price: this is among the most expensive rental territory in Tempe, with studios starting near $1,400/month and 1-bedrooms pushing $1,700+. Parking is a real challenge and an added cost. If you don't have a car and prioritize walking over savings, this is your neighborhood.`,
-      },
-      {
-        heading: '2. South Tempe / Guadalupe Road area — Best for value',
-        body: `A 10–20 minute bike ride or short Lyft from campus, South Tempe offers meaningfully lower rents than the Mill Ave corridor — often 15–25% cheaper for comparable square footage. The neighborhoods here tend to be quieter, with more single-family homes and smaller complexes.
-
-It's a good fit for upperclassmen who want more space, a dedicated parking spot, and a bit of distance from campus noise. The trade-off is that you'll rely more on a car or bike than your feet.`,
-      },
-      {
-        heading: '3. Apache Junction / East Mesa border — Best for space and price',
-        body: `The furthest from campus on this list, but also the cheapest. Students willing to commute 20–30 minutes (car or bus) can find significantly more space for their dollar — 2-bedroom apartments in the $1,100–1,300/month range are realistic.
-
-This area works best for students who have cars, prefer a quieter environment, and don't need to be on campus every day. It's less ideal for freshmen or students with late labs or evening classes who don't want to be driving back late.`,
-      },
-      {
-        heading: '4. Downtown Tempe / light rail adjacent — Best for transit riders',
-        body: `If you rely on public transportation, the apartments near Tempe's light rail stops are a strong option. The light rail connects directly to the main ASU campus and runs frequently enough for daily use.
-
-Prices here are mid-range — cheaper than Mill Ave, pricier than South Tempe — and the neighborhood has improved significantly in recent years with new development and improved walkability. A solid middle-ground option.`,
-      },
-      {
-        heading: 'The honest recommendation',
-        body: `There's no single best neighborhood for every student. If we had to give one piece of advice: choose the area that minimizes your daily friction for the activities you actually do most.
-
-If you're on campus every day for classes and labs, proximity wins. If you work remotely and only need to be on campus twice a week, optimizing for price and space makes more sense.
-
-HomeHive listings include verified distance-to-campus, so you can filter by exactly how far you're willing to live. Start there, and let the specific listings guide the rest of your decision.`,
-      },
-    ],
-  },
+function Blocks({ blocks }: { blocks: Block[] }) {
+  return (
+    <>
+      {blocks.map((block, i) => {
+        switch (block.kind) {
+          case 'h':
+            return <h2 key={i} className="sa-section-h">{block.text}</h2>
+          case 'p':
+            return <p key={i} className="sa-p">{block.text}</p>
+          case 'list':
+            return (
+              <ul key={i} className="sa-list">
+                {block.items.map((item, j) => <li key={j}>{item}</li>)}
+              </ul>
+            )
+          case 'steps':
+            return (
+              <ol key={i} className="sa-steps">
+                {block.items.map((item, j) => <li key={j}>{item}</li>)}
+              </ol>
+            )
+          case 'quote':
+            return (
+              <blockquote key={i} className="sa-quote">
+                {block.text}
+                {block.cite && <cite className="sa-quote-cite">{block.cite}</cite>}
+              </blockquote>
+            )
+          case 'stats':
+            return (
+              <div key={i} className="sa-stats">
+                {block.items.map((stat, j) => (
+                  <div key={j} className="sa-stat">
+                    <div className="sa-stat-num">{stat.value}</div>
+                    <div className="sa-stat-label">{stat.label}</div>
+                  </div>
+                ))}
+              </div>
+            )
+          case 'table':
+            return (
+              <div key={i} className="sa-table-wrap">
+                <table className="sa-table">
+                  <thead>
+                    <tr>{block.head.map((cell, j) => <th key={j}>{cell}</th>)}</tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, j) => (
+                      <tr key={j}>{row.map((cell, k) => <td key={k}>{cell}</td>)}</tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          case 'callout':
+            return (
+              <aside key={i} className="sa-callout">
+                <div className="sa-callout-title">{block.title}</div>
+                <div className="sa-callout-text">{block.text}</div>
+              </aside>
+            )
+        }
+      })}
+    </>
+  )
 }
 
-function StandardArticle({ slug }: { slug: string }) {
+function StructuredArticle({ slug }: { slug: string }) {
   const article = ARTICLES.find(a => a.slug === slug)!
-  const content = STANDARD_CONTENT[slug]
+  const body = ARTICLE_BODIES[slug]
+  const cta = body.cta ?? {
+    text: 'Ready to find your place near ASU?',
+    sub: 'Browse verified listings — all within reach of campus.',
+    href: '/homes',
+    label: 'Browse homes →',
+  }
+
+  // Related articles, resolved against the registry so a stale slug cannot
+  // render a dead link.
+  const related = (body.related ?? [])
+    .map(s => ARTICLES.find(a => a.slug === s))
+    .filter((a): a is NonNullable<typeof a> => Boolean(a) && a!.slug !== slug)
+    .slice(0, 3)
 
   return (
     <>
@@ -573,23 +522,78 @@ function StandardArticle({ slug }: { slug: string }) {
         .sa-author { font-size: 13px; font-weight: 600; color: #1F1517; }
         .sa-author-title { font-size: 12px; color: #8E7B79; }
         .sa-meta-dot { width: 3px; height: 3px; border-radius: 50%; background: #d0ccbf; }
-        .sa-date { font-size: 12px; color: #8E7B79; }
-        .sa-read { font-size: 12px; color: #8E7B79; }
+        .sa-date, .sa-read { font-size: 12px; color: #8E7B79; }
 
-        .sa-body { max-width: 680px; margin: 0 auto; padding: 48px 24px 96px; font-family: 'DM Sans', sans-serif; }
-        .sa-section { margin-bottom: 32px; }
-        .sa-section-h { font-family: 'Fraunces', serif; font-size: 20px; font-weight: 600; color: #1F1517; letter-spacing: -0.3px; margin-bottom: 14px; }
-        .sa-p { font-size: 16px; line-height: 1.8; color: #40302F; white-space: pre-line; }
+        .sa-body { max-width: 680px; margin: 0 auto; padding: 40px 24px 96px; font-family: 'DM Sans', sans-serif; }
+        .sa-lede { font-size: 19px; line-height: 1.7; color: #1F1517; margin-bottom: 32px; font-weight: 400; }
+
+        /* Key takeaways — the block answer engines quote */
+        .sa-takeaways { background: #FFF3C4; border: 1px solid #FFE48F; border-radius: 12px; padding: 22px 26px; margin-bottom: 40px; }
+        .sa-takeaways-title { font-size: 10px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: #8A5A00; margin-bottom: 14px; }
+        .sa-takeaways ul { margin: 0; padding-left: 20px; }
+        .sa-takeaways li { font-size: 14px; line-height: 1.65; color: #40302F; margin-bottom: 9px; }
+        .sa-takeaways li:last-child { margin-bottom: 0; }
+
+        .sa-section-h { font-family: 'Fraunces', serif; font-size: 21px; font-weight: 600; color: #1F1517; letter-spacing: -0.3px; margin: 38px 0 14px; }
+        .sa-p { font-size: 16px; line-height: 1.8; color: #40302F; margin-bottom: 16px; }
+
+        .sa-list, .sa-steps { margin: 4px 0 20px; padding-left: 22px; }
+        .sa-list li, .sa-steps li { font-size: 16px; line-height: 1.75; color: #40302F; margin-bottom: 10px; }
+        .sa-steps { counter-reset: step; list-style: none; padding-left: 0; }
+        .sa-steps li { position: relative; padding-left: 34px; counter-increment: step; }
+        .sa-steps li::before { content: counter(step); position: absolute; left: 0; top: 2px; width: 22px; height: 22px; border-radius: 50%; background: #8C1D40; color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+
+        .sa-quote { border-left: 3px solid #FFC627; padding: 6px 0 6px 20px; margin: 28px 0; font-family: 'Fraunces', serif; font-size: 19px; line-height: 1.55; color: #1F1517; font-style: italic; }
+        .sa-quote-cite { display: block; margin-top: 10px; font-family: 'DM Sans', sans-serif; font-size: 12px; font-style: normal; color: #8E7B79; }
+
+        .sa-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; background: #4A0F22; border-radius: 12px; padding: 22px 8px; margin: 28px 0; }
+        .sa-stat { padding: 0 14px; border-right: 1px solid rgba(255,255,255,0.12); }
+        .sa-stat:last-child { border-right: none; }
+        .sa-stat-num { font-family: 'Fraunces', serif; font-size: 26px; font-weight: 600; color: #FFC627; letter-spacing: -0.5px; line-height: 1.1; margin-bottom: 4px; }
+        .sa-stat-label { font-size: 11px; color: rgba(255,255,255,0.65); line-height: 1.35; }
+
+        .sa-table-wrap { border: 1px solid #E6DCD7; border-radius: 12px; overflow-x: auto; margin: 28px 0; }
+        .sa-table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 460px; }
+        .sa-table thead tr { background: #4A0F22; }
+        .sa-table th { padding: 11px 14px; text-align: left; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: rgba(255,255,255,0.75); }
+        .sa-table td { padding: 12px 14px; border-bottom: 1px solid #F6EBE4; color: #40302F; vertical-align: top; line-height: 1.5; }
+        .sa-table tbody tr:last-child td { border-bottom: none; }
+        .sa-table tbody tr:nth-child(even) { background: #FFFBF8; }
+
+        .sa-callout { background: #FBEEF2; border: 1px solid #F3DDE3; border-left: 4px solid #8C1D40; border-radius: 0 10px 10px 0; padding: 20px 24px; margin: 28px 0; }
+        .sa-callout-title { font-size: 13px; font-weight: 700; color: #6c002a; margin-bottom: 7px; }
+        .sa-callout-text { font-size: 15px; line-height: 1.7; color: #40302F; }
+
+        /* FAQ — rendered and emitted as FAQPage structured data */
+        .sa-faq { margin-top: 48px; border-top: 1px solid #E6DCD7; padding-top: 32px; }
+        .sa-faq-title { font-family: 'Fraunces', serif; font-size: 21px; font-weight: 600; color: #1F1517; margin-bottom: 20px; }
+        .sa-faq-item { margin-bottom: 20px; }
+        .sa-faq-q { font-size: 15px; font-weight: 600; color: #1F1517; margin-bottom: 6px; line-height: 1.5; }
+        .sa-faq-a { font-size: 15px; line-height: 1.75; color: #574645; }
+
+        .sa-related { margin-top: 48px; }
+        .sa-related-title { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #8E7B79; margin-bottom: 16px; }
+        .sa-related-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+        .sa-related-card { display: block; border: 1px solid #E6DCD7; border-radius: 10px; padding: 16px; text-decoration: none; background: #fff; }
+        .sa-related-card:hover { border-color: #8C1D40; }
+        .sa-related-cat { font-size: 9px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 7px; display: block; }
+        .sa-related-headline { font-family: 'Fraunces', serif; font-size: 14px; font-weight: 600; color: #1F1517; line-height: 1.35; }
 
         .sa-cta-box { background: #fdf2f5; border: 1px solid #f5c6d0; border-radius: 12px; padding: 24px; margin-top: 48px; display: flex; align-items: center; gap: 20px; justify-content: space-between; flex-wrap: wrap; }
         .sa-cta-text { font-size: 15px; font-weight: 600; color: #1F1517; margin-bottom: 4px; }
         .sa-cta-sub { font-size: 13px; color: #6E5B59; }
-        .sa-cta-btn { background: linear-gradient(135deg, #6c002a, #8c1d40); color: #fff; padding: 12px 22px; border-radius: 8px; text-decoration: none; font-size: 13px; font-weight: 600; font-family: 'DM Sans', sans-serif; white-space: nowrap; }
+        .sa-cta-btn { background: linear-gradient(135deg, #6c002a, #8c1d40); color: #fff; padding: 12px 22px; border-radius: 8px; text-decoration: none; font-size: 13px; font-weight: 600; white-space: nowrap; }
+
+        @media (max-width: 640px) {
+          .sa-stats { grid-template-columns: 1fr 1fr; gap: 18px 0; }
+          .sa-stat { border-right: none; }
+          .sa-related-grid { grid-template-columns: 1fr; }
+        }
       `}</style>
 
       <div className="sa-hero">
         <div className="sa-hero-inner">
-          <a href="/blog" className="sa-back">← Back to Journal</a>
+          <Link href="/blog" className="sa-back">← Back to Journal</Link>
           <span className="sa-cat" style={{ background: `${article.categoryColor}15`, color: article.categoryColor }}>
             {article.category}
           </span>
@@ -607,19 +611,51 @@ function StandardArticle({ slug }: { slug: string }) {
       </div>
 
       <div className="sa-body">
-        {content?.sections.map((s, i) => (
-          <div key={i} className="sa-section">
-            {s.heading && <h2 className="sa-section-h">{s.heading}</h2>}
-            <p className="sa-p">{s.body}</p>
+        <p className="sa-lede">{body.lede}</p>
+
+        {body.takeaways.length > 0 && (
+          <div className="sa-takeaways">
+            <div className="sa-takeaways-title">Key takeaways</div>
+            <ul>
+              {body.takeaways.map((t, i) => <li key={i}>{t}</li>)}
+            </ul>
           </div>
-        ))}
+        )}
+
+        <Blocks blocks={body.blocks} />
+
+        {body.faqs.length > 0 && (
+          <div className="sa-faq">
+            <h2 className="sa-faq-title">Frequently asked questions</h2>
+            {body.faqs.map((faq, i) => (
+              <div key={i} className="sa-faq-item">
+                <div className="sa-faq-q">{faq.q}</div>
+                <div className="sa-faq-a">{faq.a}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {related.length > 0 && (
+          <div className="sa-related">
+            <div className="sa-related-title">Keep reading</div>
+            <div className="sa-related-grid">
+              {related.map(r => (
+                <Link key={r.slug} href={`/blog/${r.slug}`} className="sa-related-card">
+                  <span className="sa-related-cat" style={{ color: r.categoryColor }}>{r.category}</span>
+                  <span className="sa-related-headline">{r.title}</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="sa-cta-box">
           <div>
-            <div className="sa-cta-text">Ready to find your place near ASU?</div>
-            <div className="sa-cta-sub">Browse verified listings — all within reach of campus.</div>
+            <div className="sa-cta-text">{cta.text}</div>
+            <div className="sa-cta-sub">{cta.sub}</div>
           </div>
-          <a href="/homes" className="sa-cta-btn">Browse homes →</a>
+          <Link href={cta.href} className="sa-cta-btn">{cta.label}</Link>
         </div>
       </div>
     </>
@@ -634,11 +670,19 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
   const article = ARTICLES.find(a => a.slug === slug)
   if (!article) notFound()
 
+  const body = ARTICLE_BODIES[slug]
+  const isBespoke = BESPOKE_SLUGS.has(slug)
+
+  // A registry row with no body and no bespoke layout would render an empty
+  // page, which is worse than a 404 for both readers and crawlers.
+  if (!isBespoke && !body) notFound()
+
   const articleJsonLd = {
     '@context': 'https://schema.org',
     '@type': article.type === 'research' ? 'ScholarlyArticle' : 'Article',
     headline: article.title,
     description: article.excerpt,
+    keywords: article.keywords.join(', '),
     author: {
       '@type': 'Person',
       name: article.author.name,
@@ -653,23 +697,52 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
     dateModified: article.dateIso,
     url: `${SITE_URL}/blog/${slug}`,
     inLanguage: 'en-US',
+    isAccessibleForFree: true,
     about: [
       { '@type': 'Thing', name: 'ASU off-campus housing' },
       { '@type': 'Thing', name: 'Student housing Tempe Arizona' },
       { '@type': 'Thing', name: 'Arizona State University' },
     ],
+    mentions: [
+      {
+        '@type': 'CollegeOrUniversity',
+        name: 'Arizona State University',
+        sameAs: 'https://en.wikipedia.org/wiki/Arizona_State_University',
+      },
+    ],
+    ...(body ? { articleBody: body.lede } : {}),
   }
 
-  if (article.type === 'research') return (
-    <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }} />
-      <ResearchArticle />
-    </>
-  )
+  // FAQPage markup is what puts an article into "People also ask" style
+  // results, and is the most directly quotable structure for LLM crawlers.
+  const faqJsonLd = body && body.faqs.length > 0 ? {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: body.faqs.map(faq => ({
+      '@type': 'Question',
+      name: faq.q,
+      acceptedAnswer: { '@type': 'Answer', text: faq.a },
+    })),
+  } : null
+
+  const breadcrumbJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
+      { '@type': 'ListItem', position: 2, name: 'Journal', item: `${SITE_URL}/blog` },
+      { '@type': 'ListItem', position: 3, name: article.title, item: `${SITE_URL}/blog/${slug}` },
+    ],
+  }
+
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }} />
-      <StandardArticle slug={slug} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }} />
+      {faqJsonLd && (
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }} />
+      )}
+      {isBespoke ? <ResearchArticle /> : <StructuredArticle slug={slug} />}
     </>
   )
 }
