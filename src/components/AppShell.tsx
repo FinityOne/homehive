@@ -131,6 +131,12 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
       items: [
         { href: '/admin/properties', label: 'Properties', icon: 'building', primary: true, short: 'Props' },
         { href: '/admin/leads',      label: 'Leads',      icon: 'target' },
+        // Demand, not supply: the only list on the platform that says what
+        // students are asking for and we do not have. It sits under Portfolio
+        // because it is read against the inventory on the two links above it —
+        // a request with no match is a gap in Properties, and that is the
+        // comparison an admin is making when they open it.
+        { href: '/admin/housing-requests', label: 'Housing Requests', icon: 'search', short: 'Wanted' },
       ],
     },
     {
