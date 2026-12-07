@@ -1,6 +1,7 @@
 import type { MetadataRoute } from 'next'
 import { createClient } from '@supabase/supabase-js'
 import { ARTICLES } from './(marketing)/blog/articles'
+import { TOPICS } from './(marketing)/blog/collections'
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://homehive.live'
 
@@ -82,6 +83,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: article.featured ? 0.80 : 0.65,
   }))
 
+  // Topic hubs — these group the articles by the question a student arrived
+  // with, so they outrank individual articles as landing pages and are
+  // prioritised above them here.
+  const topicRoutes: MetadataRoute.Sitemap = TOPICS.map(topic => ({
+    url: `${SITE_URL}/blog/topics/${topic.slug}`,
+    lastModified: now,
+    changeFrequency: 'weekly' as const,
+    priority: 0.70,
+  }))
+
   // Active property listings — featured ones get priority 0.95 to signal importance
   let propertyRoutes: MetadataRoute.Sitemap = []
   try {
@@ -110,5 +121,5 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     // Gracefully skip if DB unavailable at build time
   }
 
-  return [...staticRoutes, ...blogRoutes, ...propertyRoutes]
+  return [...staticRoutes, ...topicRoutes, ...blogRoutes, ...propertyRoutes]
 }

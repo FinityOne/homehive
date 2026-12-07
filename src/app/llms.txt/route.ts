@@ -9,6 +9,7 @@
 
 import { ARTICLES, AUDIENCES, type Audience } from '../(marketing)/blog/articles'
 import { ARTICLE_BODIES } from '../(marketing)/blog/content'
+import { TOPICS, topicsForArticle } from '../(marketing)/blog/collections'
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://homehive.live'
 
@@ -48,6 +49,15 @@ export async function GET() {
   lines.push(`- [Journal](${SITE_URL}/blog): ${ARTICLES.length} guides, reports, and playbooks.`)
   lines.push('')
 
+  // Topic hubs first: they are the groupings, so a crawler that reads only
+  // this section still understands how the library is organised.
+  lines.push('## Journal topics')
+  lines.push('')
+  for (const topic of TOPICS) {
+    lines.push(`- [${topic.title}](${SITE_URL}/blog/topics/${topic.slug}) (${topic.articles.length} guides): ${collapse(topic.intro)}`)
+  }
+  lines.push('')
+
   for (const { key } of AUDIENCES.filter(a => a.key !== 'all')) {
     const section = key as Exclude<Audience, 'all'>
     const items = ARTICLES.filter(a => a.audience === section || a.audience === 'all')
@@ -57,7 +67,9 @@ export async function GET() {
     lines.push('')
     for (const article of items) {
       const summary = ARTICLE_BODIES[article.slug]?.lede ?? article.excerpt
-      lines.push(`- [${article.title}](${SITE_URL}/blog/${article.slug}): ${collapse(summary)}`)
+      const topics = topicsForArticle(article.slug).map(t => t.title)
+      const tail = topics.length > 0 ? ` [topics: ${topics.join('; ')}]` : ''
+      lines.push(`- [${article.title}](${SITE_URL}/blog/${article.slug}): ${collapse(summary)}${tail}`)
     }
     lines.push('')
   }
