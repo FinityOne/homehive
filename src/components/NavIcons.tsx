@@ -21,6 +21,11 @@ export type IconName =
   // read as one family. Same 24×24 grid and 1.75 stroke as everything above.
   | 'check' | 'checkCircle' | 'clock' | 'mapPin' | 'alert' | 'info' | 'bank'
   | 'signature' | 'mail' | 'phone' | 'heart' | 'sun' | 'moon' | 'coffee'
+  // Added for the public app shell, which had been standing these in as
+  // typographic glyphs (◎ ◆ ✎ ⊞ ◈ ♥ 🎓) — characters borrowed from whichever
+  // font happened to have them, each with its own weight, size and baseline,
+  // so no two in a row ever lined up.
+  | 'compass' | 'book' | 'pen' | 'key' | 'graduationCap' | 'x' | 'plus'
 
 const PATHS: Record<IconName, React.ReactNode> = {
   grid: <><rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" /></>,
@@ -74,22 +79,42 @@ const PATHS: Record<IconName, React.ReactNode> = {
   heart: <><path d="M12 20s-7.5-4.6-7.5-9.75A4.25 4.25 0 0 1 12 7.5a4.25 4.25 0 0 1 7.5 2.75C19.5 15.4 12 20 12 20Z" /></>,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3 7 7M17 17l1.7 1.7M18.7 5.3 17 7M7 17l-1.7 1.7" /></>,
   moon: <><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" /></>,
+  // ─── PUBLIC SHELL ──────────────────────────────────────────────────────────
+  // A compass for "how it works": what you consult when you do not yet know
+  // the way, which is exactly who opens that page.
+  compass: <><circle cx="12" cy="12" r="8.5" /><path d="m15.2 8.8-2 5.2-5.2 2 2-5.2Z" /></>,
+  book: <><path d="M12 7C10.4 5.6 8.4 4.9 5.25 4.9v12.6c3.15 0 5.15.7 6.75 2.1 1.6-1.4 3.6-2.1 6.75-2.1V4.9C15.6 4.9 13.6 5.6 12 7Z" /><path d="M12 7v12.6" /></>,
+  pen: <><path d="M4.5 19.5h4L19 9a2.47 2.47 0 0 0-3.5-3.5L5 16v3.5Z" /><path d="m14.75 6.75 3.5 3.5" /></>,
+  // A key, not a building: the host's job here is handing one over.
+  key: <><circle cx="8.75" cy="15.25" r="4.25" /><path d="m11.75 12.25 7.75-7.75" /><path d="m15.5 8.5 2.5 2.5" /><path d="m17.75 6.25 2.5 2.5" /></>,
+  graduationCap: <><path d="M2.75 9.25 12 5l9.25 4.25L12 13.5Z" /><path d="M6.75 11.3v4.2c0 1.45 2.35 2.5 5.25 2.5s5.25-1.05 5.25-2.5v-4.2" /><path d="M21.25 9.25v5.25" /></>,
+  x: <><path d="M18 6 6 18M6 6l12 12" /></>,
+  plus: <><path d="M12 5v14M5 12h14" /></>,
+
   coffee: <><path d="M4 7.5h12v6a4.5 4.5 0 0 1-9 0Z" transform="translate(0 1)" /><path d="M16 9.5h1.75a2.25 2.25 0 0 1 0 4.5H16" /><path d="M4.5 20.5h12" /></>,
 }
 
 export default function Icon({
-  name, size = 18, strokeWidth = 1.75, style, className,
+  name, size = 18, strokeWidth = 1.75, filled = false, style, className,
 }: {
   name: IconName
   size?: number
   strokeWidth?: number
+  /**
+   * Fills the glyph with `currentColor` instead of leaving it hollow.
+   *
+   * This is how a saved heart or a selected tab reads as *on* without changing
+   * hue: the hollow/solid pair is the only state change in a tab bar that
+   * survives being looked at from arm's length.
+   */
+  filled?: boolean
   style?: React.CSSProperties
   className?: string
 }) {
   return (
     <svg
       viewBox="0 0 24 24" width={size} height={size} className={className}
-      fill="none" stroke="currentColor" strokeWidth={strokeWidth}
+      fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={strokeWidth}
       strokeLinecap="round" strokeLinejoin="round"
       aria-hidden="true" focusable="false"
       style={{ display: 'block', flexShrink: 0, ...style }}

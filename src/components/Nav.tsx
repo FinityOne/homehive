@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import Link from 'next/link'
 import { supabase, getCurrentUser } from '@/lib/supabase'
 import { getShortlist, onShortlistChange } from '@/lib/shortlist'
+import Icon, { type IconName } from './NavIcons'
 
 function getInitials(email: string, fullName?: string): string {
   if (fullName) {
@@ -25,10 +26,15 @@ function getInitials(email: string, fullName?: string): string {
 // job: Browse answers "show me what you have", Looking answers "I've looked
 // and it isn't there". A student who browsed and found nothing is exactly who
 // needs the second link, and burying it under a menu is how they leave instead.
-const NAV_LINKS = [
-  { href: '/homes',         label: 'Browse',      live: true  },
-  { href: '/looking',       label: 'Looking for a place', live: false },
-  { href: '/roommates',     label: 'Roommates',   live: false },
+//
+// The icon is for the phone drawer, where every row is full-width and an icon
+// is the only thing that makes a list of six scannable. The desktop bar stays
+// text-only on purpose — at 14px beside a word, an icon is decoration, and
+// Airbnb, Zillow and Redfin all leave their top-level words bare.
+const NAV_LINKS: { href: string; label: string; live: boolean; icon: IconName }[] = [
+  { href: '/homes',         label: 'Browse',      live: true,  icon: 'search'  },
+  { href: '/looking',       label: 'Looking for a place', live: false, icon: 'compass' },
+  { href: '/roommates',     label: 'Roommates',   live: false, icon: 'users'   },
 ]
 
 // ─── MOBILE TAB BAR ──────────────────────────────────────────────────────────
@@ -61,11 +67,11 @@ function ownsBottomBar(pathname: string): boolean {
   )
 }
 
-const MORE_LINKS = [
-  { href: '/how-it-works',  label: 'How it works',  icon: '◎' },
-  { href: '/student-guide', label: 'Student guides', icon: '◆' },
-  { href: '/blog',          label: 'Blog',          icon: '✎' },
-  { href: '/for-landlords', label: 'For hosts',     icon: '⊞' },
+const MORE_LINKS: { href: string; label: string; icon: IconName }[] = [
+  { href: '/how-it-works',  label: 'How it works',   icon: 'compass' },
+  { href: '/student-guide', label: 'Student guides', icon: 'book'    },
+  { href: '/blog',          label: 'Blog',           icon: 'pen'     },
+  { href: '/for-landlords', label: 'For hosts',      icon: 'key'     },
 ]
 
 export default function Nav() {
@@ -177,10 +183,14 @@ export default function Nav() {
     window.location.href = '/'
   }
 
-  const roleMeta = (role: string) =>
-    role === 'admin'    ? { bg: '#f3f0ff', color: '#6d28d9', label: '◈ Admin'    } :
-    role === 'landlord' ? { bg: 'rgba(140,29,64,0.08)', color: 'var(--hh-hive-800)', label: '⊞ Host' } :
-                          { bg: 'rgba(255,198,39,0.1)', color: 'var(--hh-honey-600)', label: '🎓 Student' }
+  // The icon is a field now rather than a character glued to the front of the
+  // label, so the badge can draw it at the badge's own size and colour. The
+  // student badge also stops using honey as *text* — 1.6:1 on cream — and
+  // takes the readable honey-700 instead.
+  const roleMeta = (role: string): { bg: string; color: string; label: string; icon: IconName } =>
+    role === 'admin'    ? { bg: '#f3f0ff', color: '#6d28d9', label: 'Admin', icon: 'shieldCheck' } :
+    role === 'landlord' ? { bg: 'rgba(140,29,64,0.08)', color: 'var(--hh-hive-800)', label: 'Host', icon: 'key' } :
+                          { bg: 'rgba(255,198,39,0.16)', color: 'var(--hh-honey-700)', label: 'Student', icon: 'graduationCap' }
 
   return (
     <>
@@ -244,6 +254,15 @@ export default function Nav() {
           line-height: 1;
         }
         .nav-link:hover { color: var(--hh-text); background: var(--hh-bg-alt); }
+        /* The bar had no current-page state at all, so every page looked like
+           the same page. A filled pill in the maroon wash, not an underline:
+           the hover is already a pill, and two different shapes for "could go
+           here" and "am here" is one shape too many. */
+        .nav-link.active {
+          color: var(--hh-primary);
+          font-weight: 500;
+          background: var(--hh-hive-50);
+        }
         .nav-saved-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 100px; background: var(--hh-primary); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
 
         /* ─── OVERFLOW ("More") MENU ─────────────────────────────── */
@@ -260,8 +279,13 @@ export default function Nav() {
         }
         .nav-more:hover,
         .nav-more.open { color: var(--hh-text); background: var(--hh-bg-alt); }
-        .nav-more-caret { font-size: 9px; opacity: 0.55; transition: transform 0.18s; }
-        .nav-more.open .nav-more-caret { transform: rotate(180deg); }
+        .nav-more-caret {
+          display: inline-flex;
+          opacity: 0.6;
+          transition: transform 0.18s, opacity 0.15s;
+        }
+        .nav-more:hover .nav-more-caret { opacity: 1; }
+        .nav-more.open .nav-more-caret { transform: rotate(180deg); opacity: 1; }
         .nav-more-menu {
           position: absolute;
           top: calc(100% + 9px);
@@ -389,14 +413,18 @@ export default function Nav() {
           text-decoration: none;
           white-space: nowrap;
           letter-spacing: -0.01em;
-          transition: background 0.2s, transform 0.15s;
+          transition: background 0.2s, transform 0.15s, box-shadow 0.2s;
           display: inline-flex;
           align-items: center;
-          gap: 5px;
+          gap: 6px;
           line-height: 1;
         }
-        .nav-cta:hover  { background: var(--hh-hive-800); transform: translateY(-1px); }
-        .nav-cta:active { transform: translateY(0); }
+        .nav-cta:hover  {
+          background: var(--hh-hive-800);
+          transform: translateY(-1px);
+          box-shadow: 0 6px 18px -8px rgba(74,15,34,0.55);
+        }
+        .nav-cta:active { transform: translateY(0); box-shadow: none; }
 
         /* ─── PROFILE AVATAR ─────────────────────────────────────── */
         .profile-wrap { position: relative; margin-right: 2px; }
@@ -492,16 +520,29 @@ export default function Nav() {
           letter-spacing: -0.01em;
         }
         .dropdown-item:hover { background: var(--hh-bg); color: var(--hh-text); }
+        /* Sized for a 15px stroked icon rather than for whatever height the
+           font gave the character this chip used to hold — which is why the
+           old row of typographic stand-ins never sat on one baseline. The
+           tint is a class, so icon colour and wash are set together. */
         .dropdown-item .di-icon {
-          width: 26px;
-          height: 26px;
-          border-radius: 7px;
+          width: 28px;
+          height: 28px;
+          border-radius: 8px;
           display: flex;
           align-items: center;
           justify-content: center;
-          font-size: 13px;
           flex-shrink: 0;
+          background: var(--hh-bg-alt);
+          color: var(--hh-ink-600);
+          transition: background 0.12s, color 0.12s;
         }
+        .dropdown-item:hover .di-icon { color: var(--hh-text); }
+        .di-icon.tint-hive   { background: var(--hh-hive-50); color: var(--hh-hive-800); }
+        .di-icon.tint-admin  { background: #f3f0ff; color: #6d28d9; }
+        .di-icon.tint-danger { background: rgba(192,57,43,0.07); color: #c0392b; }
+        .dropdown-item:hover .di-icon.tint-hive   { color: var(--hh-hive-800); }
+        .dropdown-item:hover .di-icon.tint-admin  { color: #6d28d9; }
+        .dropdown-item:hover .di-icon.tint-danger { color: #c0392b; }
         .dropdown-item.danger { color: #c0392b; }
         .dropdown-item.danger:hover { background: rgba(192,57,43,0.05); }
         .dropdown-divider { height: 1px; background: var(--hh-bg-alt); margin: 4px 0; }
@@ -639,8 +680,19 @@ export default function Nav() {
           letter-spacing: -0.01em;
         }
         .mob-link:hover { background: var(--hh-bg-alt); }
-        .mob-link-inner { display: flex; align-items: center; gap: 10px; }
-        .mob-link-chevron { color: var(--hh-ink-300); font-size: 16px; font-weight: 300; }
+        .mob-link-inner { display: flex; align-items: center; gap: 12px; }
+        /* A 28px chip keeps every label in the drawer starting at the same x,
+           which the bare-glyph rows never did: each stand-in character had its
+           own width, so "For hosts" and "Blog" began at two different places. */
+        .mob-link-icon {
+          width: 28px; height: 28px;
+          border-radius: 8px;
+          display: flex; align-items: center; justify-content: center;
+          flex-shrink: 0;
+          background: var(--hh-bg-alt);
+          color: var(--hh-ink-600);
+        }
+        .mob-link-chevron { display: flex; color: var(--hh-ink-300); flex-shrink: 0; }
 
         .mob-link-label { color: var(--hh-text-muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 500; padding: 14px 20px 6px; }
 
@@ -662,6 +714,10 @@ export default function Nav() {
           text-decoration: none;
           font-family: var(--hh-font-ui, 'Geist', sans-serif);
           letter-spacing: -0.01em;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
         }
         .mob-browse-cta {
           border: 1.5px solid var(--hh-border);
@@ -709,9 +765,12 @@ export default function Nav() {
           color: var(--hh-text-2);
           cursor: pointer;
           font-family: var(--hh-font-ui, 'Geist', sans-serif);
-          text-align: center;
           width: 100%;
           transition: background 0.15s;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
         }
         .mob-signout:hover { background: var(--hh-bg-alt); }
         .mob-portal-link {
@@ -728,13 +787,18 @@ export default function Nav() {
         .mob-portal-link:hover { color: var(--hh-text); }
         /* Thumb-sized rows, not 25px text links */
         .mob-portal-link { min-height: 44px; align-items: center; }
+        .mob-portal-link svg { color: var(--hh-ink-400); flex-shrink: 0; }
+        .mob-portal-link:hover svg { color: var(--hh-text-2); }
         .mob-signin-link {
-          text-align: center;
           font-size: 14px;
           color: var(--hh-text-muted);
           text-decoration: none;
           padding: 10px;
           letter-spacing: -0.01em;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
         }
 
         /* ─── RESPONSIVE ─────────────────────────────────────────── */
@@ -795,6 +859,20 @@ export default function Nav() {
           .tab[aria-current='page'] { color: var(--hh-primary); }
           .tab[aria-current='page'] .tab-label { font-weight: 700; }
           .tab:active { color: var(--hh-primary); }
+          /* A short rail at the top of the active tab. Colour and weight alone
+             carried the state before, and both of those are also what a
+             finger-down tab does — this is the part that only "current" has. */
+          .tab[aria-current='page']::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 22px;
+            height: 2.5px;
+            border-radius: 0 0 3px 3px;
+            background: var(--hh-primary);
+          }
 
           /* Count badge on the Saved tab */
           .tab-badge {
@@ -895,15 +973,14 @@ export default function Nav() {
           }
           .sheet-opt:active { transform: scale(0.985); border-color: var(--hh-primary); }
           .sheet-opt-icon {
-            width: 40px; height: 40px;
-            border-radius: 11px;
+            width: 42px; height: 42px;
+            border-radius: 12px;
             display: flex; align-items: center; justify-content: center;
-            font-size: 18px;
             flex-shrink: 0;
           }
           .sheet-opt-title { font-size: 14.5px; font-weight: 600; color: var(--hh-text); letter-spacing: -0.01em; }
           .sheet-opt-sub   { font-size: 12px; color: var(--hh-text-muted); margin-top: 2px; line-height: 1.4; }
-          .sheet-opt-arrow { margin-left: auto; color: var(--hh-ink-300); font-size: 19px; font-weight: 300; flex-shrink: 0; }
+          .sheet-opt-arrow { margin-left: auto; display: flex; color: var(--hh-ink-300); flex-shrink: 0; }
           .sheet-cancel {
             width: 100%;
             min-height: 48px;
@@ -934,9 +1011,7 @@ export default function Nav() {
         <div className="nav-center">
           {/* Minimal search — routes to the browse page */}
           <form className="nav-search" onSubmit={submitSearch} role="search">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
-            </svg>
+            <Icon name="search" size={15} strokeWidth={2.1} />
             <input
               type="search"
               value={search}
@@ -945,12 +1020,20 @@ export default function Nav() {
               aria-label="Search homes"
             />
           </form>
-          {NAV_LINKS.map(({ href, label, live }) => (
-            <a key={href} href={href} className="nav-link">
-              {label}
-              {live && <span className="nav-live-dot" title="New listings" />}
-            </a>
-          ))}
+          {NAV_LINKS.map(({ href, label, live }) => {
+            const current = pathname === href
+            return (
+              <a
+                key={href}
+                href={href}
+                className={`nav-link${current ? ' active' : ''}`}
+                aria-current={current ? 'page' : undefined}
+              >
+                {label}
+                {live && <span className="nav-live-dot" title="New listings" />}
+              </a>
+            )
+          })}
 
           {/* Overflow: guides, blog, host pitch — read once, not acted on daily */}
           <div className="nav-more-wrap" onClick={e => e.stopPropagation()}>
@@ -961,7 +1044,9 @@ export default function Nav() {
               aria-haspopup="true"
             >
               More
-              <span className="nav-more-caret" aria-hidden="true">▼</span>
+              <span className="nav-more-caret">
+                <Icon name="chevronDown" size={14} strokeWidth={2} />
+              </span>
             </button>
 
             {moreOpen && (
@@ -975,7 +1060,9 @@ export default function Nav() {
                     style={{ borderRadius: 9 }}
                     onClick={() => setMoreOpen(false)}
                   >
-                    <span className="di-icon" style={{ background: 'var(--hh-bg-alt)' }}>{icon}</span>
+                    <span className="di-icon">
+                      <Icon name={icon} size={15} />
+                    </span>
                     {label}
                   </a>
                 ))}
@@ -994,9 +1081,7 @@ export default function Nav() {
             className={`nav-saved-btn${savedCount > 0 ? ' has-items' : ''}`}
             aria-label={savedCount > 0 ? `Saved homes (${savedCount})` : 'Saved homes'}
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill={savedCount > 0 ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l8.84 8.84 8.84-8.84a5.5 5.5 0 0 0 0-7.78z" />
-            </svg>
+            <Icon name="heart" size={15} strokeWidth={2} filled={savedCount > 0} />
             Saved
             {savedCount > 0 && <span className="nav-saved-badge">{savedCount}</span>}
           </a>
@@ -1022,6 +1107,7 @@ export default function Nav() {
                       const m = roleMeta(user.role)
                       return (
                         <span className="dropdown-role-badge" style={{ background: m.bg, color: m.color }}>
+                          <Icon name={m.icon} size={11} strokeWidth={2.2} />
                           {m.label}
                         </span>
                       )
@@ -1029,18 +1115,24 @@ export default function Nav() {
                   </div>
 
                   <a href="/dashboard" className="dropdown-item" target="_blank" rel="noopener noreferrer">
-                    <span className="di-icon" style={{ background: 'var(--hh-bg-alt)' }}>🏠</span>
+                    <span className="di-icon">
+                      <Icon name="home" size={15} />
+                    </span>
                     My Dashboard
                   </a>
                   {(user.role === 'landlord' || user.role === 'admin') && (
                     <a href="/landlord/dashboard" className="dropdown-item" target="_blank" rel="noopener noreferrer">
-                      <span className="di-icon" style={{ background: 'rgba(140,29,64,0.08)' }}>⊞</span>
+                      <span className="di-icon tint-hive">
+                        <Icon name="key" size={15} />
+                      </span>
                       Landlord portal
                     </a>
                   )}
                   {user.role === 'admin' && (
                     <a href="/admin" className="dropdown-item" target="_blank" rel="noopener noreferrer">
-                      <span className="di-icon" style={{ background: '#f3f0ff' }}>◈</span>
+                      <span className="di-icon tint-admin">
+                        <Icon name="shieldCheck" size={15} />
+                      </span>
                       Admin Portal
                     </a>
                   )}
@@ -1048,18 +1140,24 @@ export default function Nav() {
                   <div className="dropdown-divider" />
 
                   <a href="/saved" className="dropdown-item">
-                    <span className="di-icon" style={{ background: 'rgba(140,29,64,0.08)' }}>♥</span>
+                    <span className="di-icon tint-hive">
+                      <Icon name="heart" size={15} filled={savedCount > 0} />
+                    </span>
                     Saved homes
                     {savedCount > 0 && (
                       <span className="nav-saved-badge" style={{ marginLeft: 'auto' }}>{savedCount}</span>
                     )}
                   </a>
                   <a href="/profile" className="dropdown-item">
-                    <span className="di-icon" style={{ background: 'var(--hh-bg-alt)' }}>👤</span>
+                    <span className="di-icon">
+                      <Icon name="user" size={15} />
+                    </span>
                     My Profile
                   </a>
                   <button className="dropdown-item danger" onClick={handleSignOut}>
-                    <span className="di-icon" style={{ background: 'rgba(192,57,43,0.06)' }}>→</span>
+                    <span className="di-icon tint-danger">
+                      <Icon name="logOut" size={15} />
+                    </span>
                     Sign out
                   </button>
                 </div>
@@ -1084,9 +1182,7 @@ export default function Nav() {
             bare glyph, because the placeholder is what tells a student the
             search is for homes near ASU. */}
         <Link href="/homes" className="mob-searchpill" aria-label="Search homes near ASU">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
-          </svg>
+          <Icon name="search" size={17} strokeWidth={2.1} />
           <span>Search homes near ASU</span>
         </Link>
       </nav>
@@ -1099,9 +1195,7 @@ export default function Nav() {
         <div className="mob-drawer-head">
           <span className="mob-drawer-title">{user ? 'Account' : 'Menu'}</span>
           <button className="mob-close" onClick={() => setMobileOpen(false)} aria-label="Close menu">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
+            <Icon name="x" size={20} strokeWidth={2.1} />
           </button>
         </div>
 
@@ -1113,9 +1207,7 @@ export default function Nav() {
 
         {/* Search first. It is the job; everything below is navigation. */}
         <form className="mob-search" onSubmit={submitSearch} role="search">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
-          </svg>
+          <Icon name="search" size={18} strokeWidth={2.1} />
           <input
             type="search"
             value={search}
@@ -1128,20 +1220,32 @@ export default function Nav() {
         {/* Student links */}
         <div className="mob-links">
           <div className="mob-link-label">Explore</div>
-          {NAV_LINKS.map(({ href, label, live }) => (
+          {NAV_LINKS.map(({ href, label, live, icon }) => (
             <a key={href} href={href} className="mob-link" onClick={() => setMobileOpen(false)}>
               <span className="mob-link-inner">
+                <span className="mob-link-icon">
+                  <Icon name={icon} size={17} />
+                </span>
                 {label}
                 {live && <span className="nav-live-dot" />}
               </span>
-              <span className="mob-link-chevron">›</span>
+              <span className="mob-link-chevron">
+                <Icon name="chevronRight" size={17} strokeWidth={2} />
+              </span>
             </a>
           ))}
           <div className="mob-link-label" style={{ marginTop: 8 }}>More</div>
           {MORE_LINKS.map(({ href, label, icon }) => (
             <a key={href} href={href} className="mob-link" onClick={() => setMobileOpen(false)}>
-              <span className="mob-link-inner">{icon} {label}</span>
-              <span className="mob-link-chevron">›</span>
+              <span className="mob-link-inner">
+                <span className="mob-link-icon">
+                  <Icon name={icon} size={17} />
+                </span>
+                {label}
+              </span>
+              <span className="mob-link-chevron">
+                <Icon name="chevronRight" size={17} strokeWidth={2} />
+              </span>
             </a>
           ))}
         </div>
@@ -1149,7 +1253,8 @@ export default function Nav() {
         {/* Bottom actions */}
         <div className="mob-bottom">
           <a href="/list-your-place" className="mob-main-cta" onClick={() => setMobileOpen(false)}>
-            List your place →
+            List your place
+            <Icon name="arrowRight" size={17} strokeWidth={2} />
           </a>
           <a href="/homes" className="mob-browse-cta" onClick={() => setMobileOpen(false)}>
             Browse homes
@@ -1171,35 +1276,58 @@ export default function Nav() {
                 {(() => {
                   const m = roleMeta(user.role)
                   return (
-                    <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '.4px', textTransform: 'uppercase', padding: '2px 8px', borderRadius: '100px', flexShrink: 0, background: m.bg, color: m.color }}>
-                      {user.role === 'admin' ? 'Admin' : user.role === 'landlord' ? 'Host' : 'Student'}
+                    <span className="dropdown-role-badge" style={{ flexShrink: 0, background: m.bg, color: m.color }}>
+                      <Icon name={m.icon} size={11} strokeWidth={2.2} />
+                      {m.label}
                     </span>
                   )
                 })()}
               </div>
 
               <a href="/saved" className="mob-portal-link" onClick={() => setMobileOpen(false)}>
-                ♥ Saved homes
+                <Icon name="heart" size={16} filled={savedCount > 0} />
+                Saved homes
                 {savedCount > 0 && <span className="nav-saved-badge" style={{ marginLeft: 4 }}>{savedCount}</span>}
               </a>
-              <a href="/dashboard" className="mob-portal-link" target="_blank" rel="noopener noreferrer" onClick={() => setMobileOpen(false)}>🏠 My Dashboard →</a>
+              <a href="/dashboard" className="mob-portal-link" target="_blank" rel="noopener noreferrer" onClick={() => setMobileOpen(false)}>
+                <Icon name="home" size={16} />
+                My Dashboard
+                <Icon name="arrowRight" size={15} style={{ marginLeft: 'auto' }} />
+              </a>
               {(user.role === 'landlord' || user.role === 'admin') && (
-                <a href="/landlord/dashboard" className="mob-portal-link" target="_blank" rel="noopener noreferrer" onClick={() => setMobileOpen(false)}>⊞ Landlord portal →</a>
+                <a href="/landlord/dashboard" className="mob-portal-link" target="_blank" rel="noopener noreferrer" onClick={() => setMobileOpen(false)}>
+                  <Icon name="key" size={16} />
+                  Landlord portal
+                  <Icon name="arrowRight" size={15} style={{ marginLeft: 'auto' }} />
+                </a>
               )}
               {user.role === 'admin' && (
-                <a href="/admin" className="mob-portal-link" target="_blank" rel="noopener noreferrer" onClick={() => setMobileOpen(false)}>◈ Admin Portal →</a>
+                <a href="/admin" className="mob-portal-link" target="_blank" rel="noopener noreferrer" onClick={() => setMobileOpen(false)}>
+                  <Icon name="shieldCheck" size={16} />
+                  Admin Portal
+                  <Icon name="arrowRight" size={15} style={{ marginLeft: 'auto' }} />
+                </a>
               )}
-              <a href="/profile" className="mob-portal-link" onClick={() => setMobileOpen(false)}>👤 My Profile →</a>
-              <button className="mob-signout" onClick={handleSignOut}>Sign out</button>
+              <a href="/profile" className="mob-portal-link" onClick={() => setMobileOpen(false)}>
+                <Icon name="user" size={16} />
+                My Profile
+                <Icon name="arrowRight" size={15} style={{ marginLeft: 'auto' }} />
+              </a>
+              <button className="mob-signout" onClick={handleSignOut}>
+                <Icon name="logOut" size={16} />
+                Sign out
+              </button>
             </>
           ) : (
             <>
               <a href="/saved" className="mob-portal-link" onClick={() => setMobileOpen(false)}>
-                ♥ Saved homes
+                <Icon name="heart" size={16} filled={savedCount > 0} />
+                Saved homes
                 {savedCount > 0 && <span className="nav-saved-badge" style={{ marginLeft: 4 }}>{savedCount}</span>}
               </a>
               <a href="/login" className="mob-signin-link" onClick={() => setMobileOpen(false)}>
-                Already have an account? Sign in →
+                Already have an account? Sign in
+                <Icon name="arrowRight" size={15} />
               </a>
             </>
           )}
@@ -1221,9 +1349,7 @@ export default function Nav() {
               onClick={() => { setPostOpen(false); setMobileOpen(false) }}
               aria-current={activeTab === 'browse' ? 'page' : undefined}
             >
-              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="7.5" /><path d="m21 21-4.3-4.3" />
-              </svg>
+              <Icon name="search" size={22} strokeWidth={activeTab === 'browse' ? 2.4 : 1.9} />
               <span className="tab-label">Browse</span>
             </Link>
 
@@ -1233,9 +1359,12 @@ export default function Nav() {
               onClick={() => { setPostOpen(false); setMobileOpen(false) }}
               aria-current={activeTab === 'saved' ? 'page' : undefined}
             >
-              <svg width="21" height="21" viewBox="0 0 24 24" fill={activeTab === 'saved' || savedCount > 0 ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l8.84 8.84 8.84-8.84a5.5 5.5 0 0 0 0-7.78z" />
-              </svg>
+              <Icon
+                name="heart"
+                size={22}
+                strokeWidth={activeTab === 'saved' ? 2.4 : 1.9}
+                filled={activeTab === 'saved' || savedCount > 0}
+              />
               <span className="tab-label">Saved</span>
               {savedCount > 0 && <span className="tab-badge">{savedCount}</span>}
             </Link>
@@ -1250,9 +1379,7 @@ export default function Nav() {
               aria-expanded={postOpen}
             >
               <span className="tab-post-fab" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
+                <Icon name="plus" size={22} strokeWidth={2.5} />
               </span>
               <span className="tab-label">Post</span>
             </button>
@@ -1263,11 +1390,7 @@ export default function Nav() {
               onClick={() => { setPostOpen(false); setMobileOpen(false) }}
               aria-current={activeTab === 'room' ? 'page' : undefined}
             >
-              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
+              <Icon name="users" size={22} strokeWidth={activeTab === 'room' ? 2.4 : 1.9} />
               <span className="tab-label">Roommates</span>
             </Link>
 
@@ -1288,10 +1411,7 @@ export default function Nav() {
                     : getInitials(user.email, user.fullName)}
                 </span>
               ) : (
-                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-                  <circle cx="12" cy="7" r="4" />
-                </svg>
+                <Icon name="user" size={22} strokeWidth={1.9} />
               )}
               <span className="tab-label">{user ? 'Account' : 'Sign in'}</span>
             </button>
@@ -1310,38 +1430,44 @@ export default function Nav() {
             <div className="sheet-title">What brings you here?</div>
 
             <Link href="/looking" className="sheet-opt" onClick={() => setPostOpen(false)}>
-              <span className="sheet-opt-icon" style={{ background: 'rgba(140,29,64,0.08)' }}>🔎</span>
+              <span className="sheet-opt-icon" style={{ background: 'rgba(140,29,64,0.08)', color: 'var(--hh-hive-800)' }}>
+                <Icon name="compass" size={21} />
+              </span>
               <span>
                 <span className="sheet-opt-title" style={{ display: 'block' }}>I need a place</span>
                 <span className="sheet-opt-sub" style={{ display: 'block' }}>
                   Tell us what you want and get matched
                 </span>
               </span>
-              <span className="sheet-opt-arrow" aria-hidden="true">›</span>
+              <span className="sheet-opt-arrow"><Icon name="chevronRight" size={18} strokeWidth={2} /></span>
             </Link>
 
             <Link href="/list-your-place" className="sheet-opt" onClick={() => setPostOpen(false)}>
-              <span className="sheet-opt-icon" style={{ background: 'rgba(255,198,39,0.22)' }}>🔑</span>
+              <span className="sheet-opt-icon" style={{ background: 'rgba(255,198,39,0.22)', color: 'var(--hh-honey-700)' }}>
+                <Icon name="key" size={21} />
+              </span>
               <span>
                 <span className="sheet-opt-title" style={{ display: 'block' }}>I have a place to rent</span>
                 <span className="sheet-opt-sub" style={{ display: 'block' }}>
                   List a room, a whole home, or a sublease
                 </span>
               </span>
-              <span className="sheet-opt-arrow" aria-hidden="true">›</span>
+              <span className="sheet-opt-arrow"><Icon name="chevronRight" size={18} strokeWidth={2} /></span>
             </Link>
 
             {/* Already a host: the sheet is also the quickest way back in. */}
             {(user?.role === 'landlord' || user?.role === 'admin') && (
               <a href="/landlord/dashboard" className="sheet-opt" onClick={() => setPostOpen(false)}>
-                <span className="sheet-opt-icon" style={{ background: 'var(--hh-bg-alt)' }}>⊞</span>
+                <span className="sheet-opt-icon" style={{ background: 'var(--hh-bg-alt)', color: 'var(--hh-ink-700)' }}>
+                  <Icon name="grid" size={21} />
+                </span>
                 <span>
                   <span className="sheet-opt-title" style={{ display: 'block' }}>My listings</span>
                   <span className="sheet-opt-sub" style={{ display: 'block' }}>
                     Leads, tenants and rent in the host portal
                   </span>
                 </span>
-                <span className="sheet-opt-arrow" aria-hidden="true">›</span>
+                <span className="sheet-opt-arrow"><Icon name="chevronRight" size={18} strokeWidth={2} /></span>
               </a>
             )}
 
