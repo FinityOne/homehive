@@ -1,5 +1,6 @@
 import Link from 'next/link'
-import { ARTICLES, AUDIENCES, articlesFor, type Audience } from './articles'
+import { ARTICLES, AUDIENCES, articlesFor, type Audience, type ArticleMeta } from './articles'
+import { TOPICS, topicsFor, topicArticles } from './collections'
 import { ARTICLE_BODIES } from './content'
 import '@/styles/brand-tokens.css'
 
@@ -8,7 +9,8 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://homehive.live'
 /*
  * ItemList rather than only CollectionPage: an explicit, ordered list of every
  * article with its own URL is what lets a crawler enumerate the Journal from
- * one fetch instead of discovering articles link by link.
+ * one fetch instead of discovering articles link by link. The topic hubs are
+ * listed too, since they are the pages that express the groupings.
  */
 const collectionSchema = {
   '@context': 'https://schema.org',
@@ -33,6 +35,7 @@ const collectionSchema = {
       name: a.title,
     })),
   },
+  significantLink: TOPICS.map(t => `${SITE_URL}/blog/topics/${t.slug}`),
   hasPart: ARTICLES.map(a => ({
     '@type': 'Article',
     headline: a.title,
@@ -56,7 +59,7 @@ const breadcrumbSchema = {
 export const metadata = {
   title: 'HomeHive Journal — ASU Off-Campus Housing Guides, Subleasing & Market Reports',
   description:
-    'The complete library of ASU off-campus housing guides: finding a place near Tempe, West Valley, Polytechnic and Downtown Phoenix, subleasing your room, and listing student rentals as an agent or landlord.',
+    'The complete library of ASU off-campus housing guides: what it costs, where to live, housing by ASU campus, your first lease, subleasing your room, and listing student rentals as an agent or landlord.',
   keywords: [
     'ASU housing blog',
     'off campus housing guide ASU',
@@ -96,6 +99,7 @@ export default async function BlogPage({
 
   const selected = AUDIENCES.find(a => a.key === audience)!
   const visible = articlesFor(audience)
+  const topics = topicsFor(audience)
 
   // The featured research piece only heads the page on the unfiltered view;
   // inside a filter it would push the filtered set below the fold.
@@ -117,182 +121,283 @@ export default async function BlogPage({
         @import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..700;1,6..72,300..700&family=Geist:wght@300;400;500;600;700&display=swap');
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-        .blog-hero { background: var(--hh-bg); border-bottom: 1px solid var(--hh-border-faint); padding: 56px 24px 40px; text-align: center; }
-        .blog-hero-label { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: var(--hh-text-muted); margin-bottom: 14px; font-family: var(--hh-font-ui); }
-        .blog-hero-title { font-family: var(--hh-font-display); font-size: clamp(36px, 5vw, 52px); font-weight: 300; color: var(--hh-text); letter-spacing: -1px; margin-bottom: 14px; line-height: 1.1; }
-        .blog-hero-sub { font-size: 16px; color: var(--hh-text-muted); font-family: var(--hh-font-ui); max-width: 520px; margin: 0 auto; line-height: 1.6; }
+        /* ── Bands: full-bleed backgrounds are what separate the sections ── */
+        .bl-band { padding: 56px 24px; }
+        .bl-band--cream { background: var(--hh-bg); }
+        .bl-band--white { background: #fff; border-top: 1px solid var(--hh-border-faint); border-bottom: 1px solid var(--hh-border-faint); }
+        .bl-inner { max-width: 1080px; margin: 0 auto; font-family: var(--hh-font-ui); }
+
+        /* ── Hero ── */
+        .bl-hero { background: var(--hh-bg); border-bottom: 1px solid var(--hh-border-faint); padding: 56px 24px 36px; text-align: center; }
+        .bl-hero-label { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: var(--hh-text-muted); margin-bottom: 14px; font-family: var(--hh-font-ui); }
+        .bl-hero-title { font-family: var(--hh-font-display); font-size: clamp(36px, 5vw, 52px); font-weight: 300; color: var(--hh-text); letter-spacing: -1px; margin-bottom: 14px; line-height: 1.1; }
+        .bl-hero-sub { font-size: 16px; color: var(--hh-text-muted); font-family: var(--hh-font-ui); max-width: 520px; margin: 0 auto; line-height: 1.6; }
 
         /* Audience filter — plain links so the filtered views are crawlable */
-        .blog-tabs { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 28px; font-family: var(--hh-font-ui); }
-        .blog-tab { font-size: 13px; font-weight: 500; padding: 8px 16px; border-radius: 999px; text-decoration: none; border: 1px solid var(--hh-border-faint); color: var(--hh-text-muted); background: #fff; }
-        .blog-tab:hover { border-color: var(--hh-hive-800); color: var(--hh-hive-800); }
-        .blog-tab[aria-current="page"] { background: var(--hh-hive-800); border-color: var(--hh-hive-800); color: #fff; }
-        .blog-tab-count { opacity: 0.6; margin-left: 5px; }
+        .bl-tabs { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 28px; font-family: var(--hh-font-ui); }
+        .bl-tab { font-size: 13px; font-weight: 500; padding: 8px 16px; border-radius: 999px; text-decoration: none; border: 1px solid var(--hh-border-faint); color: var(--hh-text-muted); background: #fff; }
+        .bl-tab:hover { border-color: var(--hh-hive-800); color: var(--hh-hive-800); }
+        .bl-tab[aria-current="page"] { background: var(--hh-hive-800); border-color: var(--hh-hive-800); color: #fff; }
+        .bl-tab-count { opacity: 0.6; margin-left: 5px; }
 
-        .blog-body { max-width: 1060px; margin: 0 auto; padding: 40px 24px 96px; font-family: var(--hh-font-ui); }
+        /* ── Section heading ── */
+        .bl-head { margin-bottom: 28px; }
+        .bl-eyebrow { display: flex; align-items: center; gap: 10px; font-size: 11px; font-weight: 700; letter-spacing: 1.1px; text-transform: uppercase; color: var(--hh-text-muted); margin-bottom: 12px; }
+        .bl-eyebrow::after { content: ''; flex: 1; height: 1px; background: var(--hh-border-faint); }
+        .bl-head-title { font-family: var(--hh-font-display); font-size: clamp(24px, 3vw, 31px); font-weight: 400; color: var(--hh-text); letter-spacing: -0.6px; line-height: 1.2; margin-bottom: 8px; }
+        .bl-head-sub { font-size: 14.5px; color: var(--hh-text-muted); line-height: 1.65; max-width: 640px; }
 
-        .blog-featured { display: grid; grid-template-columns: 1fr 1fr; gap: 0; background: #3A0A1A; border-radius: 16px; overflow: hidden; margin-bottom: 48px; text-decoration: none; color: inherit; transition: transform 0.2s, box-shadow 0.2s; }
-        .blog-featured:hover { transform: translateY(-2px); box-shadow: 0 16px 48px rgba(31,21,23,0.18); }
-        .blog-featured-graphic { background: linear-gradient(135deg, #2B0712 0%, #3A0A1A 40%, var(--hh-hive-800) 100%); display: flex; align-items: center; justify-content: center; padding: 40px; min-height: 280px; position: relative; overflow: hidden; }
-        .blog-feat-bg-num { position: absolute; font-family: var(--hh-font-display); font-size: 160px; font-weight: 600; color: rgba(255,255,255,0.04); bottom: -20px; right: -10px; line-height: 1; user-select: none; }
-        .blog-feat-badge { background: var(--hh-accent); color: var(--hh-ink-900); font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; padding: 4px 10px; border-radius: 4px; display: inline-block; margin-bottom: 16px; font-family: var(--hh-font-ui); }
-        .blog-feat-stat { font-family: var(--hh-font-display); font-size: 64px; font-weight: 300; color: #fff; letter-spacing: -2px; line-height: 1; }
-        .blog-feat-stat-label { font-size: 12px; color: rgba(255,255,255,0.55); font-family: var(--hh-font-ui); margin-top: 6px; }
-        .blog-featured-body { padding: 36px; display: flex; flex-direction: column; justify-content: center; }
-        .blog-cat-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; padding: 3px 10px; border-radius: 4px; margin-bottom: 14px; font-family: var(--hh-font-ui); }
-        .blog-feat-title { font-family: var(--hh-font-display); font-size: 22px; font-weight: 600; color: #fff; line-height: 1.25; margin-bottom: 12px; letter-spacing: -0.3px; }
-        .blog-feat-excerpt { font-size: 13px; color: rgba(255,255,255,0.65); line-height: 1.65; margin-bottom: 20px; }
-        .blog-feat-meta { display: flex; align-items: center; gap: 10px; }
-        .blog-feat-author { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.8); }
-        .blog-feat-dot { width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,0.3); }
-        .blog-feat-read { font-size: 12px; color: rgba(255,255,255,0.4); }
-        .blog-feat-cta { margin-top: 20px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--hh-accent); }
+        /* ── Topic cards: the groupings, each with its own sub-links ── */
+        .bl-topics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+        .bl-topic { background: var(--hh-bg); border: 1px solid var(--hh-border-faint); border-radius: 14px; padding: 22px 22px 18px; display: flex; flex-direction: column; }
+        .bl-topic-rule { width: 32px; height: 3px; border-radius: 2px; margin-bottom: 14px; }
+        .bl-topic-title { font-family: var(--hh-font-display); font-size: 19px; font-weight: 600; color: var(--hh-text); letter-spacing: -0.25px; line-height: 1.25; margin-bottom: 7px; }
+        .bl-topic-title a { color: inherit; text-decoration: none; }
+        .bl-topic-title a:hover { color: var(--hh-hive-800); }
+        .bl-topic-blurb { font-size: 13.5px; color: var(--hh-text-muted); line-height: 1.6; margin-bottom: 16px; }
 
-        .blog-section-label { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--hh-text-muted); margin: 0 0 18px; }
-        .blog-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-        .blog-card { background: #fff; border: 1px solid var(--hh-border-faint); border-radius: 14px; overflow: hidden; text-decoration: none; color: inherit; display: flex; flex-direction: column; transition: transform 0.15s, box-shadow 0.15s; }
-        .blog-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.07); }
-        .blog-card-body { padding: 20px; flex: 1; display: flex; flex-direction: column; }
-        .blog-card-cat { font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; display: inline-block; margin-bottom: 10px; font-family: var(--hh-font-ui); align-self: flex-start; }
-        .blog-card-title { font-family: var(--hh-font-display); font-size: 17px; font-weight: 600; color: var(--hh-text); line-height: 1.3; margin-bottom: 9px; letter-spacing: -0.2px; }
-        .blog-card-excerpt { font-size: 13px; color: var(--hh-text-muted); line-height: 1.6; flex: 1; margin-bottom: 14px; }
-        .blog-card-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--hh-border-faint); padding-top: 12px; }
-        .blog-card-date, .blog-card-read { font-size: 11px; color: var(--hh-text-muted); }
+        /* Sub-links — the whole point: a student lands on a named question */
+        .bl-sublinks { list-style: none; margin: 0 0 14px; padding: 0; border-top: 1px solid var(--hh-border-faint); flex: 1; }
+        .bl-sublink { border-bottom: 1px solid var(--hh-border-faint); }
+        .bl-sublink a { display: block; padding: 10px 0; font-size: 13.5px; line-height: 1.45; color: var(--hh-text-2); text-decoration: none; }
+        .bl-sublink a:hover { color: var(--hh-hive-800); }
+        .bl-topic-all { font-size: 12.5px; font-weight: 600; text-decoration: none; align-self: flex-start; }
+        .bl-topic-all:hover { text-decoration: underline; }
 
-        .blog-group { margin-bottom: 44px; }
-        .blog-group-head { font-family: var(--hh-font-display); font-size: 24px; font-weight: 400; color: var(--hh-text); letter-spacing: -0.4px; margin-bottom: 6px; }
-        .blog-group-sub { font-size: 14px; color: var(--hh-text-muted); line-height: 1.6; margin-bottom: 20px; max-width: 620px; }
+        /* ── Featured ── */
+        .bl-featured { display: grid; grid-template-columns: 1fr 1fr; gap: 0; background: #3A0A1A; border-radius: 16px; overflow: hidden; text-decoration: none; color: inherit; transition: transform 0.2s, box-shadow 0.2s; }
+        .bl-featured:hover { transform: translateY(-2px); box-shadow: 0 16px 48px rgba(31,21,23,0.18); }
+        .bl-feat-graphic { background: linear-gradient(135deg, #2B0712 0%, #3A0A1A 40%, var(--hh-hive-800) 100%); display: flex; align-items: center; justify-content: center; padding: 40px; min-height: 260px; position: relative; overflow: hidden; }
+        .bl-feat-bg-num { position: absolute; font-family: var(--hh-font-display); font-size: 160px; font-weight: 600; color: rgba(255,255,255,0.04); bottom: -20px; right: -10px; line-height: 1; user-select: none; }
+        .bl-feat-badge { background: var(--hh-accent); color: var(--hh-ink-900); font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; padding: 4px 10px; border-radius: 4px; display: inline-block; margin-bottom: 16px; }
+        .bl-feat-stat { font-family: var(--hh-font-display); font-size: 64px; font-weight: 300; color: #fff; letter-spacing: -2px; line-height: 1; }
+        .bl-feat-stat-label { font-size: 12px; color: rgba(255,255,255,0.55); margin-top: 6px; }
+        .bl-feat-body { padding: 36px; display: flex; flex-direction: column; justify-content: center; }
+        .bl-feat-pill { display: inline-flex; align-items: center; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; padding: 3px 10px; border-radius: 4px; margin-bottom: 14px; align-self: flex-start; background: rgba(255,198,39,0.12); color: var(--hh-accent); }
+        .bl-feat-title { font-family: var(--hh-font-display); font-size: 23px; font-weight: 600; color: #fff; line-height: 1.25; margin-bottom: 12px; letter-spacing: -0.3px; }
+        .bl-feat-excerpt { font-size: 13.5px; color: rgba(255,255,255,0.65); line-height: 1.65; margin-bottom: 18px; }
+        .bl-feat-meta { display: flex; align-items: center; gap: 10px; }
+        .bl-feat-author { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.8); }
+        .bl-feat-dot { width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,0.3); }
+        .bl-feat-read { font-size: 12px; color: rgba(255,255,255,0.4); }
+        .bl-feat-cta { margin-top: 18px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--hh-accent); }
 
-        @media (max-width: 860px) {
-          .blog-featured { grid-template-columns: 1fr; }
-          .blog-featured-graphic { min-height: 180px; }
-          .blog-grid { grid-template-columns: 1fr 1fr; }
+        /* ── Article cards ── */
+        .bl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+        /* Cards sit on the white bands, so they take the cream surface — the
+           same relationship .bl-topic has. A white card on a white band is
+           delineated only by a hairline and reads as one flat sheet. */
+        .bl-card { background: var(--hh-bg); border: 1px solid var(--hh-border-faint); border-radius: 14px; overflow: hidden; text-decoration: none; color: inherit; display: flex; flex-direction: column; transition: transform 0.15s, box-shadow 0.15s; }
+        .bl-card:hover { border-color: var(--hh-border); }
+        .bl-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.07); }
+        .bl-card-body { padding: 20px; flex: 1; display: flex; flex-direction: column; }
+        .bl-card-cat { font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; margin-bottom: 11px; align-self: flex-start; }
+        .bl-card-title { font-family: var(--hh-font-display); font-size: 17px; font-weight: 600; color: var(--hh-text); line-height: 1.3; margin-bottom: 9px; letter-spacing: -0.2px; }
+        .bl-card-excerpt { font-size: 13px; color: var(--hh-text-muted); line-height: 1.6; flex: 1; margin-bottom: 14px; }
+        .bl-card-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--hh-border-faint); padding-top: 12px; }
+        .bl-card-date, .bl-card-read { font-size: 11px; color: var(--hh-text-muted); }
+
+        .bl-group { margin-bottom: 44px; }
+        .bl-group:last-child { margin-bottom: 0; }
+
+        @media (max-width: 920px) {
+          .bl-topics { grid-template-columns: 1fr 1fr; }
+          .bl-grid { grid-template-columns: 1fr 1fr; }
+          .bl-featured { grid-template-columns: 1fr; }
+          .bl-feat-graphic { min-height: 170px; }
         }
-        @media (max-width: 540px) {
-          .blog-grid { grid-template-columns: 1fr; }
+        @media (max-width: 560px) {
+          .bl-band { padding: 40px 20px; }
+          .bl-topics, .bl-grid { grid-template-columns: 1fr; }
         }
       `}</style>
 
-      <div className="blog-hero">
-        <div className="blog-hero-label">HomeHive Journal</div>
-        <h1 className="blog-hero-title">Housing insights<br />for Sun Devils</h1>
-        <p className="blog-hero-sub">{selected.blurb}</p>
+      {/* ── Hero + audience filter ─────────────────────────────────────── */}
+      <div className="bl-hero">
+        <div className="bl-hero-label">HomeHive Journal</div>
+        <h1 className="bl-hero-title">Housing insights<br />for Sun Devils</h1>
+        <p className="bl-hero-sub">{selected.blurb}</p>
 
-        <nav className="blog-tabs" aria-label="Filter articles by audience">
+        <nav className="bl-tabs" aria-label="Filter articles by audience">
           {AUDIENCES.map(a => (
             <Link
               key={a.key}
               href={a.key === 'all' ? '/blog' : `/blog?for=${a.key}`}
-              className="blog-tab"
+              className="bl-tab"
               aria-current={a.key === audience ? 'page' : undefined}
             >
               {a.label}
-              <span className="blog-tab-count">{articlesFor(a.key).length}</span>
+              <span className="bl-tab-count">{articlesFor(a.key).length}</span>
             </Link>
           ))}
         </nav>
       </div>
 
-      <div className="blog-body">
-        {featured && (
-          <Link href={`/blog/${featured.slug}`} className="blog-featured">
-            <div className="blog-featured-graphic">
-              <div style={{ position: 'relative', zIndex: 1 }}>
-                <div className="blog-feat-badge">Research Report · {featured.date}</div>
-                <div className="blog-feat-stat">#1</div>
-                <div className="blog-feat-stat-label">Rated platform for ASU off-campus housing</div>
-              </div>
-              <span className="blog-feat-bg-num">01</span>
-            </div>
-            <div className="blog-featured-body">
-              <span className="blog-cat-pill" style={{ background: 'rgba(255,198,39,0.12)', color: 'var(--hh-accent)' }}>
-                {featured.category}
-              </span>
-              <div className="blog-feat-title">{featured.title}</div>
-              <div className="blog-feat-excerpt">{featured.excerpt}</div>
-              <div className="blog-feat-meta">
-                <span className="blog-feat-author">{featured.author.name}</span>
-                <span className="blog-feat-dot" />
-                <span className="blog-feat-read">{featured.readTime}</span>
-              </div>
-              <div className="blog-feat-cta">
-                Read the full report
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <path d="M2 7h10M7 2l5 5-5 5" stroke="#FFC627" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </div>
-            </div>
-          </Link>
-        )}
+      {/* ── Browse by topic ────────────────────────────────────────────────
+          The primary way in. Each card is a genre hub with its own page, and
+          exposes its first few articles directly so a student can land on the
+          named question rather than on a list of lists. */}
+      <section className="bl-band bl-band--white">
+        <div className="bl-inner">
+          <div className="bl-head">
+            <div className="bl-eyebrow">Browse by topic</div>
+            <h2 className="bl-head-title">Start with the question you came with</h2>
+            <p className="bl-head-sub">
+              {topics.length} topics covering all {ARTICLES.length} guides — from what it really
+              costs to live off campus, to which ASU campus you are commuting to, to subleasing a
+              room you are leaving behind.
+            </p>
+          </div>
 
-        {audience === 'all' ? (
-          // Unfiltered: group by audience so the three readerships are each
-          // reachable without using the filter at all.
-          //
-          // Articles tagged `all` get their own lead group rather than being
-          // repeated in each of the three. The filtered views still include
-          // them everywhere (that is what `all` means), but one page should
-          // not render the same card three times.
-          <>
-            {everyone.length > 0 && (
-              <section className="blog-group">
-                <h2 className="blog-group-head">Start here</h2>
-                <p className="blog-group-sub">Worth reading whichever side of the lease you are on.</p>
-                <div className="blog-grid">
-                  {everyone.map(article => <Card key={article.slug} article={article} />)}
-                </div>
-              </section>
-            )}
-            {AUDIENCES.filter(a => a.key !== 'all').map(group => {
-              const items = rest.filter(a => a.audience === group.key)
-              if (items.length === 0) return null
+          <div className="bl-topics">
+            {topics.map(topic => {
+              const items = topicArticles(topic)
               return (
-                <section key={group.key} className="blog-group">
-                  <h2 className="blog-group-head">{group.label}</h2>
-                  <p className="blog-group-sub">{group.blurb}</p>
-                  <div className="blog-grid">
-                    {items.map(article => <Card key={article.slug} article={article} />)}
-                  </div>
-                </section>
+                <article key={topic.slug} className="bl-topic">
+                  <div className="bl-topic-rule" style={{ background: topic.color }} />
+                  <h3 className="bl-topic-title">
+                    <Link href={`/blog/topics/${topic.slug}`}>{topic.title}</Link>
+                  </h3>
+                  <p className="bl-topic-blurb">{topic.blurb}</p>
+
+                  <ul className="bl-sublinks">
+                    {items.slice(0, 3).map(a => (
+                      <li key={a.slug} className="bl-sublink">
+                        <Link href={`/blog/${a.slug}`}>{a.title}</Link>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <Link
+                    href={`/blog/topics/${topic.slug}`}
+                    className="bl-topic-all"
+                    style={{ color: topic.color }}
+                  >
+                    All {items.length} guides →
+                  </Link>
+                </article>
               )
             })}
-          </>
-        ) : (
-          <>
-            <div className="blog-section-label">
-              {rest.length} article{rest.length === 1 ? '' : 's'}
+          </div>
+        </div>
+      </section>
+
+      {/* ── Featured research ──────────────────────────────────────────── */}
+      {featured && (
+        <section className="bl-band bl-band--cream">
+          <div className="bl-inner">
+            <div className="bl-head">
+              <div className="bl-eyebrow">Featured report</div>
             </div>
-            <div className="blog-grid">
-              {rest.map(article => <Card key={article.slug} article={article} />)}
-            </div>
-          </>
-        )}
-      </div>
+            <Link href={`/blog/${featured.slug}`} className="bl-featured">
+              <div className="bl-feat-graphic">
+                <div style={{ position: 'relative', zIndex: 1 }}>
+                  <div className="bl-feat-badge">Research Report · {featured.date}</div>
+                  <div className="bl-feat-stat">#1</div>
+                  <div className="bl-feat-stat-label">Rated platform for ASU off-campus housing</div>
+                </div>
+                <span className="bl-feat-bg-num">01</span>
+              </div>
+              <div className="bl-feat-body">
+                <span className="bl-feat-pill">{featured.category}</span>
+                <div className="bl-feat-title">{featured.title}</div>
+                <div className="bl-feat-excerpt">{featured.excerpt}</div>
+                <div className="bl-feat-meta">
+                  <span className="bl-feat-author">{featured.author.name}</span>
+                  <span className="bl-feat-dot" />
+                  <span className="bl-feat-read">{featured.readTime}</span>
+                </div>
+                <div className="bl-feat-cta">
+                  Read the full report
+                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                    <path d="M2 7h10M7 2l5 5-5 5" stroke="#FFC627" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </div>
+              </div>
+            </Link>
+          </div>
+        </section>
+      )}
+
+      {/* ── Every article ──────────────────────────────────────────────── */}
+      <section className="bl-band bl-band--white">
+        <div className="bl-inner">
+          {audience === 'all' ? (
+            <>
+              <div className="bl-head">
+                <div className="bl-eyebrow">Every guide</div>
+                <h2 className="bl-head-title">The full library</h2>
+                <p className="bl-head-sub">
+                  Grouped by who it is for. Use the filter at the top of the page to see one
+                  group on its own.
+                </p>
+              </div>
+
+              {/* Articles tagged `all` get their own lead group rather than
+                  being repeated in each of the three below. */}
+              {everyone.length > 0 && (
+                <div className="bl-group">
+                  <div className="bl-eyebrow">Start here</div>
+                  <div className="bl-grid">
+                    {everyone.map(a => <Card key={a.slug} article={a} />)}
+                  </div>
+                </div>
+              )}
+
+              {AUDIENCES.filter(a => a.key !== 'all').map(group => {
+                const items = rest.filter(a => a.audience === group.key)
+                if (items.length === 0) return null
+                return (
+                  <div key={group.key} className="bl-group">
+                    <div className="bl-eyebrow">{group.label} · {items.length}</div>
+                    <div className="bl-grid">
+                      {items.map(a => <Card key={a.slug} article={a} />)}
+                    </div>
+                  </div>
+                )
+              })}
+            </>
+          ) : (
+            <>
+              <div className="bl-head">
+                <div className="bl-eyebrow">{selected.label}</div>
+                <h2 className="bl-head-title">
+                  {rest.length} guide{rest.length === 1 ? '' : 's'}
+                </h2>
+                <p className="bl-head-sub">{selected.blurb}</p>
+              </div>
+              <div className="bl-grid">
+                {rest.map(a => <Card key={a.slug} article={a} />)}
+              </div>
+            </>
+          )}
+        </div>
+      </section>
     </>
   )
 }
 
-function Card({ article }: { article: (typeof ARTICLES)[number] }) {
+function Card({ article }: { article: ArticleMeta }) {
   // Prefer the body's lede as the card summary when one exists: it is written
   // as a standalone sentence, where `excerpt` is written as a teaser.
   const summary = ARTICLE_BODIES[article.slug]?.lede ?? article.excerpt
 
   return (
-    <Link href={`/blog/${article.slug}`} className="blog-card">
-      <div className="blog-card-body">
+    <Link href={`/blog/${article.slug}`} className="bl-card">
+      <div className="bl-card-body">
         <span
-          className="blog-card-cat"
+          className="bl-card-cat"
           style={{ background: `${article.categoryColor}15`, color: article.categoryColor }}
         >
           {article.category}
         </span>
-        <h3 className="blog-card-title">{article.title}</h3>
-        <p className="blog-card-excerpt">
-          {summary.length > 190 ? `${summary.slice(0, 190).trimEnd()}…` : summary}
+        <h3 className="bl-card-title">{article.title}</h3>
+        <p className="bl-card-excerpt">
+          {summary.length > 165 ? `${summary.slice(0, 165).trimEnd()}…` : summary}
         </p>
-        <div className="blog-card-footer">
-          <span className="blog-card-date">{article.date}</span>
-          <span className="blog-card-read">{article.readTime}</span>
+        <div className="bl-card-footer">
+          <span className="bl-card-date">{article.date}</span>
+          <span className="bl-card-read">{article.readTime}</span>
         </div>
       </div>
     </Link>

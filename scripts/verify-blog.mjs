@@ -1,10 +1,15 @@
 // Does every article in the registry actually have a page?
 //
-// The Journal is two halves joined by a slug: a row in blog/articles.ts draws
-// the card, and an entry in blog/content/ draws the page. Nothing in the type
-// system ties them together, so a typo in either place ships a card that links
-// to a 404 — or worse, before the router guard, an article page with a heading
-// and no body.
+// The Journal is three layers joined by slugs, and nothing in the type system
+// ties them together:
+//
+//   blog/articles.ts     a metadata row  — draws the card
+//   blog/content/        a body entry    — draws the page
+//   blog/collections.ts  a topic listing — draws the hub it appears under
+//
+// A typo in any one of them ships a card linking to a 404, an article page with
+// a heading and no body, or an article that exists but sits in no topic and so
+// is reachable only from the flat list at the bottom of /blog.
 //
 // This asserts the properties the blog relies on. Nothing here touches the
 // database or the network.
@@ -12,6 +17,7 @@
 import assert from 'node:assert/strict'
 import { ARTICLES, AUDIENCES, articlesFor } from '../src/app/(marketing)/blog/articles.ts'
 import { ARTICLE_BODIES, BESPOKE_SLUGS } from '../src/app/(marketing)/blog/content/index.ts'
+import { TOPICS, TOPIC_EXEMPT, topicsFor } from '../src/app/(marketing)/blog/collections.ts'
 
 let checks = 0
 const check = (name, fn) => { fn(); checks++; console.log(`  ✓ ${name}`) }
@@ -187,4 +193,74 @@ check('every custom CTA points somewhere internal', () => {
   }
 })
 
-console.log(`\n${checks} checks passed · ${ARTICLES.length} articles\n`)
+console.log('')
+
+check('topic slugs are unique and URL-safe', () => {
+  const seen = new Set()
+  for (const t of TOPICS) {
+    assert.match(t.slug, /^[a-z0-9]+(-[a-z0-9]+)*$/, `bad topic slug: ${t.slug}`)
+    assert.ok(!seen.has(t.slug), `duplicate topic slug: ${t.slug}`)
+    seen.add(t.slug)
+  }
+})
+
+check('every topic is fully populated', () => {
+  for (const t of TOPICS) {
+    for (const field of ['title', 'blurb', 'intro']) {
+      assert.ok(t[field]?.trim(), `topic ${t.slug} has an empty ${field}`)
+    }
+    assert.match(t.color, /^#[0-9a-f]{6}$/i, `topic ${t.slug} has a bad color`)
+    assert.ok(t.keywords?.length >= 3, `topic ${t.slug} needs at least 3 keywords`)
+  }
+})
+
+check('every topic lists real articles', () => {
+  const slugs = new Set(ARTICLES.map(a => a.slug))
+  for (const t of TOPICS) {
+    assert.ok(t.articles.length > 0, `topic ${t.slug} is empty`)
+    const seen = new Set()
+    for (const slug of t.articles) {
+      assert.ok(slugs.has(slug), `topic ${t.slug} lists unknown article "${slug}"`)
+      assert.ok(!seen.has(slug), `topic ${t.slug} lists "${slug}" twice`)
+      seen.add(slug)
+    }
+  }
+})
+
+check('every topic card can show three sub-links', () => {
+  // /blog renders the first three articles of each topic directly. A topic
+  // with fewer renders a visibly stunted card.
+  for (const t of TOPICS) {
+    assert.ok(t.articles.length >= 3,
+      `topic ${t.slug} has ${t.articles.length} articles, needs 3 for its card`)
+  }
+})
+
+check('every article sits in a topic, or is explicitly exempt', () => {
+  // An article in no topic is reachable only from the flat list at the bottom
+  // of /blog — it gets none of the topic-hub traffic.
+  const grouped = new Set(TOPICS.flatMap(t => t.articles))
+  for (const a of ARTICLES) {
+    if (TOPIC_EXEMPT.has(a.slug)) continue
+    assert.ok(grouped.has(a.slug), `${a.slug} is in no topic and is not exempt`)
+  }
+})
+
+check('exemptions all name real articles', () => {
+  const slugs = new Set(ARTICLES.map(a => a.slug))
+  const grouped = new Set(TOPICS.flatMap(t => t.articles))
+  for (const slug of TOPIC_EXEMPT) {
+    assert.ok(slugs.has(slug), `TOPIC_EXEMPT names unknown article "${slug}"`)
+    assert.ok(!grouped.has(slug), `${slug} is exempt but also in a topic — drop the exemption`)
+  }
+})
+
+check('every audience has topics to show', () => {
+  // /blog renders the topic grid per audience tab; an empty grid is a blank
+  // section rather than a filter with no results.
+  for (const key of ['all', 'renter', 'lister', 'agent']) {
+    assert.ok(topicsFor(key).length > 0, `the "${key}" tab has no topics`)
+  }
+})
+
+console.log(`\n${checks} checks passed · ${ARTICLES.length} articles · ${TOPICS.length} topics\n`)

@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ARTICLES } from '../articles'
 import { ARTICLE_BODIES, BESPOKE_SLUGS, type Block } from '../content'
+import { topicsForArticle } from '../collections'
 
 export async function generateStaticParams() {
   return ARTICLES.map(a => ({ slug: a.slug }))
@@ -505,6 +506,11 @@ function StructuredArticle({ slug }: { slug: string }) {
     .filter((a): a is NonNullable<typeof a> => Boolean(a) && a!.slug !== slug)
     .slice(0, 3)
 
+  // The genre hubs this article belongs to. Most articles sit in two or three,
+  // which is what makes the groupings navigable from inside an article rather
+  // than only from /blog.
+  const topics = topicsForArticle(slug)
+
   return (
     <>
       <style>{`
@@ -571,7 +577,15 @@ function StructuredArticle({ slug }: { slug: string }) {
         .sa-faq-q { font-size: 15px; font-weight: 600; color: #1F1517; margin-bottom: 6px; line-height: 1.5; }
         .sa-faq-a { font-size: 15px; line-height: 1.75; color: #574645; }
 
-        .sa-related { margin-top: 48px; }
+        /* Topic hubs this article sits in — a route back up to the grouping */
+        .sa-topics { margin-top: 40px; border-top: 1px solid #E6DCD7; padding-top: 24px; }
+        .sa-topics-title { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #8E7B79; margin-bottom: 13px; }
+        .sa-topic-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+        .sa-topic-chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid #E6DCD7; background: #fff; border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 500; color: #40302F; text-decoration: none; }
+        .sa-topic-chip:hover { border-color: #8C1D40; color: #8C1D40; }
+        .sa-topic-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+
+        .sa-related { margin-top: 40px; }
         .sa-related-title { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #8E7B79; margin-bottom: 16px; }
         .sa-related-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
         .sa-related-card { display: block; border: 1px solid #E6DCD7; border-radius: 10px; padding: 16px; text-decoration: none; background: #fff; }
@@ -633,6 +647,20 @@ function StructuredArticle({ slug }: { slug: string }) {
                 <div className="sa-faq-a">{faq.a}</div>
               </div>
             ))}
+          </div>
+        )}
+
+        {topics.length > 0 && (
+          <div className="sa-topics">
+            <div className="sa-topics-title">Part of</div>
+            <div className="sa-topic-chips">
+              {topics.map(t => (
+                <Link key={t.slug} href={`/blog/topics/${t.slug}`} className="sa-topic-chip">
+                  <span className="sa-topic-dot" style={{ background: t.color }} />
+                  {t.title}
+                </Link>
+              ))}
+            </div>
           </div>
         )}
 
