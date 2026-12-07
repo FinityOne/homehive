@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
+import { createSupabaseServerClient } from '@/lib/supabase-server'
 import { loadPlanState } from '@/lib/landlordPlanServer'
 import { sendUpgradeApprovedEmail } from '@/lib/landlordAccessEmails'
 import { getPlatformStats } from '@/lib/platformStats'
@@ -10,10 +11,27 @@ const supabaseAdmin = createClient(
 )
 const resend = new Resend(process.env.RESEND_API_KEY!)
 
+/**
+ * Approving a request makes someone a landlord, so this is a privilege
+ * escalation endpoint and the gate is the only thing in front of it — the
+ * writes below go through a service-role client that ignores RLS. Until now
+ * there wasn't one: an unauthenticated POST could approve any pending request,
+ * which is to say anyone could hand themselves the landlord role.
+ */
+async function requireAdmin(): Promise<boolean> {
+  const supabase = await createSupabaseServerClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return false
+  const { data } = await supabaseAdmin.from('profiles').select('role').eq('id', user.id).single()
+  return data?.role === 'admin'
+}
+
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (!(await requireAdmin())) return Response.json({ error: 'Forbidden' }, { status: 403 })
+
   const { id } = await params
   const { action, note } = await req.json() as { action: 'approve' | 'reject'; note?: string }
 

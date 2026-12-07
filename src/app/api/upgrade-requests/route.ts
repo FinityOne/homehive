@@ -98,7 +98,18 @@ export async function POST(req: Request) {
 }
 
 // ── GET — Admin lists all upgrade requests ────────────────────────────────────
+//
+// Every row carries a requester's name and email, read over a service-role
+// client that ignores RLS, so this needs the same gate as the review route.
 export async function GET() {
+  const gate = await createSupabaseServerClient()
+  const { data: { user } } = await gate.auth.getUser()
+  if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const { data: me } = await supabaseAdmin
+    .from('profiles').select('role').eq('id', user.id).single()
+  if (me?.role !== 'admin') return Response.json({ error: 'Forbidden' }, { status: 403 })
+
   const { data, error } = await supabaseAdmin
     .from('upgrade_requests')
     .select('*')

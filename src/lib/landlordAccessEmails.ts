@@ -22,7 +22,7 @@ import {
   esc,
 } from '@/lib/emailShell'
 import { formatCount, formatFloor, type PlatformStats } from '@/lib/platformStats'
-import { PLANS, formatMonthly } from '@/lib/landlordPlans'
+import { PLANS, formatUsd } from '@/lib/landlordPlans'
 
 export type UpgradeApprovedEmailOpts = {
   to: string
@@ -84,9 +84,9 @@ export function renderUpgradeApprovedEmail(opts: UpgradeApprovedEmailOpts): { su
     <p style="font-size:16px;font-weight:700;color:#1a1a1a;margin:0 0 12px;">Hey ${first}, you're approved.</p>
     <p style="font-size:14px;color:#4a4a4a;line-height:1.7;margin:0 0 20px;">
       Building your listing is free — add the place, the photos, the rent and the
-      availability, and nothing expires. Publishing it to students is what needs a plan,
-      from ${esc(formatMonthly(starter.priceCents))} month to month, and the listing goes
-      live the moment you start one. No review queue either way.
+      availability, and nothing expires. Publishing it to students is what needs a plan —
+      ${esc(formatUsd(starter.priceCents))} a month for one property, cancel any time — and
+      the listing goes live the moment you start one. No review queue either way.
     </p>
     ${emailStatRow(cells)}
     <p style="font-size:13.5px;color:#4a4a4a;line-height:1.7;margin:0 0 18px;">
