@@ -3,7 +3,7 @@
  *
  * It exists because a crawler that fetches one text file gets the whole Journal
  * — every title, its audience, its summary and its URL — instead of having to
- * render 54 React pages to discover the same thing. Generated from ARTICLES and
+ * render every React page to discover the same thing. Generated from ARTICLES and
  * ARTICLE_BODIES, so it cannot drift from what is actually published.
  */
 

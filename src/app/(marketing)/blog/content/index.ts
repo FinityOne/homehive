@@ -9,6 +9,7 @@
 import type { ArticleBody } from './types'
 import { LEGACY_BODIES } from './legacy'
 import { SEASONAL_BODIES } from './seasonal'
+import { FALL_2027_BODIES } from './fall2027'
 import { RENTERS_MONEY_BODIES } from './rentersMoney'
 import { RENTERS_PLACES_BODIES } from './rentersPlaces'
 import { RENTERS_SITUATIONS_BODIES } from './rentersSituations'
@@ -23,6 +24,7 @@ export type { ArticleBody, Block } from './types'
 export const ARTICLE_BODIES: Record<string, ArticleBody> = {
   ...LEGACY_BODIES,
   ...SEASONAL_BODIES,
+  ...FALL_2027_BODIES,
   ...RENTERS_MONEY_BODIES,
   ...RENTERS_PLACES_BODIES,
   ...RENTERS_SITUATIONS_BODIES,
