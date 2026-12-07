@@ -26,6 +26,9 @@ export type IconName =
   // font happened to have them, each with its own weight, size and baseline,
   // so no two in a row ever lined up.
   | 'compass' | 'book' | 'pen' | 'key' | 'graduationCap' | 'x' | 'plus'
+  // The social-promo exporter: a picture, because what that page produces is
+  // literally one.
+  | 'image'
 
 const PATHS: Record<IconName, React.ReactNode> = {
   grid: <><rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" /></>,
@@ -92,6 +95,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
   plus: <><path d="M12 5v14M5 12h14" /></>,
 
   coffee: <><path d="M4 7.5h12v6a4.5 4.5 0 0 1-9 0Z" transform="translate(0 1)" /><path d="M16 9.5h1.75a2.25 2.25 0 0 1 0 4.5H16" /><path d="M4.5 20.5h12" /></>,
+  image: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><circle cx="9" cy="10" r="1.75" /><path d="m4.5 17.5 4.75-4.75 3.25 3.25 2.75-2.5 4.25 4" /></>,
 }
 
 export default function Icon({

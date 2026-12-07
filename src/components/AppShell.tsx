@@ -149,6 +149,10 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
       label: 'Growth',
       items: [
         { href: '/admin/marketing', label: 'Marketing', icon: 'megaphone' },
+        // The supply side of Marketing: the image and caption that go into ASU
+        // Facebook groups. It sits next to the dashboard that measures them,
+        // because the links it writes are what that dashboard counts.
+        { href: '/admin/promo',     label: 'Social Promo', icon: 'image', short: 'Promo' },
         { href: '/admin/visitors',  label: 'Visitors',  icon: 'eye' },
       ],
     },

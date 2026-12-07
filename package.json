@@ -43,7 +43,8 @@
     "ach-notice:send": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/send-ach-policy-notice.mjs --send",
     "remind:preview": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/send-gauge-rent-reminder.mjs",
     "remind:send": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/send-gauge-rent-reminder.mjs --send",
-    "verify:drafts": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-listing-drafts.mjs"
+    "verify:drafts": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-listing-drafts.mjs",
+    "verify:promo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-promo.mjs"
   },
   "dependencies": {
     "@stripe/react-stripe-js": "^6.1.0",
