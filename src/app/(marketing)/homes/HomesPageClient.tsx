@@ -48,11 +48,21 @@ const LANDMARKS = [
   { coords: [33.4338, -111.9399] as [number, number], label: '🏪 Trader Joe\'s', color: '#fff', textColor: '#c41e3a', border: BRAND.border, description: 'Trader Joe\'s — Tempe' },
 ]
 
+// A listing is mappable only if it has real coordinates. `lat`/`lng` default
+// to 0, and 0,0 is a genuine point in the Atlantic, so unset rows would pin to
+// "Null Island" off Africa and drag the whole viewport with them.
+function isMappable(h: Property): boolean {
+  return !!h.lat && !!h.lng
+}
+
 // ─── LEAFLET MAP ─────────────────────────────────────────────────────────────
 function HomesMap({ homes, hoveredId }: { homes: Property[]; hoveredId: string | null }) {
   const mapRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<any>(null)
   const markersRef = useRef<any[]>([])
+
+  const pinned  = homes.filter(isMappable).length
+  const missing = homes.length - pinned
 
   function makePinHtml(slug: string, price: number, active = false) {
     const bg     = active ? BRAND.primary : '#4A0F22'
@@ -83,7 +93,12 @@ function HomesMap({ homes, hoveredId }: { homes: Property[]; hoveredId: string |
   useEffect(() => {
     if (!mapRef.current || mapInstanceRef.current) return
 
-    import('leaflet').then(L => {
+    // Leaflet's stylesheet rides the SAME lazy chunk as Leaflet itself: it
+    // used to be fetched from unpkg.com, a third-party CDN in the critical
+    // path of the browse map, where a blocked or slow response renders the
+    // tiles as a scrambled diagonal. Importing it here instead of at module
+    // scope keeps it off the phones that never open the map.
+    Promise.all([import('leaflet'), import('leaflet/dist/leaflet.css')]).then(([L]) => {
       delete (L.Icon.Default.prototype as any)._getIconUrl
 
       const map = L.map(mapRef.current!, {
@@ -142,7 +157,7 @@ function HomesMap({ homes, hoveredId }: { homes: Property[]; hoveredId: string |
     markersRef.current = []
 
     homeList.forEach(home => {
-      if (!home.lat || !home.lng) return
+      if (!isMappable(home)) return
       const icon = L.divIcon({
         className: '',
         html: makePinHtml(home.slug, home.price, false),
@@ -164,6 +179,18 @@ function HomesMap({ homes, hoveredId }: { homes: Property[]; hoveredId: string |
         `, { maxWidth: 248, className: 'home-popup' })
       markersRef.current.push(marker)
     })
+
+    // Frame the pins that exist instead of a fixed centre/zoom: with a handful
+    // of listings the default view strands them in a corner of an empty map.
+    const pinned = homeList.filter(isMappable)
+    if (pinned.length > 1) {
+      map.fitBounds(
+        L.latLngBounds(pinned.map(h => [h.lat, h.lng] as [number, number])),
+        { padding: [64, 64], maxZoom: 15 }
+      )
+    } else if (pinned.length === 1) {
+      map.setView([pinned[0].lat, pinned[0].lng] as [number, number], 14)
+    }
   }
 
   useEffect(() => {
@@ -195,7 +222,6 @@ function HomesMap({ homes, hoveredId }: { homes: Property[]; hoveredId: string |
 
   return (
     <>
-      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
       <style>{`
         .leaflet-popup-content-wrapper { border-radius: 14px !important; box-shadow: 0 12px 40px rgba(31,21,23,0.14) !important; border: 1px solid var(--hh-border-faint, #E3D9D5) !important; padding: 0 !important; overflow: hidden; background: var(--hh-bg, #FFF7F2) !important; }
         .leaflet-popup-content { margin: 13px 15px !important; }
@@ -206,8 +232,56 @@ function HomesMap({ homes, hoveredId }: { homes: Property[]; hoveredId: string |
         .leaflet-control-zoom a { color: var(--hh-text, #1F1517) !important; font-size: 16px !important; background: var(--hh-bg, #FFF7F2) !important; }
         .leaflet-control-zoom a:hover { background: var(--hh-bg-alt, #FBEFE7) !important; }
         .leaflet-control-attribution { font-size: 9px !important; background: rgba(250,248,243,0.85) !important; backdrop-filter: blur(6px); border-radius: 8px !important; padding: 3px 8px !important; color: var(--hh-text-muted, #6E5B59) !important; }
+        .map-note {
+          position: absolute; left: 12px; top: 12px; z-index: 500;
+          max-width: calc(100% - 24px);
+          display: flex; align-items: center; gap: 7px;
+          background: rgba(255,247,242,0.94);
+          backdrop-filter: blur(6px);
+          border: 1px solid var(--hh-border-faint, #E3D9D5);
+          border-radius: 100px;
+          padding: 7px 13px;
+          font-family: var(--hh-font-ui), system-ui, sans-serif;
+          font-size: 12px; font-weight: 500;
+          color: var(--hh-text-2, #4A3D3B);
+          box-shadow: 0 2px 10px rgba(31,21,23,0.08);
+          letter-spacing: -0.01em;
+        }
+        .map-empty {
+          position: absolute; inset: 0; z-index: 500;
+          display: flex; flex-direction: column; align-items: center; justify-content: center;
+          gap: 8px; padding: 24px; text-align: center;
+          background: var(--hh-bg-alt, #FBEFE7);
+          font-family: var(--hh-font-ui), system-ui, sans-serif;
+        }
+        .map-empty-title { font-size: 14px; font-weight: 600; color: var(--hh-text, #1F1517); letter-spacing: -0.01em; }
+        .map-empty-sub { font-size: 12.5px; color: var(--hh-text-muted, #6E5B59); line-height: 1.5; max-width: 260px; }
       `}</style>
-      <div ref={mapRef} style={{ width: '100%', height: '100%' }} />
+      <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+        <div ref={mapRef} style={{ width: '100%', height: '100%' }} />
+
+        {/* The map used to drop coordinate-less listings in silence, so the
+            pin count quietly disagreed with the result count beside it. Say
+            which it is rather than letting the student miscount. */}
+        {pinned === 0 ? (
+          <div className="map-empty">
+            <div className="map-empty-title">No map pins yet</div>
+            <div className="map-empty-sub">
+              {homes.length === 0
+                ? 'No homes match these filters.'
+                : `${homes.length === 1 ? 'This home does not' : `None of these ${homes.length} homes`} have a location set yet — use the list to browse them.`}
+            </div>
+          </div>
+        ) : missing > 0 && (
+          <div className="map-note">
+            <span aria-hidden="true">📍</span>
+            {pinned} of {homes.length} on the map
+            <span style={{ color: 'var(--hh-text-muted, #6E5B59)', fontWeight: 400 }}>
+              · {missing} {missing === 1 ? 'has' : 'have'} no location yet
+            </span>
+          </div>
+        )}
+      </div>
     </>
   )
 }
