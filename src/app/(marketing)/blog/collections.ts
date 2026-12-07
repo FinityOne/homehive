@@ -36,6 +36,31 @@ export type Topic = {
 
 export const TOPICS: Topic[] = [
   {
+    slug: 'fall-2027',
+    title: 'Fall 2027 housing',
+    blurb: 'August 2027 is leased between January and April 2027. Start here.',
+    intro:
+      'Everything a student needs to find off-campus housing or an apartment near ASU for Fall 2027 — the leasing calendar, what a February pre-lease actually commits you to, assembling a roommate group that survives to March, the full cost of the year, the lease dates that decide it, and whether to leave campus housing at all.',
+    color: '#166534',
+    audience: 'renter',
+    keywords: [
+      'fall 2027 ASU housing',
+      'off campus housing ASU fall 2027',
+      'ASU apartments fall 2027',
+      'student housing near ASU 2027',
+      'pre lease fall 2027 Tempe',
+    ],
+    articles: [
+      'fall-2027-asu-off-campus-housing-guide',
+      'fall-2027-asu-housing-start-now',
+      'asu-pre-lease-fall-2027-explained',
+      'fall-2027-asu-roommate-group-plan',
+      'fall-2027-asu-apartment-budget',
+      'fall-2027-asu-lease-dates-august-move-in',
+      'fall-2027-asu-dorm-or-first-lease',
+    ],
+  },
+  {
     slug: 'what-it-costs',
     title: 'What it actually costs',
     blurb: 'Rent is about 70% of the number. Here is the rest of it.',
@@ -51,6 +76,7 @@ export const TOPICS: Topic[] = [
     ],
     articles: [
       'asu-off-campus-housing-cost-breakdown-2027',
+      'fall-2027-asu-apartment-budget',
       'cheapest-apartments-near-asu-tempe',
       'asu-utilities-summer-ac-cost',
       'asu-rent-split-roommates-math',
@@ -118,6 +144,7 @@ export const TOPICS: Topic[] = [
     ],
     articles: [
       'asu-sophomore-moving-off-campus',
+      'fall-2027-asu-dorm-or-first-lease',
       'fall-2026-asu-housing-guide',
       'asu-apartment-tour-checklist',
       'lease-mistakes-asu-students',
@@ -144,6 +171,9 @@ export const TOPICS: Topic[] = [
       'christmas-break-asu-apartment-hunting',
       'spring-2027-asu-housing-last-minute',
       'fall-2027-asu-housing-start-now',
+      'fall-2027-asu-off-campus-housing-guide',
+      'asu-pre-lease-fall-2027-explained',
+      'fall-2027-asu-lease-dates-august-move-in',
       'asu-sublease-spring-2027',
       'asu-sublease-summer-2027',
     ],
@@ -164,6 +194,7 @@ export const TOPICS: Topic[] = [
     ],
     articles: [
       'asu-roommate-matching-guide',
+      'fall-2027-asu-roommate-group-plan',
       'asu-rent-split-roommates-math',
       'asu-rent-out-spare-room',
       'asu-sublease-screening-guide',
