@@ -2,6 +2,8 @@
 
 import '@/styles/brand-tokens.css'
 import { useState, useEffect } from 'react'
+import { usePathname } from 'next/navigation'
+import Link from 'next/link'
 import { supabase, getCurrentUser } from '@/lib/supabase'
 import { getShortlist, onShortlistChange } from '@/lib/shortlist'
 
@@ -29,6 +31,36 @@ const NAV_LINKS = [
   { href: '/roommates',     label: 'Roommates',   live: false },
 ]
 
+// ─── MOBILE TAB BAR ──────────────────────────────────────────────────────────
+// Five tabs with a raised centre button: the shape a phone user already knows
+// from every listings and social app, and the reason this is not just the
+// drawer again. Browse/Saved/Roommates are the student's standing jobs.
+//
+// The centre button is the ONE place the two audiences diverge — a student
+// looking for a place and an owner renting one out are different people with
+// different next steps, and one of them may be both. So it does not guess from
+// `profiles.role`: it asks. Guessing strands the student-landlord, and role is
+// not even a reliable signal here (the paying owner is often role=admin — see
+// the maintenance-digest note).
+//
+// The tabs are written out in the markup rather than mapped from a list: each
+// one carries its own icon path, and two of the five open a sheet instead of
+// navigating, so a table would be a table of exceptions.
+
+// Routes that already own the bottom of the phone screen with their own fixed
+// action bar: the listing page's price + tour CTA, and the two wizards'
+// Back/Next bars. A tab bar on top of those would either cover the primary
+// action or be covered by it. Native apps hide the tabs inside a task flow for
+// the same reason, so the tab bar stands down here.
+function ownsBottomBar(pathname: string): boolean {
+  return (
+    pathname === '/looking' ||
+    pathname === '/list-your-place' ||
+    // a single listing, /homes/<slug> — but NOT the /homes list itself
+    (pathname.startsWith('/homes/') && pathname !== '/homes/')
+  )
+}
+
 const MORE_LINKS = [
   { href: '/how-it-works',  label: 'How it works',  icon: '◎' },
   { href: '/student-guide', label: 'Student guides', icon: '◆' },
@@ -43,6 +75,17 @@ export default function Nav() {
   const [moreOpen,     setMoreOpen]     = useState(false)
   const [search,       setSearch]       = useState('')
   const [savedCount,   setSavedCount]   = useState(0)
+  const [postOpen,     setPostOpen]     = useState(false)
+
+  const pathname = usePathname() ?? '/'
+  const showTabBar = !ownsBottomBar(pathname)
+
+  // Which tab reads as current. Exact match for the two list roots so a nested
+  // page does not light up a tab that would navigate away from it.
+  const activeTab =
+    pathname === '/homes'     ? 'browse' :
+    pathname === '/saved'     ? 'saved'  :
+    pathname === '/roommates' ? 'room'   : null
 
   useEffect(() => {
     const sync = () => setSavedCount(getShortlist().length)
@@ -66,9 +109,35 @@ export default function Nav() {
   }, [])
 
   useEffect(() => {
-    document.body.style.overflow = mobileOpen ? 'hidden' : ''
+    document.body.style.overflow = (mobileOpen || postOpen) ? 'hidden' : ''
     return () => { document.body.style.overflow = '' }
-  }, [mobileOpen])
+  }, [mobileOpen, postOpen])
+
+  // Back/forward with a sheet open would otherwise land on the new page with
+  // the sheet still up. Every in-app link already closes its own overlay, so
+  // this only has to cover history navigation — and as an event handler rather
+  // than a pathname effect, it does not fire four setStates on every render
+  // path a navigation touches.
+  useEffect(() => {
+    const closeAll = () => {
+      setMobileOpen(false)
+      setPostOpen(false)
+      setProfileOpen(false)
+      setMoreOpen(false)
+    }
+    window.addEventListener('popstate', closeAll)
+    return () => window.removeEventListener('popstate', closeAll)
+  }, [])
+
+  // Escape closes the phone sheets too, not just the desktop menus.
+  useEffect(() => {
+    if (!postOpen && !mobileOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setPostOpen(false); setMobileOpen(false) }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [postOpen, mobileOpen])
 
   useEffect(() => {
     const load = async (id: string, email: string, fullName: string) => {
@@ -104,6 +173,7 @@ export default function Nav() {
     setUser(null)
     setProfileOpen(false)
     setMoreOpen(false)
+    setMobileOpen(false)
     window.location.href = '/'
   }
 
@@ -436,59 +506,59 @@ export default function Nav() {
         .dropdown-item.danger:hover { background: rgba(192,57,43,0.05); }
         .dropdown-divider { height: 1px; background: var(--hh-bg-alt); margin: 4px 0; }
 
-        /* ─── MOBILE HAMBURGER ───────────────────────────────────── */
-        .ham {
-          display: none;
-          background: none;
-          border: none;
-          cursor: pointer;
-          padding: 6px;
-          flex-direction: column;
-          gap: 5px;
-          align-items: center;
-          width: 44px;
-          height: 44px;
-          justify-content: center;
-          -webkit-tap-highlight-color: transparent;
-        }
-        .ham-bar {
-          width: 18px;
-          height: 1.5px;
-          background: var(--hh-text);
-          border-radius: 2px;
-          transition: all 0.25s;
-          transform-origin: center;
-        }
-        .ham.open .ham-bar:nth-child(1) { transform: translateY(6.5px) rotate(45deg); }
-        .ham.open .ham-bar:nth-child(2) { opacity: 0; transform: scaleX(0); }
-        .ham.open .ham-bar:nth-child(3) { transform: translateY(-6.5px) rotate(-45deg); }
+        /* ─── MOBILE TAB BAR ─────────────────────────────────────── */
+        /* Hidden by default and switched on under 860px, so it can never
+           appear on desktop even if a page forgets the media query. */
+        .tabbar { display: none; }
+        .tabbar-spacer { display: none; }
 
-        /* ─── MOBILE ICON RAIL ───────────────────────────────────── */
-        /* 44px targets: Apple's and Google's floor for a thumb. The old bar
-           used 36px controls sitting 5px apart, which is a mis-tap. */
-        .mob-actions { display: none; align-items: center; gap: 2px; margin-left: auto; }
-        .mob-icon-btn {
-          position: relative;
-          width: 44px; height: 44px;
-          display: inline-flex; align-items: center; justify-content: center;
-          border-radius: 50%;
-          color: var(--hh-text-2);
-          text-decoration: none;
-          -webkit-tap-highlight-color: transparent;
-          transition: background 0.15s, color 0.15s;
-        }
-        .mob-icon-btn:active { background: var(--hh-bg-alt); }
-        .mob-icon-btn.has-items { color: var(--hh-primary); }
-        .mob-icon-badge {
-          position: absolute; top: 5px; right: 3px;
-          min-width: 16px; height: 16px; padding: 0 4px;
+        /* ─── MOBILE TOP-BAR SEARCH PILL ─────────────────────────── */
+        .mob-searchpill {
+          display: none;
+          align-items: center;
+          gap: 8px;
+          flex: 1;
+          min-width: 0;
+          margin-left: 10px;
+          height: 40px;
+          padding: 0 14px;
           border-radius: 100px;
-          background: var(--hh-primary); color: #fff;
-          font-size: 10px; font-weight: 700; line-height: 16px;
-          text-align: center;
-          border: 1.5px solid var(--hh-bg);
-          box-sizing: content-box;
+          background: var(--hh-bg-alt);
+          border: 1px solid var(--hh-border);
+          color: var(--hh-text-muted);
+          font-size: 13.5px;
+          font-family: var(--hh-font-ui, 'Geist', sans-serif);
+          text-decoration: none;
+          letter-spacing: -0.01em;
+          -webkit-tap-highlight-color: transparent;
         }
+        .mob-searchpill svg { flex-shrink: 0; color: var(--hh-ink-300); }
+        .mob-searchpill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .mob-searchpill:active { border-color: var(--hh-primary); }
+
+        /* ─── DRAWER CLOSE ───────────────────────────────────────── */
+        /* The hamburger used to be the drawer's X. The Account tab opens it
+           now, so the panel carries its own close control. */
+        .mob-drawer-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 10px 10px 2px 20px;
+        }
+        .mob-drawer-title {
+          font-size: 12px; font-weight: 600;
+          text-transform: uppercase; letter-spacing: 0.07em;
+          color: var(--hh-text-muted);
+        }
+        .mob-close {
+          width: 44px; height: 44px;
+          display: flex; align-items: center; justify-content: center;
+          background: none; border: none; cursor: pointer;
+          color: var(--hh-text-2);
+          border-radius: 50%;
+          -webkit-tap-highlight-color: transparent;
+        }
+        .mob-close:active { background: var(--hh-bg-alt); }
 
         /* ─── MOBILE DRAWER ──────────────────────────────────────── */
         .mob-drawer {
@@ -575,7 +645,7 @@ export default function Nav() {
         .mob-link-label { color: var(--hh-text-muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 500; padding: 14px 20px 6px; }
 
         .mob-bottom {
-          padding: 16px 20px 40px;
+          padding: 16px 20px calc(40px + env(safe-area-inset-bottom, 0px));
           border-top: 1px solid var(--hh-border);
           display: flex;
           flex-direction: column;
@@ -671,11 +741,183 @@ export default function Nav() {
         @media (max-width: 860px) {
           .nav { padding: 0 16px; height: 58px; }
           .nav-center, .nav-right { display: none; }
-          .mob-actions { display: flex; }
-          .ham { display: flex; }
+          .mob-searchpill { display: flex; }
+
+          /* ── BOTTOM TAB BAR ── */
+          .tabbar {
+            position: fixed;
+            left: 0; right: 0; bottom: 0;
+            /* Under the drawer and the post sheet (190/200), over page content.
+               The three routes with their own action bar don't render it. */
+            z-index: 150;
+            display: flex;
+            align-items: stretch;
+            background: rgba(255,247,242,0.96);
+            backdrop-filter: blur(12px);
+            border-top: 1px solid var(--hh-border-faint);
+            /* The iPhone home bar sits inside the viewport, so the row has to
+               be lifted out of it or the labels are unreachable. */
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+            box-shadow: 0 -2px 16px rgba(31,21,23,0.06);
+          }
+          /* Reserves the bar's height at the end of the page so a footer or a
+             last row is never trapped underneath it. */
+          .tabbar-spacer {
+            display: block;
+            height: calc(58px + env(safe-area-inset-bottom, 0px));
+          }
+          .tab {
+            flex: 1;
+            min-width: 0;
+            height: 58px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 3px;
+            background: none;
+            border: none;
+            cursor: pointer;
+            text-decoration: none;
+            font-family: var(--hh-font-ui, 'Geist', sans-serif);
+            color: var(--hh-text-muted);
+            -webkit-tap-highlight-color: transparent;
+            transition: color 0.15s;
+            position: relative;
+          }
+          .tab-label {
+            font-size: 10.5px;
+            font-weight: 500;
+            letter-spacing: -0.01em;
+            line-height: 1;
+            white-space: nowrap;
+          }
+          .tab[aria-current='page'] { color: var(--hh-primary); }
+          .tab[aria-current='page'] .tab-label { font-weight: 700; }
+          .tab:active { color: var(--hh-primary); }
+
+          /* Count badge on the Saved tab */
+          .tab-badge {
+            position: absolute;
+            top: 7px;
+            left: 50%;
+            margin-left: 4px;
+            min-width: 15px; height: 15px; padding: 0 4px;
+            border-radius: 100px;
+            background: var(--hh-primary); color: #fff;
+            font-size: 9.5px; font-weight: 700; line-height: 15px;
+            text-align: center;
+            border: 1.5px solid var(--hh-bg);
+            box-sizing: content-box;
+          }
+
+          /* ── CENTRE CREATE BUTTON ── */
+          /* Raised and gold because it is the only action in the bar, not a
+             destination — and gold FILLS here, it is never gold text on the
+             cream band (1.6:1). */
+          .tab-post { justify-content: flex-start; padding-top: 4px; }
+          .tab-post-fab {
+            width: 46px; height: 46px;
+            border-radius: 50%;
+            background: var(--hh-accent);
+            color: var(--hh-ink-900);
+            display: flex; align-items: center; justify-content: center;
+            box-shadow: 0 4px 14px rgba(255,198,39,0.45);
+            margin-top: -14px;
+            margin-bottom: 2px;
+            transition: transform 0.15s;
+          }
+          .tab-post:active .tab-post-fab { transform: scale(0.93); }
+          .tab-post .tab-label { color: var(--hh-text-2); }
+
+          /* Avatar in the Account tab */
+          .tab-avatar {
+            width: 22px; height: 22px;
+            border-radius: 50%;
+            background: var(--hh-hive-800);
+            color: var(--hh-accent);
+            font-size: 9px; font-weight: 700;
+            display: flex; align-items: center; justify-content: center;
+            overflow: hidden;
+            letter-spacing: 0.3px;
+          }
+          .tab-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+          /* ── POST SHEET ── */
+          .sheet-backdrop {
+            /* Above the sticky nav (200): a modal backdrop that leaves the
+               top bar tappable is not a modal. */
+            position: fixed; inset: 0; z-index: 240;
+            background: rgba(31,21,23,0.5);
+            backdrop-filter: blur(3px);
+            animation: fadeIn 0.18s ease;
+          }
+          @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+          .sheet {
+            position: fixed;
+            left: 0; right: 0; bottom: 0;
+            z-index: 241;
+            background: var(--hh-bg);
+            border-radius: 22px 22px 0 0;
+            padding: 10px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+            box-shadow: 0 -10px 40px rgba(31,21,23,0.18);
+            animation: sheetUp 0.26s cubic-bezier(0.32,0.72,0,1);
+            font-family: var(--hh-font-ui, 'Geist', sans-serif);
+          }
+          @keyframes sheetUp { from { transform: translateY(100%) } to { transform: translateY(0) } }
+          .sheet-handle {
+            width: 38px; height: 4px;
+            background: var(--hh-border);
+            border-radius: 10px;
+            margin: 0 auto 16px;
+          }
+          .sheet-title {
+            font-size: 12px; font-weight: 600;
+            text-transform: uppercase; letter-spacing: 0.07em;
+            color: var(--hh-text-muted);
+            text-align: center;
+            margin-bottom: 14px;
+          }
+          .sheet-opt {
+            display: flex; align-items: center; gap: 13px;
+            width: 100%;
+            min-height: 64px;
+            padding: 13px 15px;
+            margin-bottom: 9px;
+            background: #fff;
+            border: 1.5px solid var(--hh-border-faint);
+            border-radius: 15px;
+            text-decoration: none;
+            text-align: left;
+            font-family: var(--hh-font-ui, 'Geist', sans-serif);
+            cursor: pointer;
+            transition: border-color 0.15s, transform 0.12s;
+          }
+          .sheet-opt:active { transform: scale(0.985); border-color: var(--hh-primary); }
+          .sheet-opt-icon {
+            width: 40px; height: 40px;
+            border-radius: 11px;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 18px;
+            flex-shrink: 0;
+          }
+          .sheet-opt-title { font-size: 14.5px; font-weight: 600; color: var(--hh-text); letter-spacing: -0.01em; }
+          .sheet-opt-sub   { font-size: 12px; color: var(--hh-text-muted); margin-top: 2px; line-height: 1.4; }
+          .sheet-opt-arrow { margin-left: auto; color: var(--hh-ink-300); font-size: 19px; font-weight: 300; flex-shrink: 0; }
+          .sheet-cancel {
+            width: 100%;
+            min-height: 48px;
+            margin-top: 4px;
+            background: none;
+            border: none;
+            font-size: 14.5px; font-weight: 500;
+            color: var(--hh-text-muted);
+            font-family: var(--hh-font-ui, 'Geist', sans-serif);
+            cursor: pointer;
+          }
         }
         @media (min-width: 861px) {
-          .mob-drawer, .mob-actions, .ham { display: none !important; }
+          .mob-drawer, .mob-searchpill, .tabbar, .tabbar-spacer { display: none !important; }
         }
       `}</style>
 
@@ -835,44 +1077,33 @@ export default function Nav() {
           <a href="/list-your-place" className="nav-cta">List your place</a>
         </div>
 
-        {/* Mobile bar: search, saved, menu.
-            The phone bar used to be a "Browse" text pill and a hamburger —
-            `.nav-center` is hidden under 860px, so search, the single thing a
-            student opens this site to do, was unreachable without first
-            landing on /homes. Saved carries its count here too, so the number
-            is visible without opening the drawer, as it is on desktop. */}
-        <div className="mob-actions">
-          <a href="/homes" className="mob-icon-btn" aria-label="Search homes">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
-            </svg>
-          </a>
-          <a
-            href="/saved"
-            className={`mob-icon-btn${savedCount > 0 ? ' has-items' : ''}`}
-            aria-label={savedCount > 0 ? `Saved homes (${savedCount})` : 'Saved homes'}
-          >
-            <svg width="19" height="19" viewBox="0 0 24 24" fill={savedCount > 0 ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l8.84 8.84 8.84-8.84a5.5 5.5 0 0 0 0-7.78z" />
-            </svg>
-            {savedCount > 0 && <span className="mob-icon-badge">{savedCount}</span>}
-          </a>
-        </div>
-        <button
-          className={`ham${mobileOpen ? ' open' : ''}`}
-          onClick={() => setMobileOpen(o => !o)}
-          aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
-          aria-expanded={mobileOpen}
-          aria-controls="mob-drawer"
-        >
-          <span className="ham-bar" />
-          <span className="ham-bar" />
-          <span className="ham-bar" />
-        </button>
+        {/* Mobile bar: the logo and one search pill.
+            Browse, Saved and Account are tabs at the bottom now, so the icon
+            rail and the hamburger were two doors to the same rooms. What a
+            phone bar is still worth keeping is search — a labelled pill, not a
+            bare glyph, because the placeholder is what tells a student the
+            search is for homes near ASU. */}
+        <Link href="/homes" className="mob-searchpill" aria-label="Search homes near ASU">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+          </svg>
+          <span>Search homes near ASU</span>
+        </Link>
       </nav>
 
       {/* ── MOBILE DRAWER ───────────────────────────────────────── */}
       <div id="mob-drawer" className={`mob-drawer${mobileOpen ? ' open' : ''}`}>
+
+        {/* The panel's own close control: the hamburger that used to double as
+            an X is gone, the Account tab opens this now. */}
+        <div className="mob-drawer-head">
+          <span className="mob-drawer-title">{user ? 'Account' : 'Menu'}</span>
+          <button className="mob-close" onClick={() => setMobileOpen(false)} aria-label="Close menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
 
         {/* Status bar */}
         <div className="mob-status-bar">
@@ -974,6 +1205,150 @@ export default function Nav() {
           )}
         </div>
       </div>
+
+      {/* ── MOBILE BOTTOM TAB BAR ───────────────────────────────── */}
+      {/* Suppressed on the three routes that run their own fixed action bar
+          (listing page, and the two wizards), the way a native app hides the
+          tabs inside a task flow. */}
+      {showTabBar && (
+        <>
+          <div className="tabbar-spacer" aria-hidden="true" />
+          <nav className="tabbar" aria-label="Main">
+
+            <Link
+              href="/homes"
+              className="tab"
+              onClick={() => { setPostOpen(false); setMobileOpen(false) }}
+              aria-current={activeTab === 'browse' ? 'page' : undefined}
+            >
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7.5" /><path d="m21 21-4.3-4.3" />
+              </svg>
+              <span className="tab-label">Browse</span>
+            </Link>
+
+            <Link
+              href="/saved"
+              className="tab"
+              onClick={() => { setPostOpen(false); setMobileOpen(false) }}
+              aria-current={activeTab === 'saved' ? 'page' : undefined}
+            >
+              <svg width="21" height="21" viewBox="0 0 24 24" fill={activeTab === 'saved' || savedCount > 0 ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l8.84 8.84 8.84-8.84a5.5 5.5 0 0 0 0-7.78z" />
+              </svg>
+              <span className="tab-label">Saved</span>
+              {savedCount > 0 && <span className="tab-badge">{savedCount}</span>}
+            </Link>
+
+            {/* The one action in the bar. It asks which of the two jobs you
+                are here for rather than inferring it from a role. */}
+            <button
+              className="tab tab-post"
+              onClick={() => setPostOpen(true)}
+              aria-label="Post a request or a listing"
+              aria-haspopup="dialog"
+              aria-expanded={postOpen}
+            >
+              <span className="tab-post-fab" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </span>
+              <span className="tab-label">Post</span>
+            </button>
+
+            <Link
+              href="/roommates"
+              className="tab"
+              onClick={() => { setPostOpen(false); setMobileOpen(false) }}
+              aria-current={activeTab === 'room' ? 'page' : undefined}
+            >
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+              <span className="tab-label">Roommates</span>
+            </Link>
+
+            {/* Account opens the drawer, which carries the role-aware portal
+                links, the reading menu and sign-in/out. There is no separate
+                hamburger on a phone any more — one door, not two. */}
+            <button
+              className="tab"
+              onClick={() => setMobileOpen(o => !o)}
+              aria-label={user ? 'Account menu' : 'Sign in'}
+              aria-expanded={mobileOpen}
+              aria-controls="mob-drawer"
+            >
+              {user ? (
+                <span className="tab-avatar" aria-hidden="true">
+                  {user.avatarUrl
+                    ? <img src={user.avatarUrl} alt="" />
+                    : getInitials(user.email, user.fullName)}
+                </span>
+              ) : (
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
+              )}
+              <span className="tab-label">{user ? 'Account' : 'Sign in'}</span>
+            </button>
+          </nav>
+        </>
+      )}
+
+      {/* ── POST SHEET ──────────────────────────────────────────── */}
+      {/* The two audiences, named. A student-landlord is both, so neither is
+          hidden behind the other and neither is guessed from `profiles.role`. */}
+      {postOpen && (
+        <>
+          <div className="sheet-backdrop" onClick={() => setPostOpen(false)} />
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="What would you like to post?">
+            <div className="sheet-handle" />
+            <div className="sheet-title">What brings you here?</div>
+
+            <Link href="/looking" className="sheet-opt" onClick={() => setPostOpen(false)}>
+              <span className="sheet-opt-icon" style={{ background: 'rgba(140,29,64,0.08)' }}>🔎</span>
+              <span>
+                <span className="sheet-opt-title" style={{ display: 'block' }}>I need a place</span>
+                <span className="sheet-opt-sub" style={{ display: 'block' }}>
+                  Tell us what you want and get matched
+                </span>
+              </span>
+              <span className="sheet-opt-arrow" aria-hidden="true">›</span>
+            </Link>
+
+            <Link href="/list-your-place" className="sheet-opt" onClick={() => setPostOpen(false)}>
+              <span className="sheet-opt-icon" style={{ background: 'rgba(255,198,39,0.22)' }}>🔑</span>
+              <span>
+                <span className="sheet-opt-title" style={{ display: 'block' }}>I have a place to rent</span>
+                <span className="sheet-opt-sub" style={{ display: 'block' }}>
+                  List a room, a whole home, or a sublease
+                </span>
+              </span>
+              <span className="sheet-opt-arrow" aria-hidden="true">›</span>
+            </Link>
+
+            {/* Already a host: the sheet is also the quickest way back in. */}
+            {(user?.role === 'landlord' || user?.role === 'admin') && (
+              <a href="/landlord/dashboard" className="sheet-opt" onClick={() => setPostOpen(false)}>
+                <span className="sheet-opt-icon" style={{ background: 'var(--hh-bg-alt)' }}>⊞</span>
+                <span>
+                  <span className="sheet-opt-title" style={{ display: 'block' }}>My listings</span>
+                  <span className="sheet-opt-sub" style={{ display: 'block' }}>
+                    Leads, tenants and rent in the host portal
+                  </span>
+                </span>
+                <span className="sheet-opt-arrow" aria-hidden="true">›</span>
+              </a>
+            )}
+
+            <button className="sheet-cancel" onClick={() => setPostOpen(false)}>Cancel</button>
+          </div>
+        </>
+      )}
     </>
   )
 }
