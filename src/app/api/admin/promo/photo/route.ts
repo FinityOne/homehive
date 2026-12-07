@@ -48,7 +48,22 @@ export async function GET(req: NextRequest) {
   if (!isAllowedPhotoUrl(raw, allowlist))
     return new Response('Host not allowed', { status: 400 })
 
-  const upstream = await fetch(raw, { cache: 'no-store' })
+  // `redirect: 'error'` closes the hole the allowlist would otherwise leave
+  // open: checking the host of the URL we were handed means nothing if the
+  // fetch then follows a 302 from that host to somewhere else, which is the
+  // standard way past an allowlisted server-side fetcher. Both hosts listing
+  // photos live on serve them directly (verified: 200, no redirects), so
+  // refusing redirects outright costs nothing real.
+  //
+  // `raw` rather than a re-serialized URL on purpose: the string validated
+  // above is the exact string fetched, so no parser disagreement can open a
+  // gap between the two.
+  let upstream: Response
+  try {
+    upstream = await fetch(raw, { cache: 'no-store', redirect: 'error' })
+  } catch {
+    return new Response('Upstream error', { status: 502 })
+  }
   if (!upstream.ok || !upstream.body)
     return new Response('Upstream error', { status: 502 })
 
