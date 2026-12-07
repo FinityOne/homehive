@@ -21,6 +21,9 @@ export type IconName =
   // read as one family. Same 24×24 grid and 1.75 stroke as everything above.
   | 'check' | 'checkCircle' | 'clock' | 'mapPin' | 'alert' | 'info' | 'bank'
   | 'signature' | 'mail' | 'phone' | 'heart' | 'sun' | 'moon' | 'coffee'
+  // The social-promo exporter: a picture, because what that page produces is
+  // literally one.
+  | 'image'
 
 const PATHS: Record<IconName, React.ReactNode> = {
   grid: <><rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" /></>,
@@ -75,6 +78,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3 7 7M17 17l1.7 1.7M18.7 5.3 17 7M7 17l-1.7 1.7" /></>,
   moon: <><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" /></>,
   coffee: <><path d="M4 7.5h12v6a4.5 4.5 0 0 1-9 0Z" transform="translate(0 1)" /><path d="M16 9.5h1.75a2.25 2.25 0 0 1 0 4.5H16" /><path d="M4.5 20.5h12" /></>,
+  image: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><circle cx="9" cy="10" r="1.75" /><path d="m4.5 17.5 4.75-4.75 3.25 3.25 2.75-2.5 4.25 4" /></>,
 }
 
 export default function Icon({
