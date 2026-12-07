@@ -30,12 +30,15 @@ const supabaseAdmin = createClient(
 )
 
 /** Categories a link may unsubscribe from. Transactional mail is not on this list and never will be. */
-const ALLOWED = new Set(['landlord_activation', 'lead_followup', 'maintenance_digest'])
+const ALLOWED = new Set([
+  'landlord_activation', 'lead_followup', 'maintenance_digest', 'landlord_share_kit',
+])
 
 const LABELS: Record<string, string> = {
   landlord_activation: 'emails about getting your property listed',
   lead_followup: 'reminders about homes you asked about',
   maintenance_digest: 'the weekly summary of your maintenance list',
+  landlord_share_kit: 'share kits with links and copy for your listings',
 }
 
 type Outcome = 'done' | 'invalid' | 'error'

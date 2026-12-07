@@ -153,6 +153,13 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
         // Facebook groups. It sits next to the dashboard that measures them,
         // because the links it writes are what that dashboard counts.
         { href: '/admin/promo',     label: 'Social Promo', icon: 'image', short: 'Promo' },
+        // The rest of the doing, in the order it happens: mint a tracked
+        // destination, print the thing that carries it, then get the landlords
+        // distributing their own listings. All three feed the same dashboard
+        // above, which is why they are here rather than in a group of their own.
+        { href: '/admin/growth/links',     label: 'Links & QR',      icon: 'link',    short: 'Links' },
+        { href: '/admin/growth/materials', label: 'Print Materials', icon: 'printer', short: 'Print' },
+        { href: '/admin/growth/landlords', label: 'Landlord Reach',  icon: 'send',    short: 'Reach' },
         { href: '/admin/visitors',  label: 'Visitors',  icon: 'eye' },
       ],
     },
