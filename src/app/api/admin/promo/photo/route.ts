@@ -10,29 +10,22 @@
 //
 // The host allowlist is the point: an open fetch proxy behind an admin cookie
 // is still an open fetch proxy — it would let a crafted URL make the server
-// fetch anything it can reach, including internal addresses. Only the two
-// hosts the image pipeline actually writes are permitted, and only https.
+// fetch anything it can reach, including internal addresses. Only the hosts
+// the image pipeline actually writes are permitted, and only https. That list
+// lives in src/lib/promoPoster.ts, where `verify:promo` can assert it covers
+// the hosts real listings use — photos are split across Supabase storage and
+// a Cloudflare R2 bucket, and a host missing from it fails silently as a
+// "no photo" card rather than as an error.
 
 import { createClient } from '@supabase/supabase-js'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
+import { isAllowedPhotoUrl, photoHostAllowlist } from '@/lib/promoPoster'
 import type { NextRequest } from 'next/server'
 
 const admin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 )
-
-/** Hosts listing photos are actually served from — see next.config.ts. */
-function allowedHost(host: string): boolean {
-  if (host === 'images.unsplash.com') return true
-  // Any Supabase storage host for this project (and only this project).
-  try {
-    const own = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).host
-    return host === own
-  } catch {
-    return false
-  }
-}
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif']
 
@@ -48,16 +41,14 @@ export async function GET(req: NextRequest) {
   const raw = req.nextUrl.searchParams.get('url')
   if (!raw) return new Response('Missing url', { status: 400 })
 
-  let target: URL
-  try {
-    target = new URL(raw)
-  } catch {
-    return new Response('Bad url', { status: 400 })
-  }
-  if (target.protocol !== 'https:' || !allowedHost(target.host))
+  const allowlist = photoHostAllowlist({
+    supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    extraHosts: process.env.PROMO_PHOTO_HOSTS,
+  })
+  if (!isAllowedPhotoUrl(raw, allowlist))
     return new Response('Host not allowed', { status: 400 })
 
-  const upstream = await fetch(target.toString(), { cache: 'no-store' })
+  const upstream = await fetch(raw, { cache: 'no-store' })
   if (!upstream.ok || !upstream.body)
     return new Response('Upstream error', { status: 502 })
 

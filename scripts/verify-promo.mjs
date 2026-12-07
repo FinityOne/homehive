@@ -25,7 +25,7 @@ const {
   buildPoster, buildCaption, rankPromoListings, milesOf, formatMiles,
   listingUrl, browseUrl, promoCampaign, promoToday, promoWeekday, prettyDate,
   trimTitle, posterFilename, rngFrom, GREETINGS, POSTER_THEMES, POSTER_SIZES,
-  DAY_NAMES, PROMO_HASHTAGS,
+  DAY_NAMES, PROMO_HASHTAGS, photoHostAllowlist, isAllowedPhotoUrl, DEFAULT_PHOTO_HOSTS,
 } = await import('../src/lib/promoPoster.ts')
 
 const pass = []
@@ -343,6 +343,40 @@ check('the browse link is tagged too',
   const cap = buildCaption(poster([]), { listings: [], siteUrl: SITE, today: TODAY })
   checkThat('an empty selection still produces a postable caption',
     cap.text.includes('homehive.live') && cap.length > 60)
+}
+
+// ── THE PHOTO PROXY REACHES THE PHOTOS THAT EXIST ─────────────────────────────
+// A host missing from the allowlist does not throw. The proxy refuses it, the
+// image never loads, and the card draws "no photo" over a listing with twenty
+// photographs — which is exactly what happened to the best-ranked listing on
+// the platform, whose photos are all on Cloudflare R2 rather than Supabase.
+
+{
+  const allow = photoHostAllowlist({ supabaseUrl: 'https://qllfaqkfjaedrqqqtqlm.supabase.co' })
+
+  checkThat('a Supabase storage photo is fetchable', isAllowedPhotoUrl(
+    'https://qllfaqkfjaedrqqqtqlm.supabase.co/storage/v1/object/public/property-images/a.jpg', allow))
+  checkThat('an R2 photo is fetchable — most listing photos are there', isAllowedPhotoUrl(
+    'https://pub-b618eaa9a61944b2914b207473180569.r2.dev/listing/a.jpg', allow))
+  checkThat('an Unsplash photo is fetchable', isAllowedPhotoUrl(
+    'https://images.unsplash.com/photo-123', allow))
+
+  // The proxy runs server side behind an admin cookie, so "refuse by default"
+  // is what keeps it from being an open fetch proxy into the private network.
+  checkThat('an arbitrary host is refused', !isAllowedPhotoUrl('https://evil.example.com/a.jpg', allow))
+  checkThat('plain http is refused', !isAllowedPhotoUrl(
+    'http://qllfaqkfjaedrqqqtqlm.supabase.co/a.jpg', allow))
+  checkThat('localhost is refused', !isAllowedPhotoUrl('https://localhost/a.jpg', allow))
+  checkThat('the metadata address is refused', !isAllowedPhotoUrl('https://169.254.169.254/latest/meta-data/', allow))
+  checkThat('a host that merely ends with an allowed one is refused',
+    !isAllowedPhotoUrl('https://evil-r2.dev.attacker.com/a.jpg', allow))
+  checkThat('garbage is refused', !isAllowedPhotoUrl('not a url', allow))
+
+  checkThat('a new host can be added by env without a deploy', isAllowedPhotoUrl(
+    'https://cdn.example.com/a.jpg',
+    photoHostAllowlist({ extraHosts: 'cdn.example.com, other.example.com' })))
+  checkThat('an unparseable supabase url does not break the list',
+    photoHostAllowlist({ supabaseUrl: 'nonsense' }).length === DEFAULT_PHOTO_HOSTS.length)
 }
 
 // ── RANKING PUTS THE POSTABLE ONES FIRST ──────────────────────────────────────

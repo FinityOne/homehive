@@ -546,6 +546,52 @@ export function buildPoster(args: {
   }
 }
 
+// ─── WHERE LISTING PHOTOS LIVE ────────────────────────────────────────────────
+
+/**
+ * Hosts the poster's photo proxy will fetch from.
+ *
+ * This list is load-bearing and it is not obvious. Listing photos are not all
+ * in Supabase storage: a meaningful share sit on a Cloudflare R2 public bucket
+ * (including, when this was written, *every* photo on the single best-ranked
+ * listing on the platform). A host missing here does not error — the proxy
+ * refuses it, the image never loads, and the card draws "no photo" over a
+ * listing with twenty photographs. Quiet, and precisely on the listing you
+ * most wanted to post.
+ *
+ * It stays an allowlist rather than becoming "any https URL" because the proxy
+ * sits behind an admin cookie and fetches server side: an open one would let a
+ * crafted URL make the server fetch anything it can reach, internal addresses
+ * included. `PROMO_PHOTO_HOSTS` (comma-separated) extends it without a code
+ * change when photos move again.
+ */
+export const DEFAULT_PHOTO_HOSTS = [
+  'images.unsplash.com',
+  'pub-b618eaa9a61944b2914b207473180569.r2.dev',
+] as const
+
+export function photoHostAllowlist(env: {
+  supabaseUrl?: string
+  extraHosts?: string
+} = {}): string[] {
+  const hosts = new Set<string>(DEFAULT_PHOTO_HOSTS)
+  if (env.supabaseUrl) {
+    try { hosts.add(new URL(env.supabaseUrl).host) } catch { /* unparseable: just don't add it */ }
+  }
+  for (const h of (env.extraHosts ?? '').split(',')) {
+    const t = h.trim()
+    if (t) hosts.add(t)
+  }
+  return [...hosts]
+}
+
+/** Is `rawUrl` an https URL on an allowed host? Everything else is refused. */
+export function isAllowedPhotoUrl(rawUrl: string, allowlist: string[]): boolean {
+  let u: URL
+  try { u = new URL(rawUrl) } catch { return false }
+  return u.protocol === 'https:' && allowlist.includes(u.host)
+}
+
 // ─── LINKS ────────────────────────────────────────────────────────────────────
 
 /**
