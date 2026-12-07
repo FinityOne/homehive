@@ -29,6 +29,10 @@ export type IconName =
   // The social-promo exporter: a picture, because what that page produces is
   // literally one.
   | 'image'
+  // The three growth surfaces. Each one is the artefact that page produces —
+  // a chain link, a printer, a paper plane — rather than a borrowed glyph,
+  // same 24×24 grid and 1.75 stroke as everything above.
+  | 'link' | 'printer' | 'send'
 
 const PATHS: Record<IconName, React.ReactNode> = {
   grid: <><rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" /></>,
@@ -96,6 +100,10 @@ const PATHS: Record<IconName, React.ReactNode> = {
 
   coffee: <><path d="M4 7.5h12v6a4.5 4.5 0 0 1-9 0Z" transform="translate(0 1)" /><path d="M16 9.5h1.75a2.25 2.25 0 0 1 0 4.5H16" /><path d="M4.5 20.5h12" /></>,
   image: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><circle cx="9" cy="10" r="1.75" /><path d="m4.5 17.5 4.75-4.75 3.25 3.25 2.75-2.5 4.25 4" /></>,
+
+  link: <><path d="M10 13.5a4 4 0 0 0 5.66 0l3-3A4 4 0 0 0 13 4.84l-1.5 1.5" /><path d="M14 10.5a4 4 0 0 0-5.66 0l-3 3A4 4 0 0 0 11 19.16l1.5-1.5" /></>,
+  printer: <><path d="M7 8.5V4.5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v4" /><rect x="3.5" y="8.5" width="17" height="7.5" rx="2" /><path d="M7 13.5h10v6.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5Z" /><path d="M17 11.5h.75" /></>,
+  send: <><path d="M20.5 3.5 10 14" /><path d="M20.5 3.5 14 20.5l-3.5-6.5L4 10.5Z" /></>,
 }
 
 export default function Icon({
