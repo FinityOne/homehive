@@ -47,7 +47,7 @@ const faqSchema = {
       name: 'How much does HomeHive cost for landlords?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: `Landlord plans are a flat monthly price based on how many properties you list: ${formatUsd(PLANS.starter.priceCents)}/month for one property, ${formatUsd(PLANS.growth.priceCents)}/month for up to ${PLANS.growth.propertyLimit}, and ${formatUsd(PLANS.unlimited.priceCents)}/month for unlimited properties. Every plan includes the full platform, and building a property is free until you publish it.`,
+        text: `Listing a property is free. Landlord plans are a flat monthly price based on how many properties you list: ${formatUsd(PLANS.starter.priceCents)}/month for one property, ${formatUsd(PLANS.growth.priceCents)}/month for up to ${PLANS.growth.propertyLimit}, and ${formatUsd(PLANS.unlimited.priceCents)}/month for unlimited properties. Every plan includes the full platform; what a plan buys is the contact details of the students who inquire, plus screening, tours, leases and rent collection.`,
       },
     },
     {
@@ -63,7 +63,7 @@ const faqSchema = {
       name: 'Can landlords use HomeHive for free?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: `Yes, to start. You can create an account and build up to ${FREE_PROPERTY_LIMIT} properties at no cost, including photos, pricing and a preview of the live listing. A paid plan is what publishes those listings to students and opens leads, screening, leases and rent collection.`,
+        text: `Yes. You can post up to ${FREE_PROPERTY_LIMIT} properties at no cost and every one of them goes live to students immediately — there is no review queue and no card required. A free listing collects real inquiries and you are emailed about each one, with the student's name, email and phone masked. A paid plan unlocks those contact details and opens screening, tours, leases and rent collection.`,
       },
     },
     {
@@ -71,7 +71,7 @@ const faqSchema = {
       name: 'How do landlords get started on HomeHive?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'Sign up at homehive.live, build your property for free, then choose a plan to publish it. Listings go live immediately once a plan is active — there is no review queue.',
+        text: 'Write your listing at homehive.live/list-your-place — no account needed to start, and no charge to post it. It goes live to students immediately; there is no review queue. A plan comes later, when you want to reach the students who inquired.',
       },
     },
   ],
@@ -80,7 +80,7 @@ const faqSchema = {
 export const metadata: Metadata = {
   title: `Pricing — Free for ASU Students, Landlord Plans from ${formatUsd(PLANS.starter.priceCents)}/mo`,
   description:
-    `HomeHive is 100% free for ASU students — browse listings, find roommates, sign leases, and pay rent at no cost. Landlords build properties free and pay a flat monthly plan from ${formatUsd(PLANS.starter.priceCents)} to publish them.`,
+    `HomeHive is 100% free for ASU students — browse listings, find roommates, sign leases, and pay rent at no cost. Listing a place is free too; a landlord plan from ${formatUsd(PLANS.starter.priceCents)}/month unlocks the leads a listing collects.`,
   keywords: [
     'free student housing platform ASU',
     'no broker fee housing Tempe',

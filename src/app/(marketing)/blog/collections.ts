@@ -270,16 +270,19 @@ export const TOPICS: Topic[] = [
     title: 'Subleasing your place',
     blurb: 'Graduating, studying abroad, or just leaving Tempe for a semester.',
     intro:
-      'Everything about putting someone else in your room: pricing it against other subleases rather than against your rent, the photos that rent it, the paperwork that protects you, and the fact that your name stays on the lease either way.',
+      'Everything about putting someone else in your room: posting it for free, pricing it against other subleases rather than against your rent, the photos that rent it, the paperwork that protects you, and the fact that your name stays on the lease either way.',
     color: '#0e7490',
     audience: 'lister',
     keywords: [
       'sublease ASU apartment',
       'how to sublease Tempe',
+      'free sublease listing ASU',
       'ASU sublease agreement',
       'find a subletter ASU',
     ],
     articles: [
+      'free-sublease-listing-asu-students',
+      'list-your-place-free-near-asu',
       'sublease-asu-apartment-72-hours',
       'asu-sublease-pricing-guide',
       'asu-sublease-photos-that-rent',
@@ -299,16 +302,18 @@ export const TOPICS: Topic[] = [
     title: 'Listing & managing student rentals',
     blurb: 'For agents, landlords and owners near ASU.',
     intro:
-      'The ASU student rental market from the other side: why per-room pricing is the whole game, the 2027 leasing calendar, screening students without screening out the entire market, and surviving the August turnover week.',
+      'The ASU student rental market from the other side: listing free and what a plan adds, why per-room pricing is the whole game, the 2027 leasing calendar, screening students without screening out the entire market, and surviving the August turnover week.',
     color: '#1d4ed8',
     audience: 'agent',
     keywords: [
       'list student rental ASU',
+      'list a rental for free near ASU',
       'rent by the room ASU',
       'student tenant screening',
       'ASU student rental market report',
     ],
     articles: [
+      'free-rental-listing-asu-landlords',
       'number-one-platform-asu-agents',
       'asu-student-rental-market-report-december-2026',
       'why-agents-list-near-asu',

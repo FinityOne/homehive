@@ -217,15 +217,18 @@ function monthChips(count = 12): { value: string; label: string }[] {
 // ── THE PUBLISH SCREEN ───────────────────────────────────────────────────────
 
 /**
- * Where the form ends: the draft is saved, nothing is live, and here is what
- * publishing costs.
+ * Where the form ends: the draft is saved, and one free step puts it live.
  *
- * The order of this screen is the whole argument. "Saved — not live yet" comes
- * first, because it is the fact they most need and the one they are least
- * expecting. The plans come second, with Starter preselected, because one
- * property is what almost everybody arriving here has. The account comes last,
- * as a single button, because by this point they have written nine screens of
- * listing and an email-plus-code is the smallest remaining ask.
+ * The order of this screen used to be plan-then-account, because a plan was
+ * what published a listing. Since Dec 2026 it is not — publishing is free and
+ * the plan buys the leads — so the account comes FIRST and alone: it is the
+ * only thing standing between what they just wrote and students seeing it.
+ *
+ * The plans stay on the screen, below, as the honest answer to "and then what
+ * costs money". Starter is preselected because one property is what almost
+ * everybody arriving here has, and the choice is still recorded as a
+ * preference so the funnel can be read later — it just no longer gates
+ * anything.
  *
  * Nothing on this screen charges a card. The button hands off to the existing
  * signup flow with the draft token in `next=`, and Stripe is reached from
@@ -259,10 +262,10 @@ function PublishScreen({ saved, email, onRestart }: {
     <div className="lyp-done">
       <div className="lyp-done-head">
         <div className="lyp-done-tick" aria-hidden="true">✓</div>
-        <h1 className="lyp-done-h1">Saved. <em>Not live yet.</em></h1>
+        <h1 className="lyp-done-h1">Saved. <em>One free step from live.</em></h1>
         <p className="lyp-done-sub">
-          We have your listing written down and nobody can see it. Students only see it once
-          you have an account and a plan — two steps, both below.
+          We have your listing written down and nobody can see it yet. Make your account and it
+          publishes to students straight away — free, no card, no review queue.
         </p>
       </div>
 
@@ -279,10 +282,30 @@ function PublishScreen({ saved, email, onRestart }: {
       </div>
 
       <section className="lyp-group">
-        <h2 className="lyp-group-h">Step 1 — pick a plan</h2>
+        <h2 className="lyp-group-h">Step 1 — make your account, and it goes live</h2>
         <p className="lyp-group-note">
-          One number decides it: how many properties you want live. Every plan is the whole
-          product — screening, leases, rent collection, tours. Cancel any time.
+          Email and a 6-digit code. No password to invent, no card. Your draft comes with you
+          and publishes to students as soon as the account exists.
+        </p>
+        <div className="lyp-cta-row">
+          <a href={signupHref} className="lyp-btn is-primary">
+            Create account &amp; publish — free &rarr;
+          </a>
+          <a href={loginHref} className="lyp-btn is-ghost">I already have an account</a>
+        </div>
+        <p className="lyp-fine">
+          Photos, the exact address and the description are all editable afterwards — the draft
+          is a starting point, not a commitment. You can keep up to three places listed for free.
+        </p>
+      </section>
+
+      <section className="lyp-group">
+        <h2 className="lyp-group-h">Later — when a student inquires</h2>
+        <p className="lyp-group-note">
+          Your free listing collects real inquiries and we email you about every one, with the
+          student&rsquo;s name, email and phone masked. A plan unlocks those details and the rest of
+          the portal — screening, tours, leases, rent collection. Priced by how many properties
+          you list, nothing else. Cancel any time.
         </p>
 
         <div className="lyp-plans">
@@ -302,7 +325,7 @@ function PublishScreen({ saved, email, onRestart }: {
                 </div>
                 <div className="lyp-plan-price">{formatMonthly(def.priceCents)}</div>
                 <div className="lyp-plan-limit">
-                  {formatPropertyLimit(def.propertyLimit)} propert{def.propertyLimit === 1 ? 'y' : 'ies'} live
+                  {formatPropertyLimit(def.propertyLimit)} propert{def.propertyLimit === 1 ? 'y' : 'ies'} unlocked
                 </div>
                 <div className="lyp-plan-audience">{def.audience}</div>
                 <span className="lyp-plan-tick" aria-hidden="true">✓</span>
@@ -310,25 +333,10 @@ function PublishScreen({ saved, email, onRestart }: {
             )
           })}
         </div>
-      </section>
 
-      <section className="lyp-group">
-        <h2 className="lyp-group-h">Step 2 — make your account</h2>
-        <p className="lyp-group-note">
-          Email and a 6-digit code. No password to invent. Your draft comes with you, and the
-          card is only asked for after the account exists — so you can stop at the account and
-          still have everything you wrote.
-        </p>
-        <div className="lyp-cta-row">
-          <a href={signupHref} className="lyp-btn is-primary">
-            Create account &amp; publish {PLANS[plan].name} →
-          </a>
-          <a href={loginHref} className="lyp-btn is-ghost">I already have an account</a>
-        </div>
         <p className="lyp-fine">
-          Nothing is published until your plan starts. Photos, the exact address and the
-          description are all editable afterwards — the draft is a starting point, not a
-          commitment.
+          Nothing here charges a card. {PLANS[plan].name} is the one your place fits today; you
+          start it from your dashboard whenever the first inquiry is worth answering.
         </p>
       </section>
 

@@ -13,10 +13,14 @@ import { PLANS, isPlanTier } from '@/lib/landlordPlans'
  * get out of the way — so it shows one line of reassurance, claims, and
  * forwards:
  *
- *   no plan yet → /landlord/subscribe, with the tier they picked preselected.
- *                 The listing exists by then, which changes the ask from "buy
- *                 something" to "publish what you already wrote".
- *   paying      → straight to the listing, which is already live.
+ *   Either way → straight to the listing, which is live the moment it is
+ *                 claimed. An unpaid landlord used to be redirected to
+ *                 /landlord/subscribe from here, because their listing was
+ *                 invisible until they paid; since Dec 2026 it is not, and
+ *                 bouncing someone to a checkout page to publish something
+ *                 already published is the one thing this screen must not do.
+ *                 The listing page itself says "live — leads locked" and sells
+ *                 the plan with the listing in view.
  *
  * Claiming is idempotent server-side (the token is the key, `status` is the
  * latch), which matters because this page is reached by a redirect a browser
@@ -62,18 +66,12 @@ function ClaimInner() {
           return
         }
 
-        // The listing exists. Where they go now depends on whether anyone can
-        // see it: sending a landlord without a plan to their own listing page
-        // would show them a finished listing and never mention that students
-        // cannot find it.
-        if (data.canPublish) {
-          router.replace(`/landlord/listings/${data.slug}?claimed=1`)
-        } else {
-          setNeedsPlan(true)
-          const tier = isPlanTier(data.intendedPlan) ? data.intendedPlan
-            : isPlanTier(planParam) ? planParam : null
-          router.replace(`/landlord/subscribe${tier ? `?plan=${tier}` : ''}`)
-        }
+        // The listing exists and it is published, plan or no plan, so both
+        // cases end at the listing. `needsPlan` only changes what this screen
+        // says on the way: an unpaid landlord is told their place is live and
+        // that the inquiries are what a plan opens.
+        if (!data.canPublish) setNeedsPlan(true)
+        router.replace(`/landlord/listings/${data.slug}?claimed=1`)
       } catch {
         if (!cancelled) setError('We could not reach the server. Try reloading this page.')
       }
@@ -111,11 +109,11 @@ function ClaimInner() {
         <>
           <div style={{ fontSize: 40, marginBottom: 14 }}>✅</div>
           <h1 style={{ fontSize: 22, fontWeight: 800, color: '#1a1a1a', margin: 0 }}>
-            Your listing is saved to your account
+            Your listing is live
           </h1>
           <p style={{ fontSize: 14, color: '#6b6b6b', lineHeight: 1.65, margin: '10px 0 0' }}>
-            One step left — starting {planName ? `${planName} ` : 'a plan '}puts it in front of students.
-            Taking you there now…
+            Students can find it now — posting it cost nothing. {planName ? `${planName} ` : 'A plan '}
+            is what unlocks the ones who inquire. Opening your listing…
           </p>
         </>
       ) : (

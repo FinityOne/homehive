@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { getProperties, type Property } from '@/lib/properties'
 import { PLANS, formatMonthly } from '@/lib/landlordPlans'
+import { FREE_PROPERTY_LIMIT } from '@/lib/landlordAccess'
 import {
   viewersRightNow,
   nextVisitTick,
@@ -424,6 +425,72 @@ const LIST_SHORTCUTS = [
   { kind: 'whole_place',      label: 'Rent the whole place' },
 ]
 
+// ─── "FREE TO POST" BAND ──────────────────────────────────────────────────────
+// Since 8 Dec 2026 a listing is public the moment it is saved, whether or not
+// its owner pays. That removed the biggest objection this page carried — "and
+// then I find out it costs money" — and nothing on the public site said so, so
+// it is said here, in the band directly above the listing CTA, before anybody
+// has opened the form.
+//
+// The three facts are checkable ones, and the line under them is the honest
+// limit: a free listing collects real inquiries, and the owner is emailed about
+// every one with the student's name, email and phone masked. Leaving that out
+// would make this band a bait they discover in the first email.
+const FREE_FACTS = [
+  {
+    k: 'Live the moment you post it',
+    v: 'No review queue and no waiting room. Students can find it, save it and inquire on it straight away.',
+  },
+  {
+    k: `Up to ${FREE_PROPERTY_LIMIT} places, still free`,
+    v: 'A spare room, a spring sublease and a whole house all count the same. No card on file to keep them up.',
+  },
+  {
+    k: 'No account to write it',
+    v: 'Start the listing as a guest and finish it in one sitting. You only make an account to claim what you wrote.',
+  },
+]
+
+function FreeToPostBand() {
+  return (
+    <section className="free-band" id="free-to-post">
+      <div className="free-band-head">
+        <div className="free-band-eyebrow">New &middot; Free listings</div>
+        <h2 className="free-band-title">
+          Posting your place near ASU<br /><em>is free.</em>
+        </h2>
+        <p className="free-band-sub">
+          Students subleasing a semester and landlords with a house down the street put
+          a listing up the same way, for the same price: nothing. Your place is live to
+          every student browsing HomeHive from the second you post it.
+        </p>
+      </div>
+
+      <div className="free-band-facts">
+        {FREE_FACTS.map(f => (
+          <div className="free-fact" key={f.k}>
+            <div className="free-fact-k">{f.k}</div>
+            <p className="free-fact-v">{f.v}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="free-band-foot">
+        <p className="free-band-fine">
+          <strong>What costs money is answering back.</strong> A free listing collects
+          real inquiries and we email you about every one — we just mask the student&rsquo;s
+          name, email and phone until a plan is active, from {formatMonthly(PLANS.starter.priceCents)},
+          which also opens screening, tours, leases and online rent.
+        </p>
+        <span className="free-band-links">
+          <Link href="/blog/list-your-place-free-near-asu" className="free-band-link">Why it is free &rarr;</Link>
+          <Link href="/pricing" className="free-band-link">What a plan adds &rarr;</Link>
+        </span>
+      </div>
+    </section>
+  )
+}
+
 function ListYourPlaceCta() {
   return (
     <div className="list-cta">
@@ -434,8 +501,8 @@ function ListYourPlaceCta() {
         </div>
         <div className="list-cta-sub">
           Subleasing a semester, handing off a lease, or renting out one room — no account
-          needed to write it, and nothing goes live until you say so.
-          Plans from {formatMonthly(PLANS.starter.priceCents)} when you publish.
+          needed to write it, nothing goes live until you say so, and posting it costs
+          nothing at all.
         </div>
         <div className="list-cta-chips">
           {LIST_SHORTCUTS.map(c => (
@@ -765,6 +832,28 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
         .need-btn:hover { background: var(--hh-hive-800); color: #fff; transform: translateY(-1px); }
         .need-note { font-size: var(--hh-sz-small); color: var(--hh-ink-500); }
 
+        /* ── "FREE TO POST" BAND ──
+           Cream like the "tell us what you need" band rather than the dark
+           surface of the band below it: this is the first half of one pitch and
+           the list-your-place CTA is the second, so the pair reads
+           light-then-dark and the dark one keeps the only button. Gold appears here as the rule above the band and inside
+           the eyebrow, never as text on the cream — it is 1.6:1 there. */
+        .free-band { background: var(--hh-hive-100); border: 1px solid var(--hh-honey-200); border-top: 3px solid var(--hh-accent); border-radius: 24px; padding: 42px 46px 34px; margin-bottom: 20px; }
+        .free-band-eyebrow { display: inline-block; font-size: var(--hh-sz-eyebrow); font-weight: var(--hh-wt-eyebrow); letter-spacing: var(--hh-ls-eyebrow); text-transform: uppercase; color: var(--hh-accent-strong); margin-bottom: 12px; }
+        .free-band-title { font-family: var(--hh-font-display); font-size: clamp(28px, 3.4vw, 40px); font-weight: 300; line-height: 1.12; letter-spacing: -0.03em; color: var(--hh-hive-800); margin-bottom: 14px; }
+        .free-band-title em { font-style: italic; }
+        .free-band-sub { font-size: 14.5px; line-height: 1.65; color: var(--hh-ink-700); max-width: 62ch; }
+        .free-band-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 26px; }
+        .free-fact { background: rgba(255,255,255,0.78); border: 1px solid var(--hh-border-faint); border-radius: 14px; padding: 18px 20px; }
+        .free-fact-k { font-size: 14.5px; font-weight: 650; color: var(--hh-hive-800); margin-bottom: 6px; line-height: 1.3; }
+        .free-fact-v { font-size: 13.5px; line-height: 1.6; color: var(--hh-ink-700); }
+        .free-band-foot { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--hh-honey-200); }
+        .free-band-fine { font-size: 13px; line-height: 1.65; color: var(--hh-ink-500); max-width: 72ch; }
+        .free-band-fine strong { color: var(--hh-ink-700); font-weight: 650; }
+        .free-band-links { display: flex; gap: 18px; flex-wrap: wrap; }
+        .free-band-link { font-size: 13.5px; font-weight: 600; color: var(--hh-hive-800); text-decoration: none; white-space: nowrap; border-bottom: 1px solid var(--hh-honey-200); transition: border-color 0.15s; }
+        .free-band-link:hover { border-color: var(--hh-hive-800); }
+
         /* ── SHIMMER ── */
         @keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
 
@@ -800,6 +889,8 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           /* The button stops being a column of its own and becomes the band's
              last line, full width — a 300px-wide target under the thumb. */
           .need-band { grid-template-columns: 1fr; gap: 26px; padding: 32px 26px; }
+          .free-band { padding: 34px 28px 28px; }
+          .free-band-facts { grid-template-columns: 1fr; }
           .need-action { align-items: stretch; }
           .need-btn { text-align: center; }
           .need-note { text-align: center; }
@@ -839,6 +930,8 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           .trust-section { padding: 28px 24px; }
           /* This was a space-between row at every width, so on a phone the
              pitch and the full-width button fought over the same line. */
+          .free-band { padding: 28px 22px 24px; }
+          .free-band-title { font-size: 26px; }
           .list-cta { padding: 28px 24px; flex-direction: column; align-items: stretch; gap: 20px; }
           .list-cta-title { font-size: 24px; }
           .list-cta-btn { width: 100%; text-align: center; }
@@ -940,6 +1033,7 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
               <div style={{ fontSize: '14px', color: 'var(--hh-text-muted)' }}>Check back soon — new homes are added regularly.</div>
             </div>
             <TellUsBand />
+            <FreeToPostBand />
             <ListYourPlaceCta />
           </>
         ) : (
@@ -959,6 +1053,8 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
             <TellUsBand />
 
             <TrustSection />
+
+            <FreeToPostBand />
 
             <ListYourPlaceCta />
           </>

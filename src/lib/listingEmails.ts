@@ -4,18 +4,20 @@
  * There are two versions of this news and sending the wrong one is a lie the
  * landlord will catch within a minute:
  *
- *   • `live`       — approved AND their plan is paid, so students can see it.
- *   • `needs_plan` — approved, but nothing is published until they subscribe.
+ *   • `live`       — approved and paid: students see it and the leads are theirs.
+ *   • `needs_plan` — approved and equally visible, but the inquiries it earns
+ *                    arrive with the student's contact details masked.
  *
- * The old copy only had the first version and said "now visible to students"
- * unconditionally. Under the paywall that is false for anyone without a plan,
- * and a landlord who gets that email, clicks through, and finds their listing
- * hidden has been told something untrue by us on day one.
+ * Both versions say the listing is live, because since Dec 2026 both are. The
+ * only difference is what happens when a student answers it, and that is the
+ * sentence the `needs_plan` version is built around — telling an unpaid
+ * landlord their listing is hidden would now be the untrue email, the opposite
+ * of the mistake this split originally fixed.
  *
- * The `needs_plan` version is also the single best conversion moment on the
- * platform — the landlord has already done the work of writing the listing, so
- * the ask is "publish what you already built", not "buy something". It carries
- * the real demand numbers because at that moment they are the argument.
+ * `needs_plan` is still the best conversion moment on the platform: the work is
+ * done and the listing is already collecting demand, so the ask is "read the
+ * inquiry you already have", not "buy something". It carries the real demand
+ * numbers because at that moment they are the argument.
  */
 import { Resend } from 'resend'
 import { getSiteUrl } from '@/lib/siteUrl'
@@ -92,20 +94,21 @@ export function renderListingLiveEmail(opts: ListingLiveEmailOpts): { subject: s
     }
   }
 
-  // needs_plan
+  // needs_plan — live, but the leads it collects arrive masked.
   const starter = PLANS.starter
   return {
-    subject: `"${opts.propertyName}" is approved — one step from going live`,
+    subject: `"${opts.propertyName}" is live on HomeHive 🎉`,
     html: emailShell({
-      banner: 'Approved — ready to publish',
+      banner: 'Live — leads locked',
       bannerSubject: opts.propertyName,
       tone: 'action',
       body: `
-    <p style="font-size:16px;font-weight:700;color:#1a1a1a;margin:0 0 12px;">Your listing is approved. It is not published yet.</p>
+    <p style="font-size:16px;font-weight:700;color:#1a1a1a;margin:0 0 12px;">Your listing is live. Posting it cost nothing.</p>
     <p style="font-size:14px;color:#4a4a4a;line-height:1.7;margin:0 0 20px;">
-      <strong>${name}</strong> has cleared review and is ready to go out to students.
-      Publishing it needs an active plan — from ${esc(formatMonthly(starter.priceCents))} — and
-      it goes live the moment you have one. Nothing else is left to do.
+      <strong>${name}</strong> is published and students browsing HomeHive can find it,
+      save it and inquire on it right now. We will email you every time one does.
+      Until a plan is active — from ${esc(formatMonthly(starter.priceCents))} — those emails
+      arrive with the student's name, email and phone masked.
     </p>
     ${stats ? demandBlock(stats) : ''}
     <p style="font-size:13.5px;color:#4a4a4a;line-height:1.7;margin:0 0 8px;">
@@ -114,16 +117,16 @@ export function renderListingLiveEmail(opts: ListingLiveEmailOpts): { subject: s
       with the whole metro — it reaches the students who can actually sign.
     </p>
     <div style="background:#faf9f6;border:1px solid #e8e4db;border-radius:10px;padding:16px 20px;margin:20px 0 22px;">
-      <div style="font-size:12px;font-weight:700;color:#9b9b9b;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:11px;">What your plan covers</div>
+      <div style="font-size:12px;font-weight:700;color:#9b9b9b;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:11px;">What a plan unlocks</div>
       ${emailChecklist([
-        'Your listing live to every student browsing HomeHive',
-        'Unlimited inquiries — no per-lead charges, ever',
+        'Every inquiry in full — name, email and phone, no per-lead charges',
         'Tenant screening, background and reference checks',
         'Tours, leases, e-signature and online rent collection',
+        'Up to five properties on one account as you grow',
       ])}
     </div>
-    <div style="margin-bottom:10px;">${emailButton({ label: 'Publish my listing', url: `${site}/landlord/subscribe` })}</div>
-    <div>${emailButton({ label: 'Review my listing first', url: portalUrl, secondary: true })}</div>
+    <div style="margin-bottom:10px;">${emailButton({ label: 'Unlock my inquiries', url: `${site}/landlord/subscribe` })}</div>
+    <div>${emailButton({ label: 'See my live listing', url: publicUrl, secondary: true })}</div>
     <p style="margin:18px 0 0;font-size:12.5px;color:#9b9b9b;line-height:1.6;">
       Month to month, cancel any time. Students never pay to use HomeHive.
     </p>`,

@@ -328,27 +328,31 @@ export default function PricingPage() {
         {/* ── LANDLORD ── */}
         {tab === 'landlord' && (
           <>
-            {/* FREE TO START — the step before the ladder.
+            {/* FREE TO LIST — the step before the ladder.
                 The page used to open on a price, which asks a landlord to
                 decide before they have seen anything. The first thing it says
-                now is that setting up costs nothing: you pay to publish. */}
+                now is that listing costs nothing. Publishing stopped being the
+                paid step in Dec 2026; reaching the students who answer it is
+                the paid step, and this block has to say which is which or the
+                $0 reads as a trick. */}
             <div className="free-start">
               <div className="free-start-main">
-                <div className="free-start-eyebrow">Free to start</div>
+                <div className="free-start-eyebrow">Free to list</div>
                 <div className="free-start-title">
-                  Build your listing first. <em>Pay when you publish.</em>
+                  Listing is free. <em>Pay to answer the student.</em>
                 </div>
                 <p className="free-start-body">
-                  Create an account and set up to {FREE_PROPERTY_LIMIT} properties at no cost — photos,
-                  rent, availability, house rules, and a preview of exactly what students
-                  will see. A plan is what takes them live and opens the rest of the
-                  portal: leads, screening, tours, leases and rent collection.
+                  Post up to {FREE_PROPERTY_LIMIT} properties at no cost and every one goes live to students
+                  immediately — no review queue, no card. A free listing collects real
+                  inquiries and we email you about each one with the student&rsquo;s name, email
+                  and phone masked. A plan unlocks those details and the rest of the portal:
+                  screening, tours, leases and rent collection.
                 </p>
               </div>
               <div className="free-start-price">
-                <div className="free-start-price-label">Set-up</div>
+                <div className="free-start-price-label">To list</div>
                 <div className="free-start-price-num">$0</div>
-                <div className="free-start-price-sub">No card required</div>
+                <div className="free-start-price-sub">Live the same day</div>
               </div>
             </div>
 
@@ -375,7 +379,7 @@ export default function PricingPage() {
             </div>
 
             <p className="tier-foot">
-              Your listings publish the moment a plan is active — there is no review queue.
+              Your listings are already published — a plan unlocks the people answering them.
               Move up a tier whenever you need another door and Stripe prorates the difference.
               Cancel any time: no contract, no setup fee, and no commission when you fill a room.
             </p>
