@@ -29,6 +29,10 @@
       "schedule": "0 18 * * *"
     },
     {
+      "path": "/api/cron/housing-request-followups",
+      "schedule": "30 18 * * *"
+    },
+    {
       "path": "/api/cron/renewal-windows",
       "schedule": "0 16 * * 1"
     },
