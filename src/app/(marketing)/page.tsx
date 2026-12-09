@@ -18,7 +18,7 @@ const STARTER_PRICE = formatUsd(PLANS.starter.priceCents)
 export const metadata: Metadata = {
   title: 'HomeHive — #1 Off-Campus Housing for ASU Students in Tempe, AZ',
   description:
-    "Find off-campus housing near Arizona State University — verified apartments, subleases, and lease transfers in Tempe. ASU-proximity filtering, no broker fees, free for students.",
+    "Find off-campus housing near Arizona State University — verified apartments, subleases, and lease transfers in Tempe. ASU-proximity filtering, no broker fees, free for students. Got a place? Posting it is free too.",
   openGraph: {
     title: 'HomeHive — #1 Off-Campus Housing for ASU Students in Tempe, AZ',
     description:
@@ -43,8 +43,9 @@ export const metadata: Metadata = {
 // marked Rented months later and the schema kept advertising it to Google at its
 // old price, so everything listing-shaped is now generated from the same rows
 // the page renders. `getHomeCardsServer({ marketingOnly: true })` has already
-// restricted these to Live, promotable, paid listings — if a listing is in this
-// array it is safe to publish.
+// restricted these to Live, promotable listings — if a listing is in this array
+// it is safe to publish. It does NOT ask whether the owner pays: since Dec 2026
+// a listing is public for free and the plan gates only its leads.
 
 /** How many listings to put in the structured data. */
 const SCHEMA_LISTING_LIMIT = 6
@@ -190,7 +191,7 @@ const STATIC_NAV_JSON_LD = [
     '@type': 'SiteNavigationElement',
     '@id': `${SITE_URL}/pricing`,
     name: 'Pricing',
-    description: `100% free for ASU students — browse listings, find roommates, sign leases, and pay rent at no cost. Landlords pay a flat monthly plan starting at ${STARTER_PRICE}.`,
+    description: `100% free for ASU students — browse listings, find roommates, sign leases, and pay rent at no cost. Posting a place is free as well; a landlord plan from ${STARTER_PRICE}/month unlocks the leads a listing collects.`,
     url: `${SITE_URL}/pricing`,
   },
 ]
@@ -283,7 +284,23 @@ const faqJsonLd = {
       name: 'Is HomeHive free for ASU students?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: `Yes — HomeHive is completely free for students, now and always. There are no broker fees, no application fees, and no hidden charges. Landlords pay a flat monthly plan starting at ${STARTER_PRICE}.`,
+        text: `Yes — HomeHive is completely free for students, now and always. There are no broker fees, no application fees, and no hidden charges. Posting a place is free too: landlords and subleasing students list at no cost, and a plan from ${STARTER_PRICE}/month is what unlocks the contact details of the students who inquire.`,
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'Is it free to list a place on HomeHive?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: `Yes. Posting a room, a sublease, a lease takeover or a whole house near ASU is free, and the listing goes live to students the moment you post it — there is no review queue and no card required. You can keep up to three places on a free account. A plan from ${STARTER_PRICE}/month unlocks the contact details of students who inquire, along with screening, tours, leases and online rent collection.`,
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'Can ASU students post their own sublease on HomeHive?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'Yes. A student subleasing a semester, handing off a lease, or renting out one room posts the same way a landlord does, for free and with no account needed to write the listing. It is live to other ASU students searching Tempe as soon as it is posted.',
       },
     },
     {
@@ -308,7 +325,8 @@ const faqJsonLd = {
 export default async function HomePage() {
   // Fetch listings on the server so cards are in the initial HTML.
   // Homepage is a promotional surface — listings with marketing turned off,
-  // or that aren't Live, stay out of it.
+  // or that aren't Live, stay out of it. A free listing is not: posting is free
+  // and the homepage is part of what "free" means.
   //
   // The hero's social proof comes from the same `security definer` aggregate
   // the landlord pitch uses, so the two pages can never quote different

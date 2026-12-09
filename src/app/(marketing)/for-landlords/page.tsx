@@ -7,8 +7,8 @@ import '@/styles/brand-tokens.css'
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://homehive.live'
 
 export const metadata = {
-  title: 'List Your Place on HomeHive — Landlord Plans from $19.99/mo',
-  description: 'Stop fighting for attention on Zillow and Facebook. HomeHive connects landlords with pre-vetted ASU students. Plans from $19.99/month — no per-lead fees, no commission.',
+  title: 'List Your Place Free on HomeHive — ASU Student Rentals in Tempe',
+  description: 'Post your rental or sublease near ASU for free — live to students the same day, no review queue, no card. Landlord plans from $19.99/month unlock the leads: no per-lead fees, no commission.',
   keywords: [
     'list property near ASU',
     'rent to ASU students',
@@ -18,8 +18,8 @@ export const metadata = {
     'list house near ASU',
   ],
   openGraph: {
-    title: 'List Your Place on HomeHive — Landlord Plans from $19.99/mo',
-    description: 'Stop fighting for attention on Zillow and Facebook. HomeHive connects landlords with pre-vetted ASU students. Plans from $19.99/month — no per-lead fees, no commission.',
+    title: 'List Your Place Free on HomeHive — ASU Student Rentals in Tempe',
+    description: 'Post your rental or sublease near ASU for free — live to students the same day, no review queue, no card. Landlord plans from $19.99/month unlock the leads: no per-lead fees, no commission.',
     url: `${SITE_URL}/for-landlords`,
     siteName: 'HomeHive',
     type: 'website' as const,
@@ -35,7 +35,7 @@ export const metadata = {
   twitter: {
     card: 'summary_large_image' as const,
     title: 'List Your Place on HomeHive',
-    description: 'Connect with pre-vetted ASU students looking for housing. Plans from $19.99/month.',
+    description: 'List your place free and reach pre-vetted ASU students looking for housing. Plans from $19.99/month unlock the leads.',
     images: [`${SITE_URL}/opengraph-image`],
   },
   alternates: { canonical: `${SITE_URL}/for-landlords` },
@@ -171,13 +171,14 @@ export default async function ForLandlordsPage() {
             Your listing, not lost in the<br /><em>Facebook jungle.</em>
           </h1>
           <p className="hero-sub">
-            Skip Zillow fees and the endless scroll of Marketplace posts. HomeHive puts your listing in front of pre-vetted ASU students actively looking for housing — no noise, no scams.
+            Skip Zillow fees and the endless scroll of Marketplace posts. Posting is free and your place is live to pre-vetted ASU students the same day — no noise, no scams, no card to be seen.
           </p>
           <div className="hero-cta-row">
-            {/* Writing the listing is free and needs no account; the price is
-                stated under the fold and again at the end of the form. Asking
-                for a card before anybody has seen a question was the old
-                order, and it is the wrong one. */}
+            {/* Writing the listing is free, needs no account, and since Dec
+                2026 publishing it is free too — the plan buys the leads, not
+                the visibility. The price is stated under the fold and again at
+                the end of the form. Asking for a card before anybody has seen
+                a question was the old order, and it is the wrong one. */}
             <a href="/list-your-place" className="btn-primary">Write your listing — free →</a>
             <a href="#how-it-works" className="btn-ghost">See how it works ↓</a>
           </div>
@@ -283,9 +284,10 @@ export default async function ForLandlordsPage() {
           <div className="section-label">Pricing</div>
           <div className="section-h2">One price. Every feature.</div>
           <div className="section-sub">
-            Setting up is free — build up to {FREE_PROPERTY_LIMIT} properties before you pay anything.
-            A plan is what publishes them, priced by how many you list and nothing else. No
-            per-lead charges, no commission when a room fills, no setup fee. Cancel any time.
+            Listing is free — post up to {FREE_PROPERTY_LIMIT} properties and every one goes live to
+            students immediately. A plan is what unlocks the students who inquire, priced by
+            how many properties you list and nothing else. No per-lead charges, no commission
+            when a room fills, no setup fee. Cancel any time.
           </div>
 
           <div className="tier-row">
