@@ -179,19 +179,24 @@ export default function ListingsPage() {
         </div>
 
         <div className="prop-grid">
-          {/* Listings no longer wait on a human — payment is the only gate left.
-              A landlord whose plan has lapsed has finished listings that nobody
-              can see, so say that plainly and link to the fix rather than
-              leaving them to wonder why the leads stopped. */}
+          {/* Listings are live for free — nothing waits on a human or on a
+              card. What an unpaid landlord cannot do is read the inquiries
+              their listing collects, so the banner is about the leads, never
+              about visibility: telling them their listing is hidden when
+              students are browsing it right now would be false, and it would
+              point them at the wrong problem. */}
           {properties.some(p => p.owner_plan_active === false) && (
             <div className="pending-insight">
               <div className="pending-insight-title">
-                Your {properties.filter(p => p.owner_plan_active === false).length === 1 ? 'listing is' : 'listings are'} ready — add a plan to publish
+                {properties.filter(p => p.owner_plan_active === false).length === 1
+                  ? 'Your listing is live — inquiries are locked'
+                  : 'Your listings are live — inquiries are locked'}
               </div>
               <div className="pending-insight-body">
-                Everything is approved and set up. HomeHive only shows a listing to students
-                while your plan is active, so {properties.filter(p => p.owner_plan_active === false).length === 1 ? 'it goes' : 'they go'} live
-                the moment you subscribe — no review queue, no waiting.
+                Students can find {properties.filter(p => p.owner_plan_active === false).length === 1 ? 'it' : 'them'} and
+                send you interest right now. We will email you every time someone does — but their
+                name, email and phone stay hidden until you start a plan. Nothing expires while
+                you decide.
               </div>
               <div className="pending-insight-tips">
                 <span className="pending-insight-tip">Unlimited inquiries</span>
@@ -206,7 +211,7 @@ export default function ListingsPage() {
                   borderRadius: 8,
                 }}
               >
-                Publish my {properties.filter(p => p.owner_plan_active === false).length === 1 ? 'listing' : 'listings'} →
+                Unlock my leads &rarr;
               </Link>
             </div>
           )}
@@ -238,13 +243,13 @@ export default function ListingsPage() {
               const listingStatus = (p.listing_status ?? 'active') as ListingStatus
               // The landlord's own status wins the badge when they've taken the
               // listing off the market; otherwise show where it sits with us.
-              // An unpaid plan outranks everything except the landlord's own
-              // choice to take the listing down: "Live" on a listing students
-              // cannot actually see is the one label we must never show.
+              // The plan is no longer part of this: an unpaid listing is Live,
+              // because it is, and a badge saying otherwise would send them
+              // looking for a visibility problem that does not exist. The
+              // locked thing is the lead, and the banner above says so.
               const statusBadge =
                 listingStatus === 'rented'   ? { cls: 'badge-rented',   text: p.show_when_rented ? 'Rented · waitlist' : 'Rented' } :
                 listingStatus === 'inactive' ? { cls: 'badge-inactive', text: 'Inactive' } :
-                p.owner_plan_active === false ? { cls: 'badge-pending',  text: 'Add plan to publish' } :
                 p.admin_status === 'active'   ? { cls: 'badge-active',   text: p.marketing_enabled === false ? 'Live · not promoted' : 'Live' } :
                 p.admin_status === 'pending'  ? { cls: 'badge-pending',  text: 'Under Review' } :
                 p.admin_status === 'rejected' ? { cls: 'badge-rejected', text: 'Not Approved' } :

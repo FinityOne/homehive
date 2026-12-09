@@ -88,7 +88,7 @@ export type PropertyRow = {
   leads: number
   owed: number
   /** Live, or the reason it is not. */
-  state: 'live' | 'unpaid' | 'rented' | 'inactive' | 'pending' | 'rejected'
+  state: 'live' | 'rented' | 'inactive' | 'pending' | 'rejected'
 }
 
 export type Pace = {
@@ -108,7 +108,11 @@ export type Overview = {
   // Portfolio
   properties: PropertyRow[]
   liveCount: number
-  unpublished: Property[]
+  /**
+   * Listings that are live and collecting inquiries their owner cannot read.
+   * Not "unpublished" — they are published; the leads are what is locked.
+   */
+  leadsLocked: Property[]
   totalRooms: number
   occupiedRooms: number
   vacantRooms: number
@@ -401,7 +405,7 @@ export function buildOverview(
   })
 
   const liveCount   = rows.filter(r => r.state === 'live').length
-  const unpublished = properties.filter(p => p.owner_plan_active === false)
+  const leadsLocked = properties.filter(p => p.owner_plan_active === false)
 
   // ── Leads ─────────────────────────────────────────────────────────────────
   const activeLeads = leads.filter(l => l.status !== 'closed' && l.status !== 'cold')
@@ -427,7 +431,7 @@ export function buildOverview(
     empty: properties.length === 0,
     properties: rows,
     liveCount,
-    unpublished,
+    leadsLocked,
     totalRooms,
     occupiedRooms,
     vacantRooms,
@@ -460,9 +464,14 @@ export function buildOverview(
   }
 }
 
-/** Live needs all three axes to agree: approved, switched on, and paid for. */
+/**
+ * Live needs two axes to agree: approved by us, and switched on by them.
+ *
+ * The plan is not one of them. An unpaid listing is live — students browse it
+ * and inquire on it — so calling it anything else here would have the landlord
+ * hunting a visibility problem instead of reading the leads signal below.
+ */
 function propertyState(p: Property): PropertyRow['state'] {
-  if (p.owner_plan_active === false) return 'unpaid'
   if (p.admin_status === 'pending')  return 'pending'
   if (p.admin_status === 'rejected') return 'rejected'
   if (p.admin_status !== 'active')   return 'inactive'
@@ -551,18 +560,19 @@ function leadDelta(leads: Lead[], today: Date): Overview['leadDelta'] {
 export function overviewSignals(o: Overview): Signal[] {
   const out: Signal[] = []
 
-  if (o.unpublished.length > 0) {
-    const n = o.unpublished.length
+  if (o.leadsLocked.length > 0) {
+    const n = o.leadsLocked.length
     out.push({
-      id: 'unpublished',
+      id: 'leads-locked',
       severity: 'critical',
       title: n === 1
-        ? 'A finished listing is invisible to students'
-        : `${n} finished listings are invisible to students`,
+        ? 'A live listing is collecting leads you cannot read'
+        : `${n} live listings are collecting leads you cannot read`,
       detail:
-        'Students only see a listing while your plan is active. There is no review queue — ' +
-        `${n === 1 ? 'it goes' : 'they go'} live the moment you subscribe.`,
-      evidence: o.unpublished.slice(0, 4).map(p => p.name),
+        'Students can see and inquire about ' + (n === 1 ? 'it' : 'them') + ' right now. ' +
+        'Their name, email and phone stay hidden until you start a plan — nothing is deleted ' +
+        'while you decide.',
+      evidence: o.leadsLocked.slice(0, 4).map(p => p.name),
       action: { label: 'Choose a plan', href: '/landlord/subscribe' },
       icon: 'shield',
     })

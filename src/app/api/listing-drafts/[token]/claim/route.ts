@@ -6,7 +6,8 @@
  * a saved row, a plan picked — produces nothing a student can see. This is
  * where a `properties` row comes into existence, and from here the listing
  * behaves exactly like one created in /landlord/listings/new: live in the
- * portal, published to students only while `owner_plan_active` is true.
+ * portal and published to students immediately, with the inquiries it earns
+ * locked behind a plan rather than the listing itself.
  *
  * Deliberately NOT done by calling POST /api/properties: that route takes a
  * session cookie and a body, and this one also has to write tags and rooms and
@@ -169,13 +170,17 @@ export async function POST(_req: Request, ctx: { params: Promise<{ token: string
       owner_id: user.id,
       ...input,
       address,
-      // Live in the portal from the first second, exactly as a listing built in
-      // the landlord wizard is. What decides whether students see it is
-      // `owner_plan_active`, which a trigger on `landlord_plans` owns — so a
-      // listing claimed before payment publishes itself the moment the plan
-      // starts, with nothing further to press.
+      // Published, promoted and open to inquiries from the first second —
+      // spelled out rather than left to column defaults, because "a listing a
+      // landlord finished is a listing students can see" is the whole point of
+      // this route and it should not depend on a default somebody can change
+      // in a dashboard.
       is_active: true,
       admin_status: 'active',
+      listing_status: 'active',
+      marketing_enabled: true,
+      accepting_inquiries: true,
+      show_when_rented: false,
       is_featured: false,
       lat: 0,
       lng: 0,

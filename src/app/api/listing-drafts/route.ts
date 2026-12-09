@@ -12,10 +12,10 @@
  * because the wall was in the wrong place. /landlord/listings/new sits behind a
  * login behind a signup behind a role picker, and the person on the other side
  * is usually not a landlord — she is a student with one room to sublease for a
- * semester, and she has a Facebook group that costs her nothing. The paywall
- * still exists, exactly where it always was: at publication, enforced in the
- * database by `owner_plan_active`. What changed is that she can write the thing
- * first and find out what it costs second.
+ * semester, and she has a Facebook group that costs her nothing. So nothing is
+ * charged for being seen: the claimed listing publishes immediately. The
+ * paywall sits one step further on, at the inquiry — she is told somebody
+ * wants the room and pays to find out who.
  *
  * Validation here is not belt-and-braces over the form's own — it is the only
  * validation that counts. The endpoint is public, so every closed set is

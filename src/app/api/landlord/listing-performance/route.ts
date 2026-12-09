@@ -267,7 +267,6 @@ export async function GET(req: NextRequest) {
     .eq('is_active', true)
     .eq('admin_status', 'active')
     .eq('is_test', false)
-    .eq('owner_plan_active', true)
     .is('archived_at', null)
     .or('listing_status.eq.active,and(listing_status.eq.rented,show_when_rented.is.true)')
 

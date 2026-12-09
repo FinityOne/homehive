@@ -121,15 +121,15 @@ export function derive({ properties, leads, leases, plans }: Omit<Portfolio, 'lo
   const occupiedRooms = totalRooms - vacantRooms
   const occupancyPct  = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0
 
-  // "Live" needs all three axes to agree: approved by HomeHive, switched on by
-  // the landlord, and a plan we are being paid for. A listing missing the last
-  // one is finished and invisible, which is the case worth surfacing loudly.
+  // "Live" needs both axes we can see here to agree: approved by HomeHive and
+  // switched on by the landlord. A plan is not one of them — an unpaid listing
+  // is live. What the plan gates is the leads it collects, which is counted
+  // separately so the screen can say that and not something false.
   const liveProps = properties.filter(p =>
     p.admin_status === 'active'
     && (p.listing_status ?? 'active') === 'active'
-    && p.owner_plan_active !== false
   ).length
-  const unpaidProps = properties.filter(p => p.owner_plan_active === false)
+  const leadsLockedProps = properties.filter(p => p.owner_plan_active === false)
 
   // ── Payments ──
   const allSPs = plans.flatMap(p => p.scheduled_payments || [])
@@ -170,7 +170,7 @@ export function derive({ properties, leads, leases, plans }: Omit<Portfolio, 'lo
   return {
     today,
     currentLeases, upcomingLeases, monthlyRevenue, annualRevenue, expiringSoon,
-    totalRooms, vacantRooms, occupiedRooms, occupancyPct, liveProps, unpaidProps,
+    totalRooms, vacantRooms, occupiedRooms, occupancyPct, liveProps, leadsLockedProps,
     allSPs, monthDue, monthPaid, monthPending, collectionRate,
     overdueSPs, overdueTotal, overdueList,
     activeLeads, stageCounts, newLeads, qualifiedCount,

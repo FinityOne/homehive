@@ -433,18 +433,19 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
       <div className="lp-wrap">
 
         {/* STATUS BANNERS */}
-        {/* The gate that actually applies now. Shown above the review banner
-            because an unpaid plan is the reason a finished listing is invisible
-            in almost every case, and it is the one the landlord can fix. */}
+        {/* The listing is live either way. What an unpaid landlord cannot
+            do is read the inquiries it earns, so this banner is about the
+            leads — never about visibility, which would be false and would
+            point them at a problem that does not exist. */}
         {property.owner_plan_active === false && (
           <div className="status-banner" style={{ background: '#fffbeb', border: '1.5px solid #fde68a', borderLeft: '4px solid #f59e0b', marginBottom: '18px' }}>
             <div style={{ fontSize: '14px', fontWeight: 700, color: '#92400e', marginBottom: '4px' }}>
-              Ready to publish — add a plan to go live
+              Live to students — inquiries locked
             </div>
             <div style={{ fontSize: '13px', color: '#78350f', lineHeight: 1.5, marginBottom: 10 }}>
-              This listing is approved and set up. HomeHive only shows it to students while
-              your plan is active, so it publishes the moment you subscribe — there is no
-              review queue to wait on.
+              Students can find this listing and send you interest right now, and we email you
+              every time someone does. Their name, email and phone stay hidden until you start
+              a plan — nothing expires while you decide.
             </div>
             <Link
               href="/landlord/subscribe"
@@ -453,7 +454,7 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
                 fontSize: 13, fontWeight: 700, padding: '9px 18px', borderRadius: 8,
               }}
             >
-              Publish this listing →
+              Unlock my leads &rarr;
             </Link>
           </div>
         )}

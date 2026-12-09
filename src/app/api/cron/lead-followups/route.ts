@@ -304,8 +304,10 @@ export async function GET(req: NextRequest) {
 
     const listingAcceptsLeads = !prop
       ? true
+      // No plan term. The listing is public whether or not its landlord pays,
+      // so the student can still act on this nudge — and the landlord paying
+      // is not the student's problem.
       : !prop.archived_at &&
-        hasActivePlan({ owner_plan_active: prop.owner_plan_active ?? undefined }) &&
         canReceiveLeads({
           listing_status: (prop.listing_status ?? 'active') as ListingStatus,
           accepting_inquiries: prop.accepting_inquiries ?? true,
