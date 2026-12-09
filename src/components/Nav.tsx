@@ -201,8 +201,8 @@ export default function Nav() {
         .nav {
           background: var(--hh-bg);
           border-bottom: 1px solid transparent;
-          padding: 0 32px;
-          height: 62px;
+          padding: 0 36px;
+          height: 72px;
           display: flex;
           align-items: center;
           justify-content: space-between;
@@ -211,7 +211,7 @@ export default function Nav() {
           z-index: 200;
           font-family: var(--hh-font-ui, 'Geist', sans-serif);
           transition: border-color 0.25s, box-shadow 0.25s;
-          gap: 16px;
+          gap: 28px;
         }
         .nav.scrolled {
           border-color: var(--hh-border);
@@ -228,26 +228,26 @@ export default function Nav() {
           transition: opacity 0.15s;
         }
         .nav-logo:hover { opacity: 0.75; }
-        .nav-logo img { height: 26px; width: auto; display: block; }
+        .nav-logo img { height: 29px; width: auto; display: block; }
 
         /* ─── CENTER LINKS ───────────────────────────────────────── */
         .nav-center {
           display: flex;
           align-items: center;
-          gap: 1px;
+          gap: 6px;
           flex: 1;
-          padding: 0 4px;
+          padding: 0;
         }
         .nav-link {
-          font-size: 14px;
-          font-weight: 400;
-          color: var(--hh-ink-500);
+          font-size: 15.5px;
+          font-weight: 450;
+          color: var(--hh-text-2);
           text-decoration: none;
-          padding: 6px 11px;
-          border-radius: 7px;
+          padding: 9px 14px;
+          border-radius: 9px;
           transition: color 0.15s, background 0.15s;
           white-space: nowrap;
-          letter-spacing: -0.01em;
+          letter-spacing: -0.012em;
           display: flex;
           align-items: center;
           gap: 6px;
@@ -260,20 +260,20 @@ export default function Nav() {
            here" and "am here" is one shape too many. */
         .nav-link.active {
           color: var(--hh-primary);
-          font-weight: 500;
+          font-weight: 600;
           background: var(--hh-hive-50);
         }
-        .nav-saved-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 100px; background: var(--hh-primary); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
+        .nav-saved-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 19px; height: 19px; padding: 0 6px; border-radius: 100px; background: var(--hh-primary); color: #fff; font-size: 11.5px; font-weight: 700; line-height: 1; }
 
         /* ─── OVERFLOW ("More") MENU ─────────────────────────────── */
         .nav-more-wrap { position: relative; display: flex; }
         .nav-more {
-          font-size: 14px; font-weight: 400;
-          color: var(--hh-ink-500);
+          font-size: 15.5px; font-weight: 450;
+          color: var(--hh-text-2);
           background: none; border: none; cursor: pointer;
-          padding: 6px 11px; border-radius: 7px;
+          padding: 9px 14px; border-radius: 9px;
           font-family: var(--hh-font-ui, 'Geist', sans-serif);
-          letter-spacing: -0.01em; white-space: nowrap;
+          letter-spacing: -0.012em; white-space: nowrap;
           display: flex; align-items: center; gap: 5px; line-height: 1;
           transition: color 0.15s, background 0.15s;
         }
@@ -307,12 +307,12 @@ export default function Nav() {
         .nav-saved-btn {
           position: relative;
           display: inline-flex; align-items: center; gap: 7px;
-          height: 34px; padding: 0 13px;
+          height: 40px; padding: 0 16px;
           border-radius: 100px;
           border: 1px solid var(--hh-border);
           background: #fff;
           color: var(--hh-text-2);
-          font-size: 13px; font-weight: 500;
+          font-size: 14.5px; font-weight: 500;
           font-family: var(--hh-font-ui, 'Geist', sans-serif);
           text-decoration: none; white-space: nowrap;
           letter-spacing: -0.01em;
@@ -330,10 +330,11 @@ export default function Nav() {
           background: var(--hh-bg-alt);
           border: 1px solid var(--hh-border);
           border-radius: 100px;
-          padding: 6px 14px;
-          height: 36px;
-          width: 230px;
+          padding: 6px 17px;
+          height: 40px;
+          width: 262px;
           max-width: 30vw;
+          margin-right: 6px;
           transition: border-color 0.15s, box-shadow 0.15s, width 0.2s;
         }
         .nav-search:focus-within {
@@ -346,21 +347,13 @@ export default function Nav() {
           border: none;
           background: none;
           outline: none;
-          font-size: 13px;
+          font-size: 14.5px;
           color: var(--hh-text);
           font-family: var(--hh-font-ui, 'Geist', sans-serif);
           width: 100%;
           letter-spacing: -0.01em;
         }
         .nav-search input::placeholder { color: var(--hh-text-placeholder, #8E7B79); }
-
-        .nav-sep {
-          width: 1px;
-          height: 18px;
-          background: var(--hh-border);
-          margin: 0 8px;
-          flex-shrink: 0;
-        }
 
         /* Live dot on Browse */
         .nav-live-dot {
@@ -380,19 +373,19 @@ export default function Nav() {
         .nav-right {
           display: flex;
           align-items: center;
-          gap: 4px;
+          gap: 10px;
           flex-shrink: 0;
         }
 
 
         /* Sign in */
         .nav-signin {
-          font-size: 13px;
-          font-weight: 400;
-          color: var(--hh-ink-500);
+          font-size: 15px;
+          font-weight: 450;
+          color: var(--hh-text-2);
           text-decoration: none;
-          padding: 7px 12px;
-          border-radius: 7px;
+          padding: 9px 14px;
+          border-radius: 9px;
           transition: color 0.15s, background 0.15s;
           white-space: nowrap;
           letter-spacing: -0.01em;
@@ -403,9 +396,9 @@ export default function Nav() {
         .nav-cta {
           background: var(--hh-ink-900);
           color: #fff;
-          font-size: 13px;
+          font-size: 14.5px;
           font-weight: 600;
-          padding: 9px 20px;
+          padding: 12px 22px;
           border-radius: 100px;
           border: none;
           cursor: pointer;
@@ -427,14 +420,14 @@ export default function Nav() {
         .nav-cta:active { transform: translateY(0); box-shadow: none; }
 
         /* ─── PROFILE AVATAR ─────────────────────────────────────── */
-        .profile-wrap { position: relative; margin-right: 2px; }
+        .profile-wrap { position: relative; }
         .profile-avatar {
-          width: 34px;
-          height: 34px;
+          width: 38px;
+          height: 38px;
           border-radius: 50%;
           background: var(--hh-hive-800);
           color: var(--hh-accent);
-          font-size: 12px;
+          font-size: 13px;
           font-weight: 600;
           display: flex;
           align-items: center;
@@ -993,6 +986,21 @@ export default function Nav() {
             cursor: pointer;
           }
         }
+        /* Bigger type costs width, so the laptop range gives the air back by
+           tightening the pills rather than by letting a row wrap or scroll.
+           Below ~1020 the search pill goes: /homes has its own search field,
+           and losing a duplicate beats cramping the words. */
+        @media (min-width: 861px) and (max-width: 1240px) {
+          .nav { padding: 0 22px; gap: 18px; }
+          .nav-center { gap: 2px; }
+          .nav-link, .nav-more { padding: 9px 10px; font-size: 15px; }
+          .nav-search { width: 196px; margin-right: 2px; }
+          .nav-saved-btn { padding: 0 13px; }
+          .nav-cta { padding: 12px 18px; }
+        }
+        @media (min-width: 861px) and (max-width: 1020px) {
+          .nav-search { display: none; }
+        }
         @media (min-width: 861px) {
           .mob-drawer, .mob-searchpill, .tabbar, .tabbar-spacer { display: none !important; }
         }
@@ -1011,7 +1019,7 @@ export default function Nav() {
         <div className="nav-center">
           {/* Minimal search — routes to the browse page */}
           <form className="nav-search" onSubmit={submitSearch} role="search">
-            <Icon name="search" size={15} strokeWidth={2.1} />
+            <Icon name="search" size={16} strokeWidth={2.1} />
             <input
               type="search"
               value={search}
@@ -1020,7 +1028,7 @@ export default function Nav() {
               aria-label="Search homes"
             />
           </form>
-          {NAV_LINKS.map(({ href, label, live }) => {
+          {NAV_LINKS.map(({ href, label }) => {
             const current = pathname === href
             return (
               <a
@@ -1030,7 +1038,6 @@ export default function Nav() {
                 aria-current={current ? 'page' : undefined}
               >
                 {label}
-                {live && <span className="nav-live-dot" title="New listings" />}
               </a>
             )
           })}
@@ -1081,12 +1088,10 @@ export default function Nav() {
             className={`nav-saved-btn${savedCount > 0 ? ' has-items' : ''}`}
             aria-label={savedCount > 0 ? `Saved homes (${savedCount})` : 'Saved homes'}
           >
-            <Icon name="heart" size={15} strokeWidth={2} filled={savedCount > 0} />
+            <Icon name="heart" size={16} strokeWidth={2} filled={savedCount > 0} />
             Saved
             {savedCount > 0 && <span className="nav-saved-badge">{savedCount}</span>}
           </a>
-
-          <div className="nav-sep" />
 
           {/* Auth */}
           {user ? (
