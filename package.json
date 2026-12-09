@@ -26,6 +26,7 @@
     "verify:landlord-access": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-landlord-access.mjs",
     "verify:pricing": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-plan-pricing.mjs",
     "verify:lead-followups": "EMAIL_UNSUBSCRIBE_SECRET=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-lead-followups.mjs",
+    "verify:request-followups": "EMAIL_UNSUBSCRIBE_SECRET=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-housing-request-followups.mjs",
     "verify:landlord-email": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-landlord-payment-email.mjs",
     "verify:funnel": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-listing-funnel.mjs",
     "verify:occupancy": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-occupancy.mjs",
