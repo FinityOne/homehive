@@ -75,8 +75,8 @@ export default function ListingBreakdown({ rows, detail, windowDays }: {
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 5 }}>
               <span style={{ fontSize: 11, color: C.muted }}>
-                {l.isUnpublished
-                  ? 'not published — students cannot see this one'
+                {l.leadsLocked
+                  ? 'live — inquiries locked until you start a plan'
                   : l.views === 0
                     ? `live, but nobody opened it in ${windowDays} days`
                     : `${l.inquiries} inquir${l.inquiries === 1 ? 'y' : 'ies'}${l.conversionPct != null ? ` · ${l.conversionPct}% of visitors` : ''}${l.tours ? ` · ${l.tours} tour${l.tours !== 1 ? 's' : ''}` : ''}`}

@@ -35,7 +35,7 @@ const check = (name, got, want) => {
 // Thursday 5 Nov 2026, 19:00 Phoenix (= 02:00Z on the 6th).
 const NOW = new Date('2026-11-06T02:00:00Z')
 
-const listing = (over = {}) => ({ slug: 'mine', name: 'Mine', isLive: true, isUnpublished: false, ...over })
+const listing = (over = {}) => ({ slug: 'mine', name: 'Mine', isLive: true, leadsLocked: false, ...over })
 
 let seq = 0
 const view = (over = {}) => ({
@@ -184,10 +184,12 @@ check('a referrer that is not a URL is Direct, not a crash',
   const thin = pulse({ views: [view({ anonymous_id: 'a' })] })
   check('one view with no inquiry is not a verdict', thin.insights[0].key, 'early-days')
 
-  const invisible = buildInsights(pulse(), [listing({ isLive: false, isUnpublished: true })])
-  check('an unpublished listing outranks every traffic observation',
-    invisible[0].key, 'unpublished')
-  check('and that is the only thing said about it', invisible.length, 1)
+  // A listing with no plan is live and getting traffic; what it cannot do is
+  // show its landlord who inquired. That outranks any observation about the
+  // numbers, because the numbers are not the thing going to waste.
+  const locked = buildInsights(pulse(), [listing({ leadsLocked: true })])
+  check('locked leads outrank every traffic observation', locked[0].key, 'leads-locked')
+  check('and that is the only thing said about it', locked.length, 1)
 
   const waiting = pulse({
     views: Array.from({ length: 30 }, (_, i) => view({ anonymous_id: `p${i}` })),

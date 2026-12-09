@@ -259,8 +259,8 @@ export default function GrowthLinksPage() {
                     {listings.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
                   </select>
                   <div style={{ fontSize: 11, color: '#9b9b9b', marginTop: 5, lineHeight: 1.5 }}>
-                    Only listings a student can actually open are here — a tracked link to a rented or
-                    unpaid listing is a printed dead end.
+                    Only listings a student can actually open are here — a tracked link to a rented
+                    or off-market listing is a printed dead end.
                   </div>
                 </>
               )}

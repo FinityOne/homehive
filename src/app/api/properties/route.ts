@@ -19,13 +19,20 @@ import { getPlatformStats } from '@/lib/platformStats'
  * place the landlord cannot reach around — here, where the count is read and
  * the row is written under the service key in the same request.
  *
- * Listings are created `active`, not `pending`. The review queue used to stand
- * between a landlord and their own listing, which meant the worst wait on the
- * platform came immediately after the one moment they were most invested. The
- * paywall replaced it as the gate that matters: a listing only reaches students
- * while its landlord is paying, which `owner_plan_active` enforces in the
- * database. Moderation still exists — an admin can flag or reject any listing
- * afterwards — it just no longer makes everyone queue.
+ * Listings are created `active`, not `pending`, and they are *published*: live,
+ * promoted and taking inquiries the moment they are saved, paid or not. Two
+ * gates used to stand here and both are gone — the review queue, which put the
+ * platform's longest wait immediately after the landlord's biggest effort, and
+ * the paywall, which hid finished work until a card cleared.
+ *
+ * What is still paid is the lead. Students see the home and inquire on it; the
+ * landlord is emailed every time, with the student's name, email and phone
+ * masked until they start a plan (src/lib/leadInterestEmails.ts). That way the
+ * free tier produces the one thing that actually sells a plan: a real person
+ * asking about their house, with a lock on the contact details.
+ *
+ * Moderation still exists — an admin can flag or reject any listing afterwards
+ * — it just no longer makes everyone queue.
  */
 
 type Body = {
@@ -120,12 +127,17 @@ export async function POST(req: Request) {
       utilities_included: body.utilities_included ?? false,
       rental_mode: body.rental_mode ?? 'whole_home',
       available_from: body.available_from ?? null,
-      // Live the moment it is created. `owner_plan_active` is set by trigger
-      // and is what actually decides whether students see it, so a landlord
-      // between plans gets a finished listing that publishes itself on payment
-      // rather than a listing stuck behind a queue.
+      // Published, promoted and open to inquiries from the first second —
+      // spelled out rather than left to column defaults, because "a listing a
+      // landlord finished is a listing students can see" is the whole point of
+      // this route and it should not depend on a default somebody can change
+      // in a dashboard.
       is_active: true,
       admin_status: 'active',
+      listing_status: 'active',
+      marketing_enabled: true,
+      accepting_inquiries: true,
+      show_when_rented: false,
       is_featured: false,
       lat: 0,
       lng: 0,
@@ -153,9 +165,9 @@ export async function POST(req: Request) {
         to: email,
         propertyName: body.name.trim(),
         propertySlug: slug,
-        // Free landlords get the `needs_plan` version: the listing is finished
-        // and one payment away from students, which is the most persuasive
-        // thing we can truthfully say at this exact moment.
+        // The listing is live either way now. The `needs_plan` version says
+        // the true remaining thing: students can see this, and you will not be
+        // able to read who inquires until you have a plan.
         state: state.canPublish ? 'live' : 'needs_plan',
         stats,
       })

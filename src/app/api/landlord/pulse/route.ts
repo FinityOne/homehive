@@ -102,16 +102,16 @@ export async function GET(req: NextRequest) {
       marketing_enabled: !!l.marketing_enabled,
       owner_plan_active: l.owner_plan_active == null ? undefined : !!l.owner_plan_active,
     }
-    // "Live" needs all three axes to agree, the same way the stat cards above
-    // it read: approved by HomeHive, switched on by the landlord, and on a
-    // plan we are being paid for.
+    // "Live" is approved by HomeHive and switched on by the landlord. The
+    // plan is a separate fact and no longer part of being seen — it decides
+    // whether the inquiries this listing earns can be read.
     const approved = l.admin_status === 'active'
     const onPlan = hasActivePlan(fields)
     return {
       slug: l.slug as string,
       name: (l.name as string) || 'Untitled listing',
-      isLive: approved && isMarketable(fields) && onPlan,
-      isUnpublished: !onPlan,
+      isLive: approved && isMarketable(fields),
+      leadsLocked: !onPlan,
     }
   })
 

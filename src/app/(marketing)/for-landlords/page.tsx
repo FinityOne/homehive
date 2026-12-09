@@ -61,7 +61,6 @@ async function getListingCount(): Promise<number> {
     .eq('is_active', true)
     .eq('admin_status', 'active')
     .eq('is_test', false)
-    .eq('owner_plan_active', true)
     .is('archived_at', null)
     .or(PUBLIC_STATUS_FILTER)
   return count ?? 0

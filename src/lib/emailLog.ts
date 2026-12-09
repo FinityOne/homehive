@@ -11,6 +11,11 @@ export type EmailType =
   | 'prescreen_reminder'
   | 'lead_qualified_landlord'
   | 'new_lead_landlord'
+  // The same notification with the student's details masked: what a landlord
+  // with no plan gets. A separate type because the two are not interchangeable
+  // in a history — one of them told them who inquired and one deliberately
+  // did not. See src/lib/leadInterestEmails.ts.
+  | 'new_lead_landlord_locked'
   | 'admin_new_lead'
   | 'listing_submitted'
   | 'listing_approved'

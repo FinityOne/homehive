@@ -1,19 +1,19 @@
 // Landlord-controlled listing status.
 //
-// Three independent axes govern whether a listing is public:
+// Two independent axes govern whether a listing is public:
 //   • admin_status / is_active — HomeHive's moderation state (landlord can't set it)
 //   • listing_status + flags   — the landlord's own market state (this file)
-//   • owner_plan_active        — is the landlord's plan paid? (set by trigger)
 //
-// A listing is only ever public when ALL THREE agree. Everything here is pure
-// so the landlord UI, the public queries and the API guards share one
-// definition.
+// A listing is public when both agree. Everything here is pure so the landlord
+// UI, the public queries and the API guards share one definition.
 //
-// The plan axis is the newest and the one most likely to surprise: a listing
-// can be perfectly valid, approved and set to Live, and still be invisible
-// because the card failed. The landlord UI has to say so plainly rather than
-// leaving them to wonder why nobody is inquiring, which is what
-// describeVisibility() is for.
+// There used to be a third axis: `owner_plan_active`. A finished, approved,
+// Live listing could still be invisible because its landlord had not paid.
+// That is gone. Being seen is free — a listing publishes itself the moment it
+// is created, and students can inquire about it. The plan buys the *leads*:
+// who asked, their email and phone, and every tool downstream of that. So
+// `hasActivePlan` survives here for the surfaces that describe the leads gate,
+// and no longer appears in any visibility decision.
 
 export type ListingStatus = 'active' | 'rented' | 'inactive'
 
@@ -116,22 +116,20 @@ export function canReceiveLeads(
   return acceptsInquiries(p) || acceptsWaitlist(p)
 }
 
-/** Is the owner's plan paid? Unknown (undefined) is treated as fine, not broken. */
+/**
+ * Is the owner's plan paid? Unknown (undefined) is treated as fine, not broken.
+ *
+ * This answers "can they see who inquired", never "can students see the home".
+ */
 export function hasActivePlan(p: Pick<StatusFields, 'owner_plan_active'>): boolean {
   return p.owner_plan_active === undefined || p.owner_plan_active === true
 }
 
 /**
  * `is_active` is the column the public RLS policy and every legacy query keys
- * off, so it must stay derived from both of the axes a *write* can know about:
- * approved by HomeHive AND live per the landlord. Recomputed on every landlord
- * status write.
- *
- * The plan axis is deliberately NOT folded in here. A plan lapses without
- * anybody writing to the property row, so a value computed at write time would
- * be wrong the moment it mattered most. `owner_plan_active` is maintained by
- * trigger and filtered separately by the public queries for exactly that
- * reason — see PUBLIC_STATUS_FILTER in properties.ts.
+ * off, so it stays derived from both axes a write can know about: approved by
+ * HomeHive AND live per the landlord. Recomputed on every landlord status
+ * write. No plan term — see PUBLIC_STATUS_FILTER in properties.ts.
  */
 export function computeIsActive(
   p: Pick<StatusFields, 'listing_status' | 'show_when_rented'> & { admin_status?: string }
@@ -148,22 +146,19 @@ export type VisibilityRow = { surface: string; visible: boolean; note: string }
 export function describeVisibility(p: StatusFields): VisibilityRow[] {
   const approved = p.admin_status === undefined || p.admin_status === 'active'
   const archived = !!p.archived_at
-  const unpaid = !hasActivePlan(p)
-  const gated = !approved || archived || unpaid
+  const gated = !approved || archived
 
-  // Order matters: the plan is named last but checked first in the message,
-  // because it is the only one of the three the landlord can fix in a minute,
-  // and telling them "under review" when the real problem is an expired card
-  // sends them to wait for us instead of to their billing page.
-  const gateNote = unpaid
-    ? 'Add a plan to publish — your listing is ready'
-    : archived
-      ? 'Archived for inactivity — re-activate to restore'
-      : approved
-        ? ''
-        : p.admin_status === 'rejected'
-          ? 'Not approved — contact us to resolve'
-          : 'Under HomeHive review'
+  // A plan is not in this list any more. An unpaid listing is fully visible;
+  // what its landlord cannot do is read the inquiries it collects, and saying
+  // "not visible" about a home students are browsing right now would be a lie
+  // that costs us the one piece of leverage we have.
+  const gateNote = archived
+    ? 'Archived for inactivity — re-activate to restore'
+    : approved
+      ? ''
+      : p.admin_status === 'rejected'
+        ? 'Not approved — contact us to resolve'
+        : 'Under HomeHive review'
 
   const publicPage = isPublicStatus(p)
   const inSearch = p.listing_status === 'active' || (p.listing_status === 'rented' && p.show_when_rented)

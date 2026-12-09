@@ -193,11 +193,14 @@ const tenants = n => Array.from({ length: n }, (_, i) => ({ name: `Tenant ${i + 
   check('and the figure itself is still right', o.pace.toDate, 500)
 }
 
-// ── A property is live only when all three axes agree ────────────────────────
+// ── A property is live when HomeHive and the landlord agree — no plan term ───
+// The plan used to be a third axis and an unpaid listing read as 'unpaid'.
+// Publishing is free now, so an unpaid listing is simply live; what the plan
+// gates is the leads, which `leadsLocked` carries separately.
 
 {
   const states = [
-    [{ owner_plan_active: false }, 'unpaid'],
+    [{ owner_plan_active: false }, 'live'],
     [{ admin_status: 'pending' }, 'pending'],
     [{ admin_status: 'rejected' }, 'rejected'],
     [{ admin_status: 'inactive' }, 'inactive'],
@@ -209,7 +212,10 @@ const tenants = n => Array.from({ length: n }, (_, i) => ({ name: `Tenant ${i + 
     check(`a ${want} listing reads as ${want}`, o.properties[0].state, want)
   }
   const o = buildOverview([property({ owner_plan_active: false })], [], [], [])
-  check('an unpaid listing is not counted live', o.liveCount, 0)
+  check('an unpaid listing is still counted live', o.liveCount, 1)
+  check('but its leads are flagged as locked', o.leadsLocked.length, 1)
+  const paid = buildOverview([property()], [], [], [])
+  check('a paid listing locks nothing', paid.leadsLocked.length, 0)
 }
 
 // ── Signals name the worst thing first, and show their working ───────────────
@@ -222,7 +228,7 @@ const tenants = n => Array.from({ length: n }, (_, i) => ({ name: `Tenant ${i + 
     [plan([charge({ due_date: YESTERDAY, amount: 700 })])],
   )
   const sigs = overviewSignals(o)
-  check('an invisible listing outranks everything', sigs[0].id, 'unpublished')
+  check('locked leads outrank everything', sigs[0].id, 'leads-locked')
   check('and every signal carries its evidence',
     sigs.every(s => s.evidence.length > 0 && s.action.href), true)
   check('nothing is reported twice', new Set(sigs.map(s => s.id)).size, sigs.length)

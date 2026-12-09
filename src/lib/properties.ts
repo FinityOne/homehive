@@ -368,13 +368,15 @@ export async function getTotalPropertyCount(): Promise<number> {
 // ones the landlord chose to keep up for waitlist interest. Inactive listings
 // never match. Kept as a string so every public query applies the same rule.
 //
-// Every public query also carries `.eq('owner_plan_active', true)`, which is
-// the third axis: a listing is only shown to students while its landlord has a
-// plan we are being paid for. It is a trigger-maintained column rather than a
-// join because `properties` has no foreign key to `landlord_plans` — both
-// reference `auth.users` — so PostgREST has nothing to embed. Forgetting it on
-// a new public query silently publishes unpaid listings, so it belongs next to
-// this constant in anyone's mental model of "what makes a listing public".
+// Nothing else is required. A listing used to need a *fourth* thing — its
+// landlord's plan (`owner_plan_active`) — and that is deliberately gone: a
+// listing publishes the moment it is created, paid or not. The product being
+// sold is no longer the audience; it is the leads that audience produces. A
+// free landlord's home is on the site, students can inquire about it, and the
+// inquiry is what they pay to open. See src/lib/leadInterestEmails.ts.
+//
+// `owner_plan_active` still exists and is still trigger-maintained — billing
+// and the leads gate read it — it just no longer decides who can be seen.
 export const PUBLIC_STATUS_FILTER =
   'listing_status.eq.active,and(listing_status.eq.rented,show_when_rented.is.true)'
 
@@ -388,7 +390,6 @@ export async function getProperties(opts: { marketingOnly?: boolean } = {}): Pro
     .eq('is_active', true)
     .eq('admin_status', 'active')
     .eq('is_test', false)
-    .eq('owner_plan_active', true)
     .is('archived_at', null)
     .or(PUBLIC_STATUS_FILTER)
 
@@ -417,7 +418,6 @@ export async function getPropertiesBySlugs(slugs: string[]): Promise<Property[]>
     .eq('is_active', true)
     .eq('admin_status', 'active')
     .eq('is_test', false)
-    .eq('owner_plan_active', true)
     .is('archived_at', null)
     .or(PUBLIC_STATUS_FILTER)
 
@@ -799,7 +799,6 @@ export async function getPropertyBySlug(slug: string): Promise<Property | null> 
     .eq('slug', slug)
     .eq('is_active', true)
     .eq('is_test', false)
-    .eq('owner_plan_active', true)
     .or(PUBLIC_STATUS_FILTER)
     .single()
 

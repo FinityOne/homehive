@@ -3,8 +3,10 @@ import { createClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
 import { logEmail } from '@/lib/emailLog'
 import { notifyLandlord } from '@/lib/notifyLandlord'
-import { canReceiveLeads, type ListingStatus } from '@/lib/listingStatus'
+import { canReceiveLeads, hasActivePlan, type ListingStatus } from '@/lib/listingStatus'
 import { firstNameFrom } from '@/lib/names'
+import { sendLeadTeaserEmail } from '@/lib/leadInterestEmails'
+import { getPlatformStats } from '@/lib/platformStats'
 
 // One service-role client for the whole route. The insert below used to run
 // on the anon key, which worked only because `leads` had RLS switched off.
@@ -105,13 +107,17 @@ export async function POST(req: Request) {
   let landlordEmail = process.env.ADMIN_EMAIL!
   let landlordFirstName = ''
   let landlordId = ''
+  // Can this landlord read who inquired? Publishing is free; the lead is not.
+  // Unknown (a listing with no slug, or HomeHive's own inventory) is treated as
+  // paid, so an internal listing never sends itself a teaser.
+  let ownerCanSeeLeads = true
   let hasFaqs = false
   const faqUrl = property ? `${siteUrl}/homes/${property}/faq` : ''
 
   if (property) {
     const { data: prop } = await supabaseAdmin
       .from('properties')
-      .select('id, name, address, price, owner_id, property_images(url, position)')
+      .select('id, name, address, price, owner_id, owner_plan_active, property_images(url, position)')
       .eq('slug', property)
       .single()
 
@@ -120,6 +126,9 @@ export async function POST(req: Request) {
       propertyAddress = prop.address
       propertyPrice = prop.price
       landlordId = prop.owner_id || ''
+      ownerCanSeeLeads = hasActivePlan({
+        owner_plan_active: prop.owner_plan_active ?? undefined,
+      })
 
       // Does this listing have answered FAQs worth linking in the welcome email?
       try {
@@ -152,8 +161,65 @@ export async function POST(req: Request) {
     }
   }
 
-  // 3. Notify landlord
-  try {
+  // 3. Notify landlord.
+  //
+  // Two different emails, and which one goes out is the whole free tier. A
+  // paying landlord gets the student's name, email and phone. A free landlord
+  // gets the same facts with those three fields masked and one button: start a
+  // plan, read the lead. Both are true; only one is actionable, which is the
+  // point. See src/lib/leadInterestEmails.ts.
+  if (!ownerCanSeeLeads) {
+    // How much is locked up, counted across every listing they own. One
+    // inquiry is a maybe; four is a reason to pay today — and we only ever
+    // report the real number.
+    let waitingLeads = 1
+    try {
+      if (landlordId) {
+        const { data: mine } = await supabaseAdmin
+          .from('properties')
+          .select('slug')
+          .eq('owner_id', landlordId)
+        const slugs = (mine ?? []).map(p => p.slug as string).filter(Boolean)
+        if (slugs.length) {
+          const { count } = await supabaseAdmin
+            .from('leads')
+            .select('id', { count: 'exact', head: true })
+            .in('property', slugs)
+          // Never below 1: the lead that triggered this email is itself locked.
+          waitingLeads = Math.max(count ?? 1, 1)
+        }
+      }
+    } catch (err) {
+      console.error('[leads] locked-lead count failed:', err)
+    }
+
+    let stats
+    try {
+      stats = await getPlatformStats(supabaseAdmin)
+    } catch (_) {}
+
+    const { sent, subject } = await sendLeadTeaserEmail({
+      to: landlordEmail,
+      landlordFirstName: landlordFirstName || undefined,
+      propertyName,
+      propertyAddress: propertyAddress || undefined,
+      heroImage: propertyHeroImage || undefined,
+      leadFirstName: first_name,
+      leadEmail: email,
+      leadPhone: phone,
+      moveInDate: move_in_date,
+      waitingLeads,
+      subscribeUrl: `${siteUrl}/landlord/subscribe?from=lead`,
+      listingUrl: property ? `${siteUrl}/homes/${property}` : undefined,
+      stats,
+    })
+    if (sent) {
+      await logEmail(leadId, 'new_lead_landlord_locked', subject, landlordEmail, {
+        property: propertyName,
+        waitingLeads,
+      })
+    }
+  } else try {
     await resend.emails.send({
       from: 'HomeHive <hello@homehive.live>',
       to: landlordEmail,

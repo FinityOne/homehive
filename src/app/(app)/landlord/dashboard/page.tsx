@@ -1004,7 +1004,6 @@ const PEER_STATUS: Record<string, (p: PropertyRow) => string> = {
               : p.vacantRooms > 0 ? `${p.vacantRooms} room${p.vacantRooms !== 1 ? 's' : ''} let from a later date`
               : !p.roomsKnown ? (p.activeLeases > 0 ? 'Leased and current' : 'No rooms configured')
               : 'Full and current',
-  unpaid:   () => 'Not published',
   rented:   p => p.owed > 0 ? `${fmtCurrency(p.owed)} overdue` : 'Rented out',
   inactive: () => 'Switched off',
   pending:  () => 'Awaiting review',
@@ -1012,7 +1011,7 @@ const PEER_STATUS: Record<string, (p: PropertyRow) => string> = {
 }
 
 const PEER_STATE_TONE: Record<string, 'good' | 'bad' | 'warn' | 'idle'> = {
-  live: 'good', unpaid: 'warn', rented: 'idle',
+  live: 'good', rented: 'idle',
   inactive: 'idle', pending: 'warn', rejected: 'bad',
 }
 

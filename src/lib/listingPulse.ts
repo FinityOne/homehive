@@ -93,10 +93,10 @@ export type PulseTourRow = {
 export type PulseListing = {
   slug: string
   name: string
-  /** Out there working: approved, switched on, and on a paid plan. */
+  /** Out there working: approved by us and switched on by the landlord. */
   isLive: boolean
-  /** Finished but invisible — a plan would publish it. */
-  isUnpublished: boolean
+  /** Live, but its inquiries are locked behind a plan. */
+  leadsLocked: boolean
 }
 
 // ── Output ───────────────────────────────────────────────────────────────────
@@ -131,7 +131,7 @@ export type PulseListingRow = {
   conversionPct: number | null
   lastViewAt: string | null
   isLive: boolean
-  isUnpublished: boolean
+  leadsLocked: boolean
   /** Share of the window's total views, 0–100 — the bar in the leaderboard. */
   sharePct: number
 }
@@ -437,7 +437,7 @@ export function buildPulse(input: PulseInput): Pulse {
         conversionPct: rate(a.inquiries, a.visitors.size, MIN_VIEWS_TO_JUDGE),
         lastViewAt: a.lastViewAt,
         isLive: m?.isLive ?? false,
-        isUnpublished: m?.isUnpublished ?? false,
+        leadsLocked: m?.leadsLocked ?? false,
         sharePct: pct(a.views, curViews),
       }
     })
@@ -592,17 +592,20 @@ export function buildInsights(p: Pulse, listings: PulseListing[]): PulseInsight[
     })
   }
 
-  // 2 — Nothing is published, so no traffic number can be interpreted.
-  const unpublished = listings.filter(l => l.isUnpublished)
+  // 2 — The traffic is real but the inquiries behind it are locked. This
+  // outranks every observation about the numbers: a landlord reading view
+  // counts while a student's phone number sits unread is reading the wrong
+  // line of the page.
+  const locked = listings.filter(l => l.leadsLocked)
   const live = listings.filter(l => l.isLive)
-  if (!live.length && unpublished.length) {
+  if (locked.length) {
     out.push({
-      key: 'unpublished',
+      key: 'leads-locked',
       tone: 'bad',
-      title: `${unpublished.length} ${plural(unpublished.length, 'listing')} finished but invisible`,
-      detail: `Students only see a listing while your plan is active, so nobody can find ${unpublished.length === 1 ? 'it' : 'them'} yet. There is no review queue — ${unpublished.length === 1 ? 'it goes' : 'they go'} live the moment you subscribe.`,
+      title: `${locked.length} ${plural(locked.length, 'listing')} live with leads locked`,
+      detail: `Students can find ${locked.length === 1 ? 'it' : 'them'} and send you interest today, and we email you every time they do — but their name, email and phone stay hidden until you start a plan.`,
       href: '/landlord/subscribe',
-      cta: 'Publish',
+      cta: 'Unlock leads',
     })
     return out.slice(0, 3)
   }
