@@ -9,12 +9,21 @@
  * the student was in the middle of reading, and leaving the page they were on
  * intact means the pop-up never costs them their place in a search.
  *
- * Where it sits is load-bearing. The mobile tab bar in `Nav.tsx` is 58px plus
- * the home-bar inset and owns z-index 150; this sits above that line and below
- * it in stacking order, so a drawer or sheet always wins. On the three routes
- * that carry their own bottom action bar — the same list `Nav` suppresses its
- * tab bar on — the launcher hides rather than stack two floating things on top
- * of one another.
+ * It mounts in the **root** layout, not the marketing one, so the way back to
+ * Honey exists on every page of the site — the public pages, the auth pages and
+ * the token-linked flows alike. `HIDDEN_PREFIXES` names the only exceptions:
+ * the signed-in portals, which have their own navigation and their own support
+ * routes, and Honey's own page, where a button to open Honey would be absurd.
+ *
+ * Where it sits is load-bearing, because several pages already own the bottom
+ * of the screen:
+ *   • the mobile tab bar in `Nav.tsx` — 58px plus the home-bar inset, z-index 150
+ *   • `.lk-bar` on /looking and /list-your-place — ~62px, at every width
+ *   • `.mobile-sticky-bar` on a listing page — ~78px, mobile, after scrolling
+ * `LIFTED_PREFIXES` raises the launcher clear of the second and third. It used
+ * to hide on those routes instead, which solved the overlap by removing the
+ * thing people were meant to be able to reach. Its z-index stays under the
+ * drawers and sheets (190/200/201) so an open sheet always wins.
  */
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
@@ -26,14 +35,31 @@ import {
   POPUP_PROMPTS,
 } from '@/lib/honey'
 
-/** Routes with their own bottom bar, plus Honey's own page. */
-function suppressed(pathname: string): boolean {
-  return (
-    pathname.startsWith(HONEY_PATH) ||
-    pathname === '/looking' ||
-    pathname === '/list-your-place' ||
-    (pathname.startsWith('/homes/') && pathname !== '/homes/')
-  )
+/**
+ * The signed-in portals — the `(app)` route group — plus Honey's own page.
+ * Everything else on the site gets the launcher.
+ */
+const HIDDEN_PREFIXES = [
+  HONEY_PATH,
+  '/admin',
+  '/dashboard',
+  '/landlord',
+  '/profile',
+  '/groups',
+] as const
+
+/** Public routes that already own the bottom of the screen. */
+const LIFTED_PREFIXES = ['/looking', '/list-your-place', '/homes/'] as const
+
+const matches = (pathname: string, prefixes: readonly string[]) =>
+  prefixes.some(p => pathname === p || pathname.startsWith(p.endsWith('/') ? p : `${p}/`))
+
+function hidden(pathname: string): boolean {
+  return matches(pathname, HIDDEN_PREFIXES)
+}
+
+function lifted(pathname: string): boolean {
+  return matches(pathname, LIFTED_PREFIXES)
 }
 
 const DISMISS_KEY = 'hh.honey.dismissed'
@@ -69,10 +95,10 @@ export default function HoneyBubble() {
   const [openPath, setOpenPath] = useState<string | null>(null)
   const open = openPath === pathname
 
-  const hidden = storedDismissal || closedNow
+  const dismissed = storedDismissal || closedNow
 
   useEffect(() => {
-    if (hidden) return
+    if (dismissed) return
 
     let peeked = true
     try { peeked = sessionStorage.getItem(PEEKED_KEY) === '1' } catch { /* ignore */ }
@@ -83,7 +109,7 @@ export default function HoneyBubble() {
       try { sessionStorage.setItem(PEEKED_KEY, '1') } catch { /* ignore */ }
     }, PEEK_AFTER_MS)
     return () => clearTimeout(t)
-  }, [hidden, pathname])
+  }, [dismissed, pathname])
 
   const closeForGood = () => {
     setOpenPath(null)
@@ -91,10 +117,14 @@ export default function HoneyBubble() {
     try { localStorage.setItem(DISMISS_KEY, '1') } catch { /* ignore */ }
   }
 
-  if (suppressed(pathname) || hidden) return null
+  if (hidden(pathname) || dismissed) return null
+
+  const classes = ['hb', open ? 'hb-open' : '', lifted(pathname) ? 'hb-lifted' : '']
+    .filter(Boolean)
+    .join(' ')
 
   return (
-    <div className={open ? 'hb hb-open' : 'hb'}>
+    <div className={classes}>
       {open && (
         <div className="hb-card" role="dialog" aria-label={`Chat with ${HONEY_NAME}`}>
           <div className="hb-card-top">
@@ -156,7 +186,6 @@ export default function HoneyBubble() {
         .hb {
           position: fixed;
           right: 18px;
-          /* Clear of the mobile tab bar (58px + the iPhone home bar). */
           bottom: calc(18px + env(safe-area-inset-bottom, 0px));
           z-index: 140;
           display: flex;
@@ -167,6 +196,14 @@ export default function HoneyBubble() {
           pointer-events: none;
         }
         .hb > :global(*) { pointer-events: auto; }
+
+        /* Pages whose own action bar sits at the bottom. Measured, not guessed:
+           the bar on /looking and /list-your-place is 107px tall at both phone
+           and desktop width, so this is one rule rather than a mobile override,
+           and it leaves a real gap above it. The doubled class is deliberate —
+           the phone media query below re-declares bottom on .hb, and at equal
+           specificity that later rule would quietly undo the lift. */
+        .hb.hb-lifted { bottom: calc(124px + env(safe-area-inset-bottom, 0px)); }
 
         /* ── THE CARD ── */
 

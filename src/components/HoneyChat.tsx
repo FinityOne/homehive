@@ -627,7 +627,11 @@ function HoneyStyles() {
     <style jsx global>{`
       @import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist:wght@300;400;500;600;700&display=swap');
 
-      html, body { margin: 0; }
+      /* Only while the chat is mounted (styled-jsx injects and removes these
+         with the component). The page is a fixed-height app frame, not a
+         document: the transcript scrolls inside the panel, and the page behind
+         it must not scroll at all, or the composer rides off the bottom. */
+      html, body { margin: 0; height: 100%; overflow: hidden; }
 
       .honey {
         /* Dark-surface aliases. The page is the one place in the public app
@@ -644,7 +648,15 @@ function HoneyStyles() {
         --h-on-dark-2:  rgba(255, 247, 242, 0.62);
 
         position: relative;
-        min-height: 100dvh;
+        /* A fixed height, never a minimum. With min-height, a long transcript
+           grows the root past the viewport instead of being constrained by it,
+           so the scroller never gets a bounded height to scroll within — the
+           thread runs off the bottom of the screen and takes the composer with
+           it, while the page cannot scroll either. vh first, as the fallback
+           for browsers without dvh. */
+        height: 100vh;
+        height: 100dvh;
+        max-height: 100dvh;
         display: flex;
         flex-direction: column;
         font-family: 'Geist', system-ui, -apple-system, sans-serif;
@@ -750,13 +762,15 @@ function HoneyStyles() {
 
       .hc-shell {
         position: relative; z-index: 2;
-        flex: 1; min-height: 0;
+        flex: 1; min-height: 0; overflow: hidden;
         display: flex; justify-content: center;
         padding: 0 max(12px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-bottom));
       }
       .hc-panel {
         width: 100%; max-width: 860px;
-        display: flex; flex-direction: column; min-height: 0;
+        /* max-height as well as min-height: 0 — the panel must never be taller
+           than the space the shell gives it, whatever the thread does. */
+        display: flex; flex-direction: column; min-height: 0; max-height: 100%;
         border-radius: 26px;
         border: 1px solid var(--h-glass-line);
         background: linear-gradient(180deg, rgba(255,247,242,0.09), rgba(255,247,242,0.045));

@@ -19,7 +19,7 @@ import { existsSync } from 'node:fs'
 import {
   JOURNEYS, JOURNEY_BY_ID, POPUP_PROMPTS, HONEY_GREETING, HONEY_PATH,
   COST_CHECKLIST, criteriaFrom, mergeAnswers, nextNode, findNode,
-  routeFreeText, summaryChips, moveInOptions, honeyToday,
+  routeFreeText, summaryChips, moveInOptions, honeyToday, sanitizeAnswers,
 } from '../src/lib/honey.ts'
 import {
   REQUEST_TYPES, SPACE_TYPES, LEASE_LENGTHS, COMMUTE_MODES,
@@ -234,6 +234,77 @@ check('the read-back chips describe only what was actually answered', () => {
   assert.ok(chips.some(c => c.includes('walking')))
   // Nothing invented: no chip may appear for a field left blank.
   assert.ok(!chips.some(c => c.includes('undefined') || c.includes('NaN')))
+})
+
+// ── THE WIRE ─────────────────────────────────────────────────────────────────
+
+check('an absent budget stays absent instead of becoming zero', () => {
+  // The bug this exists to prevent shipped: `Number(null)` is 0, not NaN, so a
+  // null ceiling validated into a ceiling of *zero*. "Over $1,300" sets
+  // budget_max: null, which meant every listing priced above nothing was
+  // disqualified and the student was told there was nothing close.
+  const a = sanitizeAnswers({ budget_min: 1300, budget_max: null })
+  assert.equal(a.budget_max, null, 'a null ceiling must stay null')
+  assert.equal(a.budget_min, 1300)
+
+  for (const blank of [null, undefined, '']) {
+    assert.equal(sanitizeAnswers({ budget_min: blank }).budget_min, null)
+    assert.equal(sanitizeAnswers({ budget_max: blank }).budget_max, null)
+    assert.equal(sanitizeAnswers({ max_commute_minutes: blank }).max_commute_minutes, null)
+  }
+  // And a booleans-as-numbers coercion (`Number(true)` is 1) stays out.
+  assert.equal(sanitizeAnswers({ budget_max: true }).budget_max, null)
+})
+
+check('every budget option survives the round trip it will actually make', () => {
+  // The chat posts criteria built from the chips; whatever the chips set has
+  // to come back out of the validator unchanged, or the matcher scores
+  // something the student never said.
+  for (const j of JOURNEYS) {
+    for (const o of allOptions(j)) {
+      const patch = o.patch ?? {}
+      if (!('budget_min' in patch) && !('budget_max' in patch)) continue
+      const back = sanitizeAnswers(criteriaFrom(mergeAnswers({}, patch)))
+      assert.equal(back.budget_min, patch.budget_min ?? null, `${j.id}/${o.id} budget_min`)
+      assert.equal(back.budget_max, patch.budget_max ?? null, `${j.id}/${o.id} budget_max`)
+    }
+  }
+})
+
+check('a hostile body cannot reach the matcher', () => {
+  const a = sanitizeAnswers({
+    request_type: 'DROP TABLE',
+    space_type: { evil: true },
+    lease_length: 'forever',
+    commute_mode: 'teleport',
+    parking: 'valet',
+    move_in_from: '2026-13-45',
+    occupants: 9999,
+    budget_max: -5,
+    must_haves: ['Helipad', 'Furnished', 'Furnished'],
+    areas: ['anywhere'],
+  })
+  assert.equal(a.request_type, undefined)
+  assert.equal(a.space_type, null)
+  assert.equal(a.lease_length, null)
+  assert.equal(a.commute_mode, null)
+  assert.equal(a.parking, null)
+  assert.equal(a.move_in_from, null, 'an impossible date must not reach date arithmetic')
+  assert.equal(a.occupants, 1, 'an out-of-range count falls back to one')
+  assert.equal(a.budget_max, null)
+  assert.deepEqual(a.must_haves, ['Furnished'], 'unknown chips dropped, duplicates collapsed')
+  assert.deepEqual(a.areas, [])
+  // Whatever came in, what comes out is a request the matcher accepts.
+  assert.doesNotThrow(() => findMatches([], criteriaFrom(a), 6))
+})
+
+check('an empty or junk body is still a usable request', () => {
+  for (const body of [null, undefined, {}, 'nonsense', 42, []]) {
+    const c = criteriaFrom(sanitizeAnswers(body))
+    assert.equal(c.request_type, 'room')
+    assert.equal(c.occupants, 1)
+    assert.doesNotThrow(() => findMatches([], c, 6))
+  }
 })
 
 // ── EDITORIAL RULES ──────────────────────────────────────────────────────────
