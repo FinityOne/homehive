@@ -77,6 +77,12 @@ export async function GET(req: Request) {
       .from('growth_campaigns')
       .select('property_id, channel, created_at')
       .eq('is_archived', false)
+      // Only campaigns WE minted. This board answers "what has been done for
+      // this account, and when", and ranks the landlords nobody has promoted.
+      // A landlord who flyers their own house from /landlord/promote owns their
+      // campaign rows (`owner_id` is set), and counting those here would mark
+      // the one building that is asking for help as already handled.
+      .is('owner_id', null)
       .limit(5_000),
     growthAdmin
       .from('property_page_views')

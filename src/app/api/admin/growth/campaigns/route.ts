@@ -32,6 +32,11 @@ export async function GET(req: Request) {
     growthAdmin
       .from('growth_campaigns')
       .select('id, created_at, label, channel, destination, path, property_id, utm_source, utm_medium, utm_campaign, utm_content, short_code, notes, is_archived')
+      // Platform campaigns only. `owner_id` is set on the links landlords mint
+      // for themselves at /landlord/promote; those are theirs to manage and
+      // mixing them in here would make this list unreadable and let an admin
+      // re-point a link a landlord has already printed.
+      .is('owner_id', null)
       .order('created_at', { ascending: false })
       .limit(500),
     publicListings(LISTING_SELECT).order('name'),
@@ -231,7 +236,10 @@ export async function PATCH(req: Request) {
     return Response.json({ error: 'Nothing to change' }, { status: 400 })
   }
 
-  const { error } = await growthAdmin.from('growth_campaigns').update(patch).eq('id', body.id)
+  // Scoped to platform campaigns: a landlord's own link is theirs, and
+  // re-pointing one they have already printed is not an admin's call.
+  const { error } = await growthAdmin
+    .from('growth_campaigns').update(patch).eq('id', body.id).is('owner_id', null)
   if (error) {
     console.error('[growth/campaigns] update failed', error)
     return Response.json({ error: error.message }, { status: 500 })

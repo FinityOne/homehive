@@ -132,6 +132,8 @@ async function buildKit(landlordId: string, userId: string): Promise<Kit | Block
       .from('growth_campaigns')
       .select('short_code')
       .eq('utm_campaign', utm_campaign)
+      // Ours, not the landlord's own. Their self-minted links carry `owner_id`.
+      .is('owner_id', null)
       .maybeSingle<{ short_code: string }>()
 
     let code = existing?.short_code

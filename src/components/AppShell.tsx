@@ -74,6 +74,13 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
       label: 'Leasing',
       items: [
         { href: '/landlord/listings',          label: 'Listings',         icon: 'building',    primary: true },
+        // Promotion sits right after Listings, and before everything paid,
+        // because it is the next thing to do once a listing is live and it is
+        // free — a landlord on no plan should meet an open door here rather
+        // than four locks in a row. `exact` so the sibling below keeps its own
+        // highlight instead of both lighting up.
+        { href: '/landlord/promote',           label: 'Promote',          icon: 'megaphone',   exact: true, primary: true },
+        { href: '/landlord/promote/links',     label: 'Share links',      icon: 'link',        short: 'Links' },
         { href: '/landlord/performance',       label: 'Performance',      icon: 'eye',         primary: true },
         { href: '/landlord/leads',             label: 'Leads',            icon: 'target',      primary: true },
         { href: '/landlord/comments',          label: 'Comments',         icon: 'message' },

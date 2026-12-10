@@ -278,14 +278,73 @@ export default async function ForLandlordsPage() {
         </div>
       </div>
 
+      {/* FREE MARKETING TOOLS
+          Added when promotion became a free feature. It goes immediately before
+          pricing on purpose: the objection this page has to clear is "a listing
+          nobody sees is worth nothing", and the answer is that getting it seen
+          costs nothing either. */}
+      <div className="section">
+        <div className="wrap">
+          <div className="section-label">Free marketing kit</div>
+          <div className="section-h2">We don&apos;t just host your listing. We help you push it.</div>
+          <div className="section-sub">
+            Posting is free — and so is everything that gets the listing in front of students.
+            You know which laundry room has a noticeboard and which group chat your current
+            tenants are in. This is the kit for it, open on every account including a free one.
+          </div>
+
+          <div className="type-grid">
+            <div className="type-card">
+              <div className="type-icon">📝</div>
+              <div className="type-title">Posts, already written</div>
+              <div className="type-desc">
+                A group post for the ASU housing pages, a reply for someone asking in a thread, an
+                email a department can forward, and a text — all built from your listing, in your
+                voice, so nothing in them can contradict the rent on your page.
+              </div>
+              <span className="type-tag">Free</span>
+            </div>
+            <div className="type-card">
+              <div className="type-icon">🖨️</div>
+              <div className="type-title">Flyers you actually print</div>
+              <div className="type-desc">
+                A campus flyer with eight tear-off tabs, a half-sheet handout and a fold-up table
+                tent, laid out at real paper size with a QR code that stays sharp at any printer
+                resolution.
+              </div>
+              <span className="type-tag">Free</span>
+            </div>
+            <div className="type-card">
+              <div className="type-icon">🔗</div>
+              <div className="type-title">Links that tell you what worked</div>
+              <div className="type-desc">
+                One short link per place you post. Without it, every arrival reads as
+                &ldquo;direct&rdquo; and the group post that filled the house looks identical to the
+                flyer nobody scanned.
+              </div>
+              <span className="type-tag">Free</span>
+            </div>
+          </div>
+
+          <a
+            href="/features"
+            className="btn-ghost"
+            style={{ display: 'block', textAlign: 'center', maxWidth: '340px', margin: '24px auto 0' }}
+          >
+            Every feature, free versus plan &rarr;
+          </a>
+        </div>
+      </div>
+
       {/* PRICING */}
       <div className="section">
         <div className="wrap">
           <div className="section-label">Pricing</div>
           <div className="section-h2">One price. Every feature.</div>
           <div className="section-sub">
-            Listing is free — post up to {FREE_PROPERTY_LIMIT} properties and every one goes live to
-            students immediately. A plan is what unlocks the students who inquire, priced by
+            Listing is free — post up to {FREE_PROPERTY_LIMIT} properties, publish them live to
+            students immediately, and promote them with the whole marketing kit at no cost. A
+            plan is what unlocks the students who inquire, priced by
             how many properties you list and nothing else. No per-lead charges, no commission
             when a room fills, no setup fee. Cancel any time.
           </div>

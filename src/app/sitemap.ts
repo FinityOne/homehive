@@ -56,6 +56,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.75,
     },
     {
+      // The full free-versus-plan breakdown. Ranked with pricing rather than
+      // below it: "what is free" is the question a landlord searches first.
+      url: `${SITE_URL}/features`,
+      lastModified: now,
+      changeFrequency: 'monthly',
+      priority: 0.78,
+    },
+    {
       url: `${SITE_URL}/blog`,
       lastModified: now,
       changeFrequency: 'weekly',
