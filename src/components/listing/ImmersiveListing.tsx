@@ -1,0 +1,990 @@
+'use client'
+
+/**
+ * The immersive listing read.
+ *
+ * One continuous scroll: the home pinned on a map, a descent from street grid
+ * to roof, then the photos floating through space with the property's facts
+ * popping in and out beside them, and finally the inquiry form on solid ground.
+ *
+ * Three decisions carry the whole file:
+ *
+ *  1. **Real scroll, never hijacked.** The track is a tall element and the
+ *     stage is `position: sticky` inside it. The reader's wheel, trackpad,
+ *     touch, Page Down, scrollbar and Find-on-page all keep working, and the
+ *     back button lands where they left. Intercepting wheel events to "drive"
+ *     the animation is what makes these pages feel broken.
+ *  2. **No React state per frame.** A scroll handler that calls `setState` at
+ *     60fps re-renders twenty photos a second. The frame loop writes
+ *     `style.transform` / `style.opacity` on nodes it holds in refs; React
+ *     renders the stage exactly once. The only state the loop touches is the
+ *     HUD's photo counter, and only when the whole number changes.
+ *  3. **Photos load as they are approached.** Every beat lives inside the
+ *     viewport, so `loading="lazy"` would not defer a single one of them — the
+ *     browser would fetch all twenty on open. The loop assigns `src` a couple
+ *     of beats ahead instead.
+ *
+ * Readers who ask for less motion get the same content as a plain stacked
+ * document; see `StaticRead` below.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
+import type { Map as LeafletMap } from 'leaflet'
+import type { Property } from '@/lib/properties'
+import type { PropertyFaq } from '@/lib/faqs'
+import type { SocialProof } from '@/lib/listingPulse'
+import {
+  type Beat,
+  type Panel,
+  availabilityLine,
+  beatProgress,
+  buildImmersiveScript,
+  photoOpacity,
+  photoProgress,
+} from '@/lib/immersiveListing'
+import {
+  TILE_ATTRIBUTION,
+  TILE_MAX_ZOOM,
+  TILE_URL,
+} from '@/lib/listingGeo'
+import { trackListingEvent } from '@/lib/listingEvents'
+import SaveButton from '@/components/SaveButton'
+import ListingMap from '@/components/listing/ListingMap'
+
+// ── Easing ───────────────────────────────────────────────────────────────────
+const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n)
+/** 0 below `a`, 1 above `b`, smooth in between. */
+function smoothstep(a: number, b: number, x: number): number {
+  if (b === a) return x >= b ? 1 : 0
+  const t = clamp01((x - a) / (b - a))
+  return t * t * (3 - 2 * t)
+}
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+export default function ImmersiveListing({
+  home,
+  faqs,
+  socialProof,
+  iconFor,
+  form,
+  onUseClassic,
+  onPhotoClick,
+}: {
+  home: Property
+  faqs: PropertyFaq[]
+  socialProof: SocialProof | null
+  iconFor: (tag: string) => string
+  /** The page's own inquiry form, rendered on solid ground after the scroll. */
+  form: React.ReactNode
+  onUseClassic: () => void
+  onPhotoClick?: (index: number) => void
+}) {
+  const script = useMemo(() => buildImmersiveScript(home, faqs, iconFor), [home, faqs, iconFor])
+  const { approach, beats, stageVh } = script
+
+  const trackRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const spaceRef = useRef<HTMLDivElement>(null)
+  const mapHolderRef = useRef<HTMLDivElement>(null)
+  const mapWrapRef = useRef<HTMLDivElement>(null)
+  const openingRef = useRef<HTMLDivElement>(null)
+  const hintRef = useRef<HTMLDivElement>(null)
+  const railFillRef = useRef<HTMLDivElement>(null)
+  const photoRefs = useRef<(HTMLElement | null)[]>([])
+  const panelRefs = useRef<(HTMLElement | null)[]>([])
+  const imgRefs = useRef<(HTMLImageElement | null)[]>([])
+
+  const mapRef = useRef<LeafletMap | null>(null)
+  const frameRef = useRef(0)
+  const primedRef = useRef<Set<number>>(new Set())
+  const galleryFiredRef = useRef(false)
+  // On a wide screen the facts sit beside the photo, so the photo steps aside
+  // to make room; on a phone they are stacked and it must not move.
+  const wideRef = useRef(true)
+
+  // `static` is the reduced-motion read: the same beats as ordinary stacked
+  // blocks. Resolved in an effect so the first paint is identical on server and
+  // client.
+  const [staticMode, setStaticMode] = useState(false)
+  // The photo counter is the only thing the frame loop hands to React, and only
+  // when the whole number changes. The ref mirrors it so `draw` does not have
+  // to depend on the state it sets.
+  const [current, setCurrent] = useState(0)
+  const currentRef = useRef(0)
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 861px)')
+    const sync = () => { wideRef.current = mq.matches }
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const sync = () => setStaticMode(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+
+  // ── The map act ────────────────────────────────────────────────────────────
+  // The basemap is the shared keyless tile set, inverted to dark in CSS: the
+  // descent ends in deep space, and a cream-white map flashing to near-black
+  // at the handover reads as a page crash. There is no dark tile set to reach
+  // for — see TILE_URL.
+  useEffect(() => {
+    if (staticMode || !approach || !mapHolderRef.current) return
+    let dead = false
+    Promise.all([import('leaflet'), import('leaflet/dist/leaflet.css')]).then(([L]) => {
+      if (dead || !mapHolderRef.current) return
+      const map = L.map(mapHolderRef.current, {
+        center: [approach.lat, approach.lng],
+        zoom: approach.zoomFrom,
+        // Fractional zoom. Without `zoomSnap: 0` Leaflet rounds every
+        // `setZoom` to the nearest step and the descent becomes a staircase.
+        zoomSnap: 0,
+        zoomDelta: 0.25,
+        zoomControl: false,
+        attributionControl: false,
+        // The map must not consume the scroll that is driving it, and it must
+        // not be draggable — the pin is the subject, not a starting point.
+        scrollWheelZoom: false,
+        dragging: false,
+        touchZoom: false,
+        doubleClickZoom: false,
+        keyboard: false,
+        fadeAnimation: false,
+      })
+      mapRef.current = map
+      L.tileLayer(TILE_URL, { maxZoom: TILE_MAX_ZOOM }).addTo(map)
+      L.control.attribution({ position: 'bottomright', prefix: false })
+        .addAttribution(TILE_ATTRIBUTION)
+        .addTo(map)
+      L.marker([approach.lat, approach.lng], {
+        interactive: false,
+        icon: L.divIcon({
+          className: '',
+          html: `<div class="imm-pin"><span class="imm-pin-dot"></span><span class="imm-pin-ring"></span></div>`,
+          iconSize: [26, 26],
+          iconAnchor: [13, 13],
+        }),
+      }).addTo(map)
+      // The stage is sized in vh and Leaflet measured it before layout settled.
+      requestAnimationFrame(() => map.invalidateSize())
+    })
+    return () => {
+      dead = true
+      mapRef.current?.remove()
+      mapRef.current = null
+    }
+  }, [approach, staticMode])
+
+  // ── Frame loop ─────────────────────────────────────────────────────────────
+
+  /**
+   * Give a beat's photo its `src`. Every beat sits inside the viewport, so the
+   * browser's own lazy loading would defer none of them — it would fetch all
+   * twenty on open. The loop calls this a couple of beats ahead instead.
+   */
+  const prime = useCallback(
+    (i: number) => {
+      if (i < 0 || i >= beats.length || primedRef.current.has(i)) return
+      const img = imgRefs.current[i]
+      const url = beats[i]?.photo?.url
+      if (!img || !url) return
+      primedRef.current.add(i)
+      img.src = url
+    },
+    [beats],
+  )
+
+  const draw = useCallback(() => {
+    frameRef.current = 0
+    const track = trackRef.current
+    const stage = stageRef.current
+    if (!track || !stage) return
+
+    // The stage pins once the track's top edge passes the sticky offset, so
+    // scrolled distance is measured from that point, not from the viewport top.
+    const stickyTop = parseFloat(getComputedStyle(stage).top) || 0
+    const travel = track.offsetHeight - stage.offsetHeight
+    if (travel <= 0) return
+    const prog = clamp01((stickyTop - track.getBoundingClientRect().top) / travel)
+
+    if (railFillRef.current) railFillRef.current.style.transform = `scaleY(${prog})`
+    if (hintRef.current) hintRef.current.style.opacity = String(1 - smoothstep(0.01, 0.08, prog))
+
+    // The map act.
+    if (approach) {
+      const lp = clamp01(prog / Math.max(0.0001, approach.end))
+      const map = mapRef.current
+      if (map) {
+        // Ease the descent: slow out of the city grid, quick through the
+        // neighbourhood, settling on the roof.
+        const z = lerp(approach.zoomFrom, approach.zoomTo, lp * lp * (3 - 2 * lp))
+        map.setView([approach.lat, approach.lng], z, { animate: false })
+      }
+      if (mapWrapRef.current) {
+        // The map hands over to the first photo: it scales past the viewer and
+        // blurs out rather than cutting.
+        const exit = smoothstep(0.78, 1, lp)
+        const el = mapWrapRef.current
+        el.style.opacity = String(1 - exit)
+        el.style.transform = `scale(${1 + exit * 0.5})`
+        el.style.filter = exit > 0.01 ? `blur(${exit * 14}px)` : 'none'
+        el.style.visibility = prog > approach.end + 0.02 ? 'hidden' : 'visible'
+      }
+      if (openingRef.current) {
+        // Full strength from the first frame — the name of the home is the
+        // first thing a reader should see — and gone only once the descent is
+        // nearly over and the first photo is arriving.
+        openingRef.current.style.opacity = String(1 - smoothstep(0.72, 0.94, lp))
+        openingRef.current.style.transform = `translateY(${lerp(0, -26, lp)}px)`
+      }
+      if (spaceRef.current) spaceRef.current.style.opacity = String(smoothstep(0.55, 0.95, lp))
+    }
+
+    // Which beat the reader is in. Found up front rather than tracked through
+    // the loop, so priming can reach *ahead* of the active beat.
+    let activeIdx = beats.findIndex(b => prog >= b.start && prog < b.end)
+    if (activeIdx === -1) activeIdx = prog >= 1 ? beats.length - 1 : 0
+
+    for (let i = 0; i < beats.length; i++) {
+      const beat = beats[i]
+      const lp = beatProgress(beat, prog)
+
+      const photoEl = photoRefs.current[i]
+      if (photoEl) {
+        // Photos run on the overlapping window that `photoOpacity` defines;
+        // panels run on the beat's own, so two photos cross in space while
+        // only one panel is ever readable.
+        const pp = photoProgress(beat, prog)
+        const vis = photoOpacity(beat, prog)
+        photoEl.style.opacity = String(vis)
+        photoEl.style.visibility = vis < 0.01 ? 'hidden' : 'visible'
+        // Drifting through space: each photo arrives from below and behind and
+        // leaves past the viewer. The per-beat offsets alternate so the flight
+        // never looks like a slideshow on rails.
+        const drift = beat.side === 'right' ? -1 : 1
+        // Step aside for the facts card rather than letting it cover the
+        // photo's edge — only where the two share a row.
+        const makeRoom = beat.panel && wideRef.current ? drift * 118 : 0
+        // Out of focus exactly when it is faint, whichever end it is at — and
+        // squared, so a photo is sharp for almost all of its beat. A linear
+        // falloff left both photos visibly soft through every crossing, which
+        // on a phone reads as a dirty screen rather than depth.
+        const soft = 1 - vis
+        const blur = soft * soft * 11
+        photoEl.style.transform =
+          `translate3d(${makeRoom + drift * lerp(26, -26, pp)}px, ${lerp(90, -90, pp)}px, 0)` +
+          ` scale(${lerp(0.78, 1.26, pp)}) rotate(${drift * lerp(2.6, -2.6, pp)}deg)`
+        photoEl.style.filter = blur > 0.3 ? `blur(${blur}px)` : 'none'
+      }
+
+      const panelEl = panelRefs.current[i]
+      if (panelEl) {
+        // The facts land after the photo and leave before it, so they read as
+        // annotations on that photo rather than a competing slide.
+        const arrive = smoothstep(0.14, 0.42, lp)
+        const leave = smoothstep(0.62, 0.9, lp)
+        const vis = arrive * (1 - leave)
+        panelEl.style.opacity = String(vis)
+        panelEl.style.visibility = vis < 0.01 ? 'hidden' : 'visible'
+        panelEl.style.pointerEvents = vis > 0.6 ? 'auto' : 'none'
+        const from = beat.side === 'right' ? 1 : -1
+        panelEl.style.transform =
+          `translate3d(${from * (lerp(64, -10, arrive) + leave * 44)}px, ${lerp(16, 0, arrive)}px, 0)`
+      }
+    }
+
+    for (let i = activeIdx - 1; i <= activeIdx + 2; i++) prime(i)
+
+    const shownPhoto = beats[activeIdx]?.photo
+    if (shownPhoto) {
+      if (shownPhoto.index !== currentRef.current) {
+        currentRef.current = shownPhoto.index
+        setCurrent(shownPhoto.index)
+      }
+      if (!galleryFiredRef.current) {
+        galleryFiredRef.current = true
+        trackListingEvent({ property_slug: home.slug, event_type: 'gallery_open', surface: 'listing' })
+      }
+    }
+  }, [approach, beats, prime, home.slug])
+
+  useEffect(() => {
+    if (staticMode) return
+    const onScroll = () => {
+      if (!frameRef.current) frameRef.current = requestAnimationFrame(draw)
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    // Draw once on mount so a deep link or a restored scroll position doesn't
+    // open on a blank stage.
+    onScroll()
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      if (frameRef.current) cancelAnimationFrame(frameRef.current)
+      frameRef.current = 0
+    }
+  }, [draw, staticMode])
+
+  // In the static read every photo is in the document, so hand them all over
+  // to the browser's own lazy loading.
+  useEffect(() => {
+    if (!staticMode) return
+    beats.forEach((_, i) => prime(i))
+  }, [staticMode, beats, prime])
+
+  // ── Jumping between beats ──────────────────────────────────────────────────
+  const toOutro = useCallback(() => {
+    document.getElementById('imm-outro')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [])
+
+  /**
+   * Arrow keys step whole beats. Each target is an act's *hold centre*, never a
+   * boundary: on a boundary two beats are both half-faded and nothing on screen
+   * is legible.
+   */
+  const centres = useMemo(() => {
+    const cs: number[] = []
+    if (approach) cs.push(approach.end * 0.62)
+    beats.forEach(b => cs.push(b.start + (b.end - b.start) * 0.5))
+    return cs
+  }, [approach, beats])
+
+  const jump = useCallback(
+    (dir: 1 | -1) => {
+      const track = trackRef.current
+      const stage = stageRef.current
+      if (!track || !stage) return
+      const travel = track.offsetHeight - stage.offsetHeight
+      if (travel <= 0) return
+      const stickyTop = parseFloat(getComputedStyle(stage).top) || 0
+      const base = track.getBoundingClientRect().top + window.scrollY - stickyTop
+      const prog = clamp01((window.scrollY - base) / travel)
+      const target =
+        dir === 1
+          ? centres.find(c => c > prog + 0.004)
+          : [...centres].reverse().find(c => c < prog - 0.004)
+      if (target == null) {
+        // Past the last beat the next step is the form; before the first, the
+        // reader is already at the top.
+        if (dir === 1) toOutro()
+        return
+      }
+      window.scrollTo({ top: base + target * travel, behavior: 'smooth' })
+    },
+    [centres, toOutro],
+  )
+
+  useEffect(() => {
+    if (staticMode) return
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return
+      if (e.key === 'ArrowRight') { e.preventDefault(); jump(1) }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); jump(-1) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [jump, staticMode])
+
+  const priceLabel =
+    home.rental_mode === 'by_room'
+      ? `$${home.price.toLocaleString()}/mo · per room`
+      : `$${home.price.toLocaleString()}/mo`
+
+  // ───────────────────────────────────────────────────────────────────────────
+  return (
+    <div className="imm">
+      <style>{CSS}</style>
+
+      {/* The reel: chrome plus the pinned stage. The chrome is sticky within
+          THIS element rather than the page, so a dark bar does not ride on
+          over the cream form at the end of the scroll. */}
+      <div className="imm-reel">
+      {/* Top chrome: always reachable, never part of the animation.
+          The price and photo count live up here rather than in the bottom bar
+          because the site's concierge launcher sits in the bottom-left corner
+          of every page and would cover them. */}
+      <div className="imm-chrome">
+        <div className="imm-chrome-left">
+          <Link className="imm-back" href="/homes">← All homes</Link>
+          <span className="imm-chrome-price">{priceLabel}</span>
+          {script.photoCount > 0 && (
+            <span className="imm-chrome-count">
+              {Math.min(current + 1, script.photoCount)} / {script.photoCount}
+            </span>
+          )}
+        </div>
+        <div className="imm-chrome-right">
+          {/* SaveButton positions itself in the top-right of a relative
+              parent, so it needs a box of its own to sit in. */}
+          <span className="imm-save"><SaveButton slug={home.slug} /></span>
+          <button className="imm-toggle" onClick={onUseClassic}>
+            Classic view
+          </button>
+        </div>
+      </div>
+
+      {staticMode ? (
+        <StaticRead
+          home={home}
+          beats={beats}
+          script={script}
+          imgRefs={imgRefs}
+          onPhotoClick={onPhotoClick}
+        />
+      ) : (
+        <div className="imm-track" ref={trackRef} style={{ height: `${stageVh}vh` }}>
+          <div className="imm-stage" ref={stageRef}>
+            {/* Deep space behind the photos; fades up as the map act ends. */}
+            <div className="imm-space" ref={spaceRef} style={{ opacity: approach ? 0 : 1 }}>
+              <div className="imm-space-glow" />
+            </div>
+
+            {approach && (
+              <div className="imm-map-wrap" ref={mapWrapRef}>
+                <div className="imm-map" ref={mapHolderRef} />
+                <div className="imm-map-veil" />
+                <div className="imm-opening" ref={openingRef}>
+                  <div className="imm-opening-eyebrow">{availabilityLine(home)}</div>
+                  <h1 className="imm-opening-name">{home.name}</h1>
+                  {script.openingLines.map(line => (
+                    <div className="imm-opening-line" key={line}>{line}</div>
+                  ))}
+                  <div className="imm-opening-price">{priceLabel}</div>
+                  {socialProof && <div className="imm-opening-proof">👀 {socialProof.text}</div>}
+                </div>
+              </div>
+            )}
+
+            {/* Beats. Rendered once; the frame loop moves them. */}
+            {beats.map((beat, i) => (
+              <div className="imm-beat" key={beat.id}>
+                {beat.photo && (
+                  <figure
+                    className="imm-photo"
+                    ref={el => { photoRefs.current[i] = el }}
+                    style={{ opacity: 0, visibility: 'hidden' }}
+                    onClick={() => onPhotoClick?.(beat.photo!.index)}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      ref={el => { imgRefs.current[i] = el }}
+                      alt={`${home.name} — photo ${beat.photo.index + 1}`}
+                      decoding="async"
+                    />
+                  </figure>
+                )}
+                {beat.panel && (
+                  <aside
+                    className={`imm-panel imm-panel-${beat.side}`}
+                    ref={el => { panelRefs.current[i] = el }}
+                    style={{ opacity: 0, visibility: 'hidden' }}
+                  >
+                    <PanelBody panel={beat.panel} />
+                  </aside>
+                )}
+              </div>
+            ))}
+
+            {/* The one action, bottom-right and out of the concierge
+                launcher's corner. */}
+            <div className="imm-hud">
+              <button className="imm-hud-cta" onClick={toOutro}>Check availability →</button>
+            </div>
+
+            <div className="imm-rail" aria-hidden="true">
+              <div className="imm-rail-fill" ref={railFillRef} />
+            </div>
+
+            <div className="imm-hint" ref={hintRef}>
+              <span>Scroll to arrive</span>
+              <span className="imm-hint-arrow">↓</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      </div>{/* /imm-reel */}
+
+      {/* Solid ground: the form, and the way back to the conventional page. */}
+      <section className="imm-outro" id="imm-outro">
+        <div className="imm-outro-inner">
+          <div className="imm-outro-copy">
+            <div className="imm-outro-eyebrow">{availabilityLine(home)}</div>
+            <h2 className="imm-outro-name">{home.name}</h2>
+            <p className="imm-outro-addr">{home.address}</p>
+            <div className="imm-outro-links">
+              <button className="imm-outro-link" onClick={onUseClassic}>
+                Read the conventional listing page →
+              </button>
+              <Link className="imm-outro-link" href="/homes">Browse more homes near ASU →</Link>
+            </div>
+          </div>
+          <div className="imm-outro-form">{form}</div>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+// ── Panels ───────────────────────────────────────────────────────────────────
+function PanelBody({ panel }: { panel: Panel }) {
+  return (
+    <>
+      <div className="imm-panel-title">{panel.title}</div>
+      {panel.kind === 'facts' && (
+        <dl className="imm-facts">
+          {panel.facts.map(f => (
+            <div className="imm-fact" key={f.label}>
+              <dt>{f.label}</dt>
+              <dd>{f.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {panel.kind === 'prose' && <p className="imm-prose">{panel.body}</p>}
+      {panel.kind === 'list' && (
+        <ul className="imm-list">
+          {panel.items.map((item, i) => (
+            <li key={item}>
+              <span className="imm-list-icon">{panel.icons?.[i] ?? '✓'}</span>
+              <span>{item}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {panel.kind === 'rooms' && (
+        <ul className="imm-rooms">
+          {panel.rooms.map(r => (
+            <li key={r.id}>
+              <span className={`imm-room-dot${r.available ? ' open' : ''}`} />
+              <span className="imm-room-name">{r.name}</span>
+              <span className="imm-room-price">${r.price.toLocaleString()}/mo</span>
+              <span className="imm-room-state">{r.available ? 'Open' : 'Filled'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {panel.kind === 'pricing' && (
+        <>
+          <dl className="imm-facts">
+            {panel.rows.map(r => (
+              <div className="imm-fact" key={r.label}>
+                <dt>{r.label}</dt>
+                <dd className={r.good ? 'good' : undefined}>{r.value}</dd>
+              </div>
+            ))}
+          </dl>
+          {panel.total && (
+            <div className="imm-total">
+              <span>{panel.total.label}</span>
+              <strong>{panel.total.value}</strong>
+            </div>
+          )}
+          <p className="imm-note">{panel.note}</p>
+        </>
+      )}
+      {panel.kind === 'nearby' && (
+        <ul className="imm-nearby">
+          {panel.items.map(n => (
+            <li key={n.place}>
+              <span>{n.place}</span>
+              <strong>{n.travel_time}</strong>
+            </li>
+          ))}
+        </ul>
+      )}
+      {panel.kind === 'faq' && (
+        <>
+          <ul className="imm-faq">
+            {panel.items.map(f => (
+              <li key={f.question}>
+                <div className="imm-faq-q">{f.question}</div>
+                <div className="imm-faq-a">{f.answer}</div>
+              </li>
+            ))}
+          </ul>
+          {panel.moreHref && (
+            <a className="imm-note imm-faq-more" href={panel.moreHref}>All questions →</a>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
+// ── Reduced-motion read ──────────────────────────────────────────────────────
+// Same beats, same order, no pinning and no transforms. A reader who has asked
+// their system for less motion gets the content, not an apology.
+function StaticRead({
+  home,
+  beats,
+  script,
+  imgRefs,
+  onPhotoClick,
+}: {
+  home: Property
+  beats: Beat[]
+  script: ReturnType<typeof buildImmersiveScript>
+  imgRefs: React.RefObject<(HTMLImageElement | null)[]>
+  onPhotoClick?: (index: number) => void
+}) {
+  return (
+    <div className="imm-static">
+      <header className="imm-static-head">
+        <div className="imm-opening-eyebrow">{availabilityLine(home)}</div>
+        <h1 className="imm-opening-name">{home.name}</h1>
+        {script.openingLines.map(line => (
+          <div className="imm-opening-line" key={line}>{line}</div>
+        ))}
+      </header>
+      {/* The descent cannot be shown without motion, but the place it arrives
+          at can: the same pin, as a still map. It renders nothing when the
+          listing has no coordinates. */}
+      <div className="imm-static-map">
+        <ListingMap lat={home.lat} lng={home.lng} label={home.name} height={300} rounded={18} tone="dark" />
+      </div>
+      {beats.map((beat, i) => (
+        <section className="imm-static-beat" key={beat.id}>
+          {beat.photo && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              ref={el => { imgRefs.current[i] = el }}
+              alt={`${home.name} — photo ${beat.photo.index + 1}`}
+              loading="lazy"
+              decoding="async"
+              onClick={() => onPhotoClick?.(beat.photo!.index)}
+            />
+          )}
+          {beat.panel && (
+            <aside className="imm-panel imm-panel-static">
+              <PanelBody panel={beat.panel} />
+            </aside>
+          )}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+// ── Styles ───────────────────────────────────────────────────────────────────
+// The stage is the one dark surface in the public site, so it carries the
+// logo palette inverted: maroon structure, cream type, gold for the single
+// action. Gold fills only on dark — never gold text on the cream outro.
+const CSS = `
+.imm {
+  /* The site nav is sticky at the top of every page; the stage has to pin
+     below it and below this view's own chrome bar, or the first thing the
+     reader sees is a cream strip over a dark photo. */
+  --imm-nav: 72px;
+  --imm-chrome: 56px;
+  --imm-ink: #140507;
+  --imm-maroon: #4A0F22;
+  --imm-cream: #FFF7F2;
+  --imm-gold: #FFC627;
+  background: var(--imm-ink);
+  color: var(--imm-cream);
+  font-family: var(--hh-font-ui);
+}
+@media (max-width: 860px) { .imm { --imm-nav: 58px; --imm-chrome: 52px; } }
+
+/* ── Chrome ─────────────────────────────────────────────────────────── */
+.imm-chrome {
+  position: sticky; top: var(--imm-nav); z-index: 30;
+  height: var(--imm-chrome);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 20px;
+  background: linear-gradient(to bottom, rgba(20,5,7,0.92), rgba(20,5,7,0));
+  pointer-events: none;
+}
+.imm-chrome > *, .imm-chrome-left > *, .imm-chrome-right > * { pointer-events: auto; }
+.imm-chrome-left  { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.imm-chrome-right { display: flex; align-items: center; gap: 10px; }
+.imm-chrome-price {
+  font-family: var(--hh-font-display); font-size: 18px; color: #fff;
+  letter-spacing: -0.02em; white-space: nowrap;
+}
+.imm-chrome-count {
+  font-size: 12px; color: rgba(255,247,242,0.6); font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.imm-save { position: relative; width: 44px; height: 44px; flex-shrink: 0; }
+.imm-back {
+  font-size: 13px; font-weight: 500; color: rgba(255,247,242,0.78);
+  white-space: nowrap;
+  text-decoration: none; padding: 7px 13px; border-radius: 100px;
+  background: rgba(255,247,242,0.08); border: 1px solid rgba(255,247,242,0.14);
+  backdrop-filter: blur(8px);
+}
+.imm-back:hover { color: #fff; background: rgba(255,247,242,0.14); }
+.imm-toggle {
+  font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  color: var(--imm-ink); background: var(--imm-cream); border: none;
+  padding: 8px 15px; border-radius: 100px; white-space: nowrap;
+}
+.imm-toggle:hover { background: #fff; }
+
+/* ── Track + stage ──────────────────────────────────────────────────── */
+.imm-reel  { position: relative; }
+.imm-track { position: relative; }
+.imm-stage {
+  position: sticky; top: calc(var(--imm-nav) + var(--imm-chrome));
+  height: calc(100dvh - var(--imm-nav) - var(--imm-chrome));
+  overflow: hidden;
+  /* The photos sit in a shallow 3D space; without a perspective the
+     scale/rotate reads as a flat zoom. */
+  perspective: 1400px;
+}
+.imm-space {
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(1200px 700px at 50% 18%, #3A0C1A 0%, transparent 70%),
+    radial-gradient(900px 600px at 20% 88%, #241019 0%, transparent 72%),
+    var(--imm-ink);
+}
+.imm-space-glow {
+  position: absolute; inset: 0;
+  background: radial-gradient(520px 320px at 50% 50%, rgba(255,198,39,0.07) 0%, transparent 70%);
+}
+
+/* ── Map act ────────────────────────────────────────────────────────── */
+.imm-map-wrap { position: absolute; inset: 0; transform-origin: 50% 50%; will-change: transform, opacity, filter; }
+.imm-map { position: absolute; inset: 0; background: var(--imm-ink); }
+/* The night map is made here rather than fetched: invert the shared light
+   tiles, spin the hue back so water stays blue-ish, and settle it to the
+   page's ink. The filter is on the tile pane alone — on the whole container
+   it would invert the gold pin into a blue dot. */
+.imm-map .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.86) contrast(1.08) saturate(0.6);
+}
+/* Leaflet gives its own panes z-indexes from 400 up, so anything drawn over a
+   map needs to say where it sits or it ends up under the tiles. The veil sits
+   above the tiles but below the marker pane (600) so the pin stays crisp; the
+   opening card sits above everything Leaflet owns. */
+.imm-map-veil {
+  position: absolute; inset: 0; pointer-events: none; z-index: 500;
+  background:
+    radial-gradient(60% 55% at 50% 48%, transparent 0%, rgba(20,5,7,0.5) 100%),
+    linear-gradient(to bottom, rgba(20,5,7,0.78) 0%, transparent 32%, transparent 58%, rgba(20,5,7,0.86) 100%);
+}
+.imm-pin { position: relative; width: 26px; height: 26px; }
+.imm-pin-dot {
+  position: absolute; inset: 7px; border-radius: 50%;
+  background: var(--imm-gold); box-shadow: 0 0 18px rgba(255,198,39,0.85);
+}
+.imm-pin-ring {
+  position: absolute; inset: 0; border-radius: 50%;
+  border: 2px solid rgba(255,198,39,0.65); animation: immPulse 2.4s ease-out infinite;
+}
+@keyframes immPulse {
+  0%   { transform: scale(0.7); opacity: 0.9; }
+  100% { transform: scale(2.3); opacity: 0; }
+}
+
+/* Centred with the CSS translate property rather than a transform: the frame
+   loop writes transform every frame, so a translateX(-50%) living there would
+   be wiped out and the card would drift off to the right. */
+.imm-opening {
+  position: absolute; left: 50%; bottom: 14vh; translate: -50% 0; z-index: 900;
+  width: min(620px, calc(100% - 40px)); text-align: center;
+  will-change: transform, opacity;
+}
+.imm-opening-eyebrow {
+  display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--imm-gold);
+  border: 1px solid rgba(255,198,39,0.4); border-radius: 100px; padding: 5px 13px;
+  background: rgba(255,198,39,0.1); margin-bottom: 14px;
+}
+.imm-opening-name {
+  font-family: var(--hh-font-display); font-weight: 400;
+  font-size: clamp(30px, 5.4vw, 56px); line-height: 1.06; letter-spacing: -0.025em;
+  color: #fff; margin-bottom: 10px;
+}
+.imm-opening-line { font-size: 14px; color: rgba(255,247,242,0.72); line-height: 1.6; }
+.imm-opening-price {
+  font-family: var(--hh-font-display); font-size: 26px; color: var(--imm-gold);
+  margin-top: 12px; letter-spacing: -0.02em;
+}
+.imm-opening-proof { font-size: 12.5px; color: rgba(255,247,242,0.6); margin-top: 10px; }
+
+/* ── Beats ──────────────────────────────────────────────────────────── */
+.imm-beat { position: absolute; inset: 0; pointer-events: none; }
+.imm-photo {
+  position: absolute; top: 50%; left: 50%; margin: 0;
+  width: min(62vw, 880px); height: min(68vh, 620px);
+  translate: -50% -50%;
+  border-radius: 20px; overflow: hidden; background: #1C0A0F;
+  box-shadow: 0 40px 120px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,247,242,0.08);
+  transform-origin: 50% 50%;
+  pointer-events: auto; cursor: zoom-in;
+}
+.imm-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.imm-panel {
+  position: absolute; top: 50%; translate: 0 -50%;
+  width: min(360px, calc(100vw - 44px));
+  max-height: 74vh; overflow-y: auto; overscroll-behavior: contain;
+  /* Opaque enough to read against a bright photo: these cards sit over the
+     listing's own pictures, and a lighter glass left the text fighting a
+     sunlit stucco wall. */
+  background: rgba(26,8,13,0.9);
+  border: 1px solid rgba(255,247,242,0.16);
+  backdrop-filter: blur(18px);
+  border-radius: 18px; padding: 22px 22px 24px;
+  box-shadow: 0 30px 90px rgba(0,0,0,0.5);
+}
+.imm-panel-right { right: 4vw; }
+.imm-panel-left  { left: 4vw; }
+.imm-panel-title {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--imm-gold); margin-bottom: 14px;
+}
+.imm-facts { display: flex; flex-direction: column; gap: 1px; }
+.imm-fact {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 14px;
+  padding: 9px 0; border-bottom: 1px solid rgba(255,247,242,0.1);
+}
+.imm-fact:last-child { border-bottom: none; }
+.imm-fact dt { font-size: 13px; color: rgba(255,247,242,0.62); }
+.imm-fact dd { font-size: 14px; font-weight: 600; color: #fff; text-align: right; }
+.imm-fact dd.good { color: #6EE7A8; }
+.imm-prose { font-size: 14px; line-height: 1.75; color: rgba(255,247,242,0.9); white-space: pre-wrap; }
+.imm-list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.imm-list li { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.6; color: rgba(255,247,242,0.86); }
+.imm-list-icon { flex-shrink: 0; width: 18px; text-align: center; }
+.imm-rooms { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.imm-rooms li {
+  display: grid; grid-template-columns: 8px 1fr auto auto; align-items: center; gap: 9px;
+  padding: 10px 0; border-bottom: 1px solid rgba(255,247,242,0.1);
+}
+.imm-rooms li:last-child { border-bottom: none; }
+.imm-room-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,247,242,0.3); }
+.imm-room-dot.open { background: #6EE7A8; }
+.imm-room-name { font-size: 13.5px; color: rgba(255,247,242,0.9); }
+.imm-room-price { font-size: 13.5px; font-weight: 600; color: #fff; }
+.imm-room-state { font-size: 11px; color: rgba(255,247,242,0.55); min-width: 42px; text-align: right; }
+.imm-total {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 14px;
+  margin-top: 12px; padding-top: 12px; border-top: 1.5px solid rgba(255,198,39,0.5);
+  font-size: 14px; color: rgba(255,247,242,0.82);
+}
+.imm-total strong { font-family: var(--hh-font-display); font-size: 22px; color: var(--imm-gold); font-weight: 400; }
+.imm-note { font-size: 11.5px; line-height: 1.6; color: rgba(255,247,242,0.55); margin-top: 12px; }
+.imm-faq-more { display: inline-block; color: var(--imm-gold); text-decoration: none; font-weight: 600; font-size: 12.5px; }
+.imm-nearby { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.imm-nearby li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 0; border-bottom: 1px solid rgba(255,247,242,0.1); font-size: 13.5px;
+  color: rgba(255,247,242,0.86);
+}
+.imm-nearby li:last-child { border-bottom: none; }
+.imm-nearby strong { color: var(--imm-gold); font-weight: 600; font-size: 12.5px; }
+.imm-faq { list-style: none; display: flex; flex-direction: column; gap: 14px; }
+.imm-faq-q { font-size: 13.5px; font-weight: 600; color: #fff; margin-bottom: 5px; }
+.imm-faq-a { font-size: 13px; line-height: 1.65; color: rgba(255,247,242,0.74); white-space: pre-wrap; }
+
+/* ── HUD ────────────────────────────────────────────────────────────── */
+.imm-hud {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 20;
+  display: flex; align-items: center; justify-content: flex-end;
+  padding: 16px 20px 20px;
+  background: linear-gradient(to top, rgba(20,5,7,0.78), rgba(20,5,7,0));
+  pointer-events: none;
+}
+.imm-hud-cta {
+  pointer-events: auto;
+  font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+  color: var(--imm-ink); background: var(--imm-gold); border: none;
+  padding: 12px 20px; border-radius: 100px; white-space: nowrap;
+  box-shadow: 0 6px 24px rgba(255,198,39,0.34);
+}
+.imm-hud-cta:hover { filter: brightness(1.06); }
+
+.imm-rail {
+  position: absolute; right: 10px; top: 24%; bottom: 24%; width: 3px; z-index: 20;
+  background: rgba(255,247,242,0.14); border-radius: 100px; overflow: hidden;
+}
+.imm-rail-fill {
+  width: 100%; height: 100%; background: var(--imm-gold);
+  transform-origin: top; transform: scaleY(0);
+}
+.imm-hint {
+  position: absolute; left: 50%; bottom: 84px; translate: -50% 0; z-index: 15;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: rgba(255,247,242,0.66);
+}
+.imm-hint-arrow { animation: immBob 1.8s ease-in-out infinite; font-size: 15px; }
+@keyframes immBob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
+
+/* ── Outro ──────────────────────────────────────────────────────────── */
+.imm-outro { background: var(--hh-bg); color: var(--hh-text); padding: 56px 24px 100px; }
+.imm-outro-inner {
+  max-width: 1080px; margin: 0 auto;
+  display: grid; grid-template-columns: 1fr 380px; gap: 40px; align-items: start;
+}
+.imm-outro-eyebrow {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--hh-accent-strong); margin-bottom: 10px;
+}
+.imm-outro-name {
+  font-family: var(--hh-font-display); font-weight: 400; font-size: clamp(26px, 4vw, 40px);
+  line-height: 1.1; letter-spacing: -0.025em; color: var(--hh-text); margin-bottom: 8px;
+}
+.imm-outro-addr { font-size: 14px; color: var(--hh-text-muted); }
+.imm-outro-links { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 22px; }
+.imm-outro-link {
+  font-family: inherit; font-size: 14px; font-weight: 600; color: var(--hh-primary);
+  background: none; border: none; padding: 0; cursor: pointer; text-decoration: none; text-align: left;
+}
+.imm-outro-link:hover { text-decoration: underline; }
+.imm-outro-form {
+  background: #fff; border-radius: 20px; padding: 24px;
+  border: 1px solid var(--hh-border-faint);
+  box-shadow: 0 4px 32px rgba(31,21,23,0.09), 0 1px 4px rgba(31,21,23,0.05);
+}
+
+/* ── Reduced motion ─────────────────────────────────────────────────── */
+.imm-static { max-width: 900px; margin: 0 auto; padding: 8px 20px 60px; }
+.imm-static-head { padding: 24px 0 24px; text-align: center; }
+.imm-static-map { margin-bottom: 36px; }
+.imm-static-beat { display: flex; flex-direction: column; gap: 16px; margin-bottom: 40px; }
+.imm-static-beat img { width: 100%; border-radius: 18px; display: block; background: #1C0A0F; }
+.imm-panel-static {
+  position: static; translate: none; width: auto; max-height: none;
+  opacity: 1 !important; visibility: visible !important;
+}
+
+/* ── Phone ──────────────────────────────────────────────────────────── */
+@media (max-width: 860px) {
+  /* On a phone the bar has room for the price, the heart and the way out —
+     nothing else fits without wrapping into two lines. */
+  .imm-chrome { padding: 0 14px; gap: 8px; }
+  .imm-chrome-left { gap: 10px; }
+  .imm-back, .imm-chrome-count { display: none; }
+  .imm-chrome-price { font-size: 16px; }
+  .imm-toggle { font-size: 12px; padding: 7px 12px; }
+  .imm-save { width: 38px; height: 38px; }
+
+  .imm-photo { width: calc(100vw - 28px); height: 50vh; top: 40%; }
+  /* The facts become a sheet under the photo. It clears both the action
+     button and the concierge launcher, which own the bottom-right corner. */
+  .imm-panel {
+    top: auto; bottom: 148px; translate: none;
+    left: 14px; right: 14px; width: auto; max-height: 30vh;
+  }
+  .imm-panel-right, .imm-panel-left { left: 16px; right: 16px; }
+  .imm-rail { display: none; }
+  .imm-opening { bottom: 18vh; }
+  .imm-hint { bottom: 76px; }
+  .imm-outro-inner { grid-template-columns: 1fr; }
+  .imm-hud-cta { padding: 11px 16px; font-size: 13px; }
+}
+`

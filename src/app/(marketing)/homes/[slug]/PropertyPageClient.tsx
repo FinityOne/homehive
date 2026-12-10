@@ -13,6 +13,19 @@ import SaveButton from '@/components/SaveButton'
 import { identifyVisitor, getAnonId, getSessionId } from '@/lib/visitorId'
 import type { SocialProof } from '@/lib/listingPulse'
 import { trackListingEvent } from '@/lib/listingEvents'
+import { isMappable } from '@/lib/listingGeo'
+import ListingMap from '@/components/listing/ListingMap'
+import ImmersiveListing from '@/components/listing/ImmersiveListing'
+
+/**
+ * Which read of the listing the page opens in. The immersive scroll is the
+ * default — it is the better first impression and the one the product leads
+ * with — and the conventional page is one click away and remembered per
+ * browser, because the people who want to scan a table of facts want it on
+ * every listing, not on this one.
+ */
+type ListingView = 'immersive' | 'classic'
+const VIEW_KEY = 'hh_listing_view'
 
 // Platform-wide amenity icons mapped to common tag keywords
 const TAG_ICONS: Record<string, string> = {
@@ -51,7 +64,7 @@ export default function PropertyPageClient({
   searchParams,
 }: {
   params: Promise<{ slug: string }>
-  searchParams: Promise<{ name?: string; msg?: string; from?: string }>
+  searchParams: Promise<{ name?: string; msg?: string; from?: string; view?: string }>
 }) {
   const { slug } = use(params)
   const resolvedSearch = use(searchParams)
@@ -87,12 +100,39 @@ export default function PropertyPageClient({
   const [submittingComment, setSubmittingComment] = useState(false)
   const [commentError, setCommentError] = useState<string | null>(null)
   const [faqs, setFaqs] = useState<PropertyFaq[]>([])
+  // Starts on the default for everyone so the first paint matches the server's;
+  // the stored preference and any `?view=` are applied in an effect below.
+  const [view, setView] = useState<ListingView>('immersive')
 
   const openRoomLightbox = useCallback((images: string[], index: number, roomName: string) => {
     setRoomLightbox({ images, index, roomName })
     trackListingEvent({ property_slug: slug, event_type: 'gallery_open', surface: 'listing' })
   }, [slug])
   const closeRoomLightbox = useCallback(() => setRoomLightbox(null), [])
+
+  // `?view=` wins over the stored preference, so a link can show someone a
+  // specific read of a listing without changing how they see every other one.
+  useEffect(() => {
+    const asked = resolvedSearch?.view
+    if (asked === 'classic' || asked === 'immersive') { setView(asked); return }
+    try {
+      const saved = localStorage.getItem(VIEW_KEY)
+      if (saved === 'classic' || saved === 'immersive') setView(saved)
+    } catch { /* private mode: the default stands */ }
+  }, [resolvedSearch?.view])
+
+  const chooseView = useCallback((next: ListingView) => {
+    setView(next)
+    try { localStorage.setItem(VIEW_KEY, next) } catch { /* nothing to remember with */ }
+    // Keep the URL honest without a navigation — a reload, or a link the
+    // reader copies, should open the read they are actually looking at.
+    try {
+      const url = new URL(window.location.href)
+      url.searchParams.set('view', next)
+      window.history.replaceState(null, '', url.toString())
+    } catch { /* ignore */ }
+    window.scrollTo({ top: 0 })
+  }, [])
 
   // Started the inquiry form and left without sending it. `pagehide` rather
   // than `beforeunload`: Safari and every mobile browser fire it reliably on
@@ -786,6 +826,97 @@ export default function PropertyPageClient({
   )
   }
 
+  // ── Photo lightbox ───────────────────────────────────────────────────────
+  // Shared by both reads: a tap on a photo in the immersive flight opens the
+  // same fullscreen viewer the conventional gallery uses, with the same
+  // keyboard handling, rather than a second implementation of it.
+  function renderLightbox() {
+    if (!roomLightbox) return null
+    return (
+        <div
+          onClick={closeRoomLightbox}
+          style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.93)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--hh-font-ui)' }}
+        >
+          <div onClick={e => e.stopPropagation()} style={{ position: 'relative', maxWidth: '90vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={roomLightbox.images[roomLightbox.index]}
+              alt={`${roomLightbox.roomName} photo ${roomLightbox.index + 1}`}
+              style={{ maxWidth: '90vw', maxHeight: '78vh', objectFit: 'contain', borderRadius: 10, userSelect: 'none', display: 'block' }}
+              draggable={false}
+            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: '#fff', opacity: 0.9 }}>{roomLightbox.roomName}</span>
+              {roomLightbox.images.length > 1 && (
+                <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)' }}>{roomLightbox.index + 1} / {roomLightbox.images.length}</span>
+              )}
+            </div>
+            {roomLightbox.images.length > 1 && (
+              <>
+                <button onClick={e => { e.stopPropagation(); roomLbPrev() }} style={{ position: 'absolute', left: -60, top: '40%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', borderRadius: '50%', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 20, color: '#fff', fontFamily: 'var(--hh-font-ui)' }}>‹</button>
+                <button onClick={e => { e.stopPropagation(); roomLbNext() }} style={{ position: 'absolute', right: -60, top: '40%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', borderRadius: '50%', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 20, color: '#fff', fontFamily: 'var(--hh-font-ui)' }}>›</button>
+              </>
+            )}
+            {roomLightbox.images.length > 1 && (
+              <div style={{ display: 'flex', gap: 6 }}>
+                {roomLightbox.images.map((_, di) => (
+                  <button key={di} onClick={e => { e.stopPropagation(); setRoomLightbox(lb => lb ? { ...lb, index: di } : lb) }} style={{ width: di === roomLightbox.index ? 20 : 8, height: 8, borderRadius: 4, background: di === roomLightbox.index ? '#fff' : 'rgba(255,255,255,0.3)', border: 'none', cursor: 'pointer', padding: 0, transition: 'all 0.2s' }} />
+                ))}
+              </div>
+            )}
+            {/* Thumbnail strip */}
+            {roomLightbox.images.length > 1 && (
+              <div style={{ display: 'flex', gap: 6, overflowX: 'auto', maxWidth: '80vw', paddingBottom: 2 }}>
+                {roomLightbox.images.map((url, ti) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    key={ti}
+                    src={url}
+                    alt=""
+                    onClick={e => { e.stopPropagation(); setRoomLightbox(lb => lb ? { ...lb, index: ti } : lb) }}
+                    style={{ height: 52, width: 70, objectFit: 'cover', borderRadius: 6, flexShrink: 0, cursor: 'pointer', border: `2px solid ${ti === roomLightbox.index ? '#fff' : 'transparent'}`, opacity: ti === roomLightbox.index ? 1 : 0.55, transition: 'all 0.15s' }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+          <button onClick={closeRoomLightbox} style={{ position: 'fixed', top: 18, right: 18, background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '50%', width: 38, height: 38, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 18, color: '#fff', fontFamily: 'var(--hh-font-ui)' }}>×</button>
+          {/* Mobile tap zones */}
+          {roomLightbox.images.length > 1 && (
+            <style>{`@media (max-width: 767px) { .rlb-arrow { display: none !important; } }`}</style>
+          )}
+          {roomLightbox.images.length > 1 && (
+            <>
+              <div onClick={e => { e.stopPropagation(); roomLbPrev() }} style={{ position: 'fixed', left: 0, top: 60, bottom: 80, width: '38%', cursor: 'pointer', zIndex: 1 }} />
+              <div onClick={e => { e.stopPropagation(); roomLbNext() }} style={{ position: 'fixed', right: 0, top: 60, bottom: 80, width: '38%', cursor: 'pointer', zIndex: 1 }} />
+            </>
+          )}
+        </div>
+    )
+  }
+  // ── The immersive read ────────────────────────────────────────────────────
+  // Rendered from inside this component rather than from the route, so both
+  // reads share one data fetch, one lead form and one set of trackers. The
+  // form is handed over as a node: it has to be the same form, or a renter
+  // who inquires from the immersive page would be a lead the landlord's
+  // funnel never sees.
+  if (view === 'immersive') {
+    return (
+      <>
+        <ImmersiveListing
+          home={home}
+          faqs={faqs}
+          socialProof={socialProof}
+          iconFor={tagIcon}
+          form={<FormContent />}
+          onUseClassic={() => chooseView('classic')}
+          onPhotoClick={i => openRoomLightbox(allImages, i, home.name)}
+        />
+        {renderLightbox()}
+      </>
+    )
+  }
+
   return (
     <>
       <style>{`
@@ -954,9 +1085,22 @@ export default function PropertyPageClient({
           <span style={{ fontSize: '15px', lineHeight: 1 }}>←</span> All homes
         </a>
 
-        {/* BREADCRUMB */}
-        <div className="breadcrumb">
-          <a href="/">HomeHive</a> › <a href="/homes">Homes</a> › <strong>{home.name}</strong>
+        {/* BREADCRUMB + the way back to the immersive read */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <div className="breadcrumb">
+            <a href="/">HomeHive</a> › <a href="/homes">Homes</a> › <strong>{home.name}</strong>
+          </div>
+          <button
+            onClick={() => chooseView('immersive')}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 7, marginBottom: 16,
+              background: 'var(--hh-ink-900)', color: '#fff', border: 'none',
+              borderRadius: 100, padding: '8px 15px', fontSize: 12.5, fontWeight: 600,
+              cursor: 'pointer', fontFamily: 'var(--hh-font-ui)',
+            }}
+          >
+            <span aria-hidden="true">✦</span> Immersive view
+          </button>
         </div>
 
         {/* TITLE ROW */}
@@ -1316,13 +1460,25 @@ export default function PropertyPageClient({
               <p style={{ fontSize: '12px', color: 'var(--hh-text-muted)', marginTop: '10px', lineHeight: 1.5 }}>The price you see is the price you pay. No hidden charges at signing. Deposit fully refunded at move-out.</p>
             </div>
 
-            {/* LOCATION */}
-            {home.map_embed_url && (
+            {/* LOCATION
+                The map used to be an `<iframe src={map_embed_url}>` and the
+                whole section was gated on that column — a field six of
+                thirty-nine rows have filled in, so almost every listing hid
+                its location AND its nearby-places list. The map now draws
+                from the `lat`/`lng` the row already has, and the nearby list
+                stands on its own when there are no coordinates. */}
+            {(isMappable(home) || home.map_embed_url || home.nearby.length > 0) && (
               <div className="section">
                 <div className="section-label">Location</div>
-                <div className="map-wrap">
-                  <iframe src={home.map_embed_url} style={{ width: '100%', height: '220px', border: 'none', display: 'block' }} loading="lazy" />
-                </div>
+                {isMappable(home) ? (
+                  <div style={{ marginBottom: 14 }}>
+                    <ListingMap lat={home.lat} lng={home.lng} label={home.name} />
+                  </div>
+                ) : home.map_embed_url ? (
+                  <div className="map-wrap">
+                    <iframe src={home.map_embed_url} style={{ width: '100%', height: '220px', border: 'none', display: 'block' }} loading="lazy" />
+                  </div>
+                ) : null}
                 {home.nearby.length > 0 && (
                   <div className="nearby-grid">
                     {home.nearby.map(n => (
@@ -1571,68 +1727,7 @@ export default function PropertyPageClient({
         {FormContent()}
       </div>
 
-      {/* ── ROOM LIGHTBOX ─────────────────────────────── */}
-      {roomLightbox && (
-        <div
-          onClick={closeRoomLightbox}
-          style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.93)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--hh-font-ui)' }}
-        >
-          <div onClick={e => e.stopPropagation()} style={{ position: 'relative', maxWidth: '90vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={roomLightbox.images[roomLightbox.index]}
-              alt={`${roomLightbox.roomName} photo ${roomLightbox.index + 1}`}
-              style={{ maxWidth: '90vw', maxHeight: '78vh', objectFit: 'contain', borderRadius: 10, userSelect: 'none', display: 'block' }}
-              draggable={false}
-            />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#fff', opacity: 0.9 }}>{roomLightbox.roomName}</span>
-              {roomLightbox.images.length > 1 && (
-                <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)' }}>{roomLightbox.index + 1} / {roomLightbox.images.length}</span>
-              )}
-            </div>
-            {roomLightbox.images.length > 1 && (
-              <>
-                <button onClick={e => { e.stopPropagation(); roomLbPrev() }} style={{ position: 'absolute', left: -60, top: '40%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', borderRadius: '50%', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 20, color: '#fff', fontFamily: 'var(--hh-font-ui)' }}>‹</button>
-                <button onClick={e => { e.stopPropagation(); roomLbNext() }} style={{ position: 'absolute', right: -60, top: '40%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', borderRadius: '50%', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 20, color: '#fff', fontFamily: 'var(--hh-font-ui)' }}>›</button>
-              </>
-            )}
-            {roomLightbox.images.length > 1 && (
-              <div style={{ display: 'flex', gap: 6 }}>
-                {roomLightbox.images.map((_, di) => (
-                  <button key={di} onClick={e => { e.stopPropagation(); setRoomLightbox(lb => lb ? { ...lb, index: di } : lb) }} style={{ width: di === roomLightbox.index ? 20 : 8, height: 8, borderRadius: 4, background: di === roomLightbox.index ? '#fff' : 'rgba(255,255,255,0.3)', border: 'none', cursor: 'pointer', padding: 0, transition: 'all 0.2s' }} />
-                ))}
-              </div>
-            )}
-            {/* Thumbnail strip */}
-            {roomLightbox.images.length > 1 && (
-              <div style={{ display: 'flex', gap: 6, overflowX: 'auto', maxWidth: '80vw', paddingBottom: 2 }}>
-                {roomLightbox.images.map((url, ti) => (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    key={ti}
-                    src={url}
-                    alt=""
-                    onClick={e => { e.stopPropagation(); setRoomLightbox(lb => lb ? { ...lb, index: ti } : lb) }}
-                    style={{ height: 52, width: 70, objectFit: 'cover', borderRadius: 6, flexShrink: 0, cursor: 'pointer', border: `2px solid ${ti === roomLightbox.index ? '#fff' : 'transparent'}`, opacity: ti === roomLightbox.index ? 1 : 0.55, transition: 'all 0.15s' }}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-          <button onClick={closeRoomLightbox} style={{ position: 'fixed', top: 18, right: 18, background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '50%', width: 38, height: 38, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 18, color: '#fff', fontFamily: 'var(--hh-font-ui)' }}>×</button>
-          {/* Mobile tap zones */}
-          {roomLightbox.images.length > 1 && (
-            <style>{`@media (max-width: 767px) { .rlb-arrow { display: none !important; } }`}</style>
-          )}
-          {roomLightbox.images.length > 1 && (
-            <>
-              <div onClick={e => { e.stopPropagation(); roomLbPrev() }} style={{ position: 'fixed', left: 0, top: 60, bottom: 80, width: '38%', cursor: 'pointer', zIndex: 1 }} />
-              <div onClick={e => { e.stopPropagation(); roomLbNext() }} style={{ position: 'fixed', right: 0, top: 60, bottom: 80, width: '38%', cursor: 'pointer', zIndex: 1 }} />
-            </>
-          )}
-        </div>
-      )}
+      {renderLightbox()}
     </>
   )
 }

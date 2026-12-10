@@ -50,6 +50,9 @@
     "verify:growth": "EMAIL_UNSUBSCRIBE_SECRET=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-growth.mjs",
     "verify:honey": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-honey.mjs",
     "verify:promote": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-promote.mjs",
+    "coords:preview": "node --no-warnings --env-file=.env.local scripts/backfill-listing-coords.mjs",
+    "coords:write": "node --no-warnings --env-file=.env.local scripts/backfill-listing-coords.mjs --write",
+    "verify:immersive": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-immersive-listing.mjs",
     "verify:promo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-promo.mjs"
   },
   "dependencies": {
