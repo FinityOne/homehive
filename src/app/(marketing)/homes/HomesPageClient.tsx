@@ -7,6 +7,7 @@ import { getProperties, Property } from '@/lib/properties'
 import { usePostHog } from 'posthog-js/react'
 import SaveButton from '@/components/SaveButton'
 import { createImpressionTracker, trackListingEvent } from '@/lib/listingEvents'
+import { TILE_ATTRIBUTION, TILE_MAX_ZOOM, TILE_URL, isMappable } from '@/lib/listingGeo'
 
 // ─── FILTER STATE ────────────────────────────────────────────────────────────
 type Filters = {
@@ -47,13 +48,6 @@ const LANDMARKS = [
   { coords: [33.4177, -111.9090] as [number, number], label: '🚉 Light Rail', color: '#fff', textColor: '#1a73e8', border: BRAND.border, description: 'University Dr / Rural Rd Station' },
   { coords: [33.4338, -111.9399] as [number, number], label: '🏪 Trader Joe\'s', color: '#fff', textColor: '#c41e3a', border: BRAND.border, description: 'Trader Joe\'s — Tempe' },
 ]
-
-// A listing is mappable only if it has real coordinates. `lat`/`lng` default
-// to 0, and 0,0 is a genuine point in the Atlantic, so unset rows would pin to
-// "Null Island" off Africa and drag the whole viewport with them.
-function isMappable(h: Property): boolean {
-  return !!h.lat && !!h.lng
-}
 
 // ─── LEAFLET MAP ─────────────────────────────────────────────────────────────
 function HomesMap({ homes, hoveredId }: { homes: Property[]; hoveredId: string | null }) {
@@ -108,15 +102,15 @@ function HomesMap({ homes, hoveredId }: { homes: Property[]; hoveredId: string |
         attributionControl: false,
       })
 
-      // Clean CartoDB Positron tiles — light grey, minimal, elegant
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-        subdomains: 'abcd',
-        maxZoom: 19,
-      }).addTo(map)
+      // The shared basemap. This used to name CARTO's tile URL inline, which
+      // is how it went unnoticed when CARTO put the style behind an API key
+      // and every tile here became a grey square reading "API KEY REQUIRED".
+      // One constant now, in src/lib/listingGeo.ts.
+      L.tileLayer(TILE_URL, { maxZoom: TILE_MAX_ZOOM }).addTo(map)
 
       // Minimal attribution bottom-left
       L.control.attribution({ position: 'bottomleft', prefix: false })
-        .addAttribution('© <a href="https://openstreetmap.org">OSM</a> © <a href="https://carto.com">CARTO</a>')
+        .addAttribution(TILE_ATTRIBUTION)
         .addTo(map)
 
       L.control.zoom({ position: 'bottomright' }).addTo(map)

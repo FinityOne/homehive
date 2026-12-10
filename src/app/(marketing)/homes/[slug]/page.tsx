@@ -7,7 +7,7 @@ const DEFAULT_OG = `${SITE_URL}/opengraph-image`
 
 type Props = {
   params: Promise<{ slug: string }>
-  searchParams: Promise<{ name?: string; msg?: string; from?: string }>
+  searchParams: Promise<{ name?: string; msg?: string; from?: string; view?: string }>
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
