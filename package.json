@@ -48,6 +48,7 @@
     "remind:send": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/send-gauge-rent-reminder.mjs --send",
     "verify:drafts": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-listing-drafts.mjs",
     "verify:growth": "EMAIL_UNSUBSCRIBE_SECRET=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-growth.mjs",
+    "verify:honey": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-honey.mjs",
     "verify:promote": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-promote.mjs",
     "verify:promo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-promo.mjs"
   },
