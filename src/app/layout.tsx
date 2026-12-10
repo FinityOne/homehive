@@ -2,6 +2,10 @@ import type { Metadata, Viewport } from 'next'
 import Script from 'next/script'
 import './globals.css'
 import PostHogProvider from '@/components/PostHogProvider'
+// Mounted at the root, not in the marketing layout, so the way back to Honey
+// exists on every page of the site. It hides itself on the signed-in portals
+// and on /honey — see HIDDEN_PREFIXES in the component.
+import HoneyBubble from '@/components/HoneyBubble'
 
 // Paints mobile browser chrome in the logo's maroon so the app frame matches
 // the mark. Next already emits the width=device-width viewport tag itself —
@@ -142,6 +146,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
         />
         <PostHogProvider>{children}</PostHogProvider>
+        <HoneyBubble />
 
         {/* Meta Pixel */}
         <Script id="meta-pixel" strategy="afterInteractive">{`

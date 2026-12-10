@@ -26,15 +26,23 @@
  *     Honey saying "I kept that" is true; Honey answering it would not be.
  */
 
-import type {
-  CommuteMode,
-  FurnishedPref,
-  HousingRequestCriteria,
-  LaundryPref,
-  LeaseLength,
-  ParkingNeed,
-  RequestType,
-  SpaceType,
+import {
+  COMMUTE_MODES,
+  FURNISHED_PREFS,
+  LAUNDRY_PREFS,
+  LEASE_LENGTHS,
+  MUST_HAVE_CHIPS,
+  PARKING_NEEDS,
+  REQUEST_TYPES,
+  SPACE_TYPES,
+  type CommuteMode,
+  type FurnishedPref,
+  type HousingRequestCriteria,
+  type LaundryPref,
+  type LeaseLength,
+  type ParkingNeed,
+  type RequestType,
+  type SpaceType,
 } from './housingRequests'
 
 export const HONEY_NAME = 'Honey'
@@ -878,6 +886,95 @@ export function routeFreeText(text: string): HoneyJourneyId | null {
     }
   }
   return best?.id ?? null
+}
+
+// ── TRUSTING NOTHING FROM THE WIRE ───────────────────────────────────────────
+
+/**
+ * Rebuild a conversation's answers from an untrusted body.
+ *
+ * It lives here, next to the script and away from the route, so
+ * `npm run verify:honey` can prove it without standing up a Supabase client.
+ * The matches endpoint is public and unauthenticated, so this is the only
+ * validation there is.
+ *
+ * Unrecognised values become null rather than an error: a chat that 400s
+ * because one chip id drifted is worse for the student than a slightly broader
+ * search, and every field here is a preference, not a permission.
+ */
+
+const valuesOf = <T extends string>(opts: readonly { value: T }[]) =>
+  new Set<string>(opts.map(o => o.value))
+
+const REQUEST_TYPE_VALUES = valuesOf(REQUEST_TYPES)
+const SPACE_TYPE_VALUES   = valuesOf(SPACE_TYPES)
+const LEASE_LENGTH_VALUES = valuesOf(LEASE_LENGTHS)
+const COMMUTE_VALUES      = valuesOf(COMMUTE_MODES)
+const PARKING_VALUES      = valuesOf(PARKING_NEEDS)
+const FURNISHED_VALUES    = valuesOf(FURNISHED_PREFS)
+const LAUNDRY_VALUES      = valuesOf(LAUNDRY_PREFS)
+const MUST_HAVE_VALUES    = new Set<string>(MUST_HAVE_CHIPS)
+
+function oneOf<T extends string>(raw: unknown, allowed: Set<string>): T | null {
+  return typeof raw === 'string' && allowed.has(raw) ? (raw as T) : null
+}
+
+/**
+ * A number inside a sane range, or null.
+ *
+ * The `raw == null` guard is the whole point and was a real bug without it:
+ * `Number(null)` is `0`, not `NaN`, so an absent ceiling came back as a ceiling
+ * of zero. "Over $1,300" sets `budget_max: null`, which meant every listing
+ * priced above nothing was disqualified and the student was told there was
+ * nothing close. An empty string coerces the same way.
+ */
+function num(raw: unknown, min: number, max: number): number | null {
+  if (raw == null || raw === '' || typeof raw === 'boolean') return null
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return null
+  return n >= min && n <= max ? Math.round(n) : null
+}
+
+function bool(raw: unknown): boolean | null {
+  return typeof raw === 'boolean' ? raw : null
+}
+
+/** `YYYY-MM-DD` and nothing else — the matcher does date arithmetic on it. */
+function isoDay(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null
+  return Number.isNaN(new Date(`${raw}T00:00:00Z`).getTime()) ? null : raw
+}
+
+function list(v: unknown, allowed: Set<string>, cap: number): string[] {
+  return Array.isArray(v)
+    ? [...new Set(v.filter((x): x is string => typeof x === 'string' && allowed.has(x)))].slice(0, cap)
+    : []
+}
+
+export function sanitizeAnswers(raw: unknown): HoneyAnswers {
+  const b = (raw ?? {}) as Record<string, unknown>
+
+  return {
+    request_type: oneOf<RequestType>(b.request_type, REQUEST_TYPE_VALUES) ?? undefined,
+    space_type: oneOf<SpaceType>(b.space_type, SPACE_TYPE_VALUES),
+    budget_min: num(b.budget_min, 0, 20000),
+    budget_max: num(b.budget_max, 0, 20000),
+    budget_includes_utilities: bool(b.budget_includes_utilities),
+    move_in_from: isoDay(b.move_in_from),
+    move_in_flexible: bool(b.move_in_flexible) ?? true,
+    move_out_by: isoDay(b.move_out_by),
+    lease_length: oneOf<LeaseLength>(b.lease_length, LEASE_LENGTH_VALUES),
+    commute_mode: oneOf<CommuteMode>(b.commute_mode, COMMUTE_VALUES),
+    max_commute_minutes: num(b.max_commute_minutes, 1, 240),
+    areas: [],
+    occupants: num(b.occupants, 1, 12) ?? 1,
+    open_to_strangers: bool(b.open_to_strangers),
+    has_pets: bool(b.has_pets) ?? false,
+    parking: oneOf<ParkingNeed>(b.parking, PARKING_VALUES),
+    furnished: oneOf<FurnishedPref>(b.furnished, FURNISHED_VALUES),
+    laundry: oneOf<LaundryPref>(b.laundry, LAUNDRY_VALUES),
+    must_haves: list(b.must_haves, MUST_HAVE_VALUES, MUST_HAVE_CHIPS.length),
+  }
 }
 
 // ── WHAT THE MATCHER IS GIVEN ────────────────────────────────────────────────
