@@ -4,6 +4,8 @@
 
 import { createClient } from '@supabase/supabase-js'
 
+import { personKey } from './listingPulse'
+
 const admin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
@@ -52,19 +54,10 @@ export type Visitor = {
   visits: SiteVisit[]
 }
 
-export async function getRecentVisits(limit = 1000): Promise<SiteVisit[]> {
-  const { data, error } = await admin
-    .from('site_visits')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(limit)
-
-  if (error || !data) {
-    console.error('Error fetching site_visits:', error)
-    return []
-  }
-  return data as SiteVisit[]
-}
+// `getRecentVisits(limit)` used to live here and is deliberately gone: its one
+// caller rendered `visits.length` as "total hits", which made the headline
+// figure a property of the fetch size. Read a window with `getVisitsSince` or
+// the whole log with `getVisitIndex` — both of those can be counted honestly.
 
 // Group raw hits into per-visitor journeys (most recently active first).
 export function groupVisitors(visits: SiteVisit[]): Visitor[] {
@@ -118,4 +111,98 @@ export function groupVisitors(visits: SiteVisit[]): Visitor[] {
   return [...map.values()].sort(
     (a, b) => new Date(b.last_seen).getTime() - new Date(a.last_seen).getTime()
   )
+}
+
+// ── Windowed + lifetime reads ────────────────────────────────────────────────
+//
+// The admin page used to fetch the last 1,500 hits and call that length "total
+// hits", which made the headline figure a property of the fetch rather than of
+// the traffic. These two reads replace that: one pulls every hit in a
+// window (so a count means something), the other pulls the whole log at a few
+// columns (so "new visitor" can mean *new to the site*, not new to the fetch).
+//
+// Both page through PostgREST in 1,000-row chunks because a single `.limit()`
+// is capped server-side, and both stop at a hard cap so one pathological
+// crawler cannot turn an admin page load into a half-million-row download.
+// When a read hits that cap it says so, and the page reports its lifetime
+// counts as floors rather than quietly under-reporting them.
+
+const CHUNK = 1000
+const MAX_CHUNKS = 60
+
+/** Every hit at or after `start`, newest first. */
+export async function getVisitsSince(
+  start: Date
+): Promise<{ visits: SiteVisit[]; truncated: boolean }> {
+  const out: SiteVisit[] = []
+  for (let i = 0; i < MAX_CHUNKS; i++) {
+    const { data, error } = await admin
+      .from('site_visits')
+      .select('*')
+      .gte('created_at', start.toISOString())
+      .order('created_at', { ascending: false })
+      .range(i * CHUNK, i * CHUNK + CHUNK - 1)
+
+    if (error) {
+      console.error('Error fetching site_visits window:', error)
+      return { visits: out, truncated: true }
+    }
+    const rows = (data ?? []) as SiteVisit[]
+    out.push(...rows)
+    if (rows.length < CHUNK) return { visits: out, truncated: false }
+  }
+  return { visits: out, truncated: true }
+}
+
+export type VisitIndex = {
+  /** Person key → their first-ever hit, ISO. */
+  firstSeen: Map<string, string>
+  totalHits: number
+  identified: number
+  firstHit: string | null
+  truncated: boolean
+}
+
+/**
+ * The whole log at five columns: enough to know how many hits the site has ever
+ * taken, how many distinct people that was, and when each of them first
+ * arrived. Deliberately excludes IP, path and user-agent — this read exists to
+ * be cheap, and none of it is ever rendered.
+ */
+export async function getVisitIndex(): Promise<VisitIndex> {
+  const firstSeen = new Map<string, string>()
+  const identifiedKeys = new Set<string>()
+  let totalHits = 0
+  let firstHit: string | null = null
+  let truncated = true
+
+  for (let i = 0; i < MAX_CHUNKS; i++) {
+    const { data, error } = await admin
+      .from('site_visits')
+      .select('id, created_at, anonymous_id, session_id, email')
+      .order('created_at', { ascending: true })
+      .range(i * CHUNK, i * CHUNK + CHUNK - 1)
+
+    if (error) {
+      console.error('Error fetching site_visits index:', error)
+      break
+    }
+    const rows = (data ?? []) as Array<
+      Pick<SiteVisit, 'id' | 'created_at' | 'anonymous_id' | 'session_id' | 'email'>
+    >
+    for (const r of rows) {
+      totalHits += 1
+      if (!firstHit) firstHit = r.created_at
+      const key = personKey(r)
+      // Ascending order, so the first sighting of a key IS their first hit.
+      if (!firstSeen.has(key)) firstSeen.set(key, r.created_at)
+      if (r.email) identifiedKeys.add(key)
+    }
+    if (rows.length < CHUNK) {
+      truncated = false
+      break
+    }
+  }
+
+  return { firstSeen, totalHits, identified: identifiedKeys.size, firstHit, truncated }
 }
