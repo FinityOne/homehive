@@ -33,6 +33,9 @@ export async function GET() {
       .from('growth_campaigns')
       .select('id, label, channel, property_id, short_code, utm_campaign, path, created_at')
       .eq('is_archived', false)
+      // Platform campaigns only — a landlord's own links (`owner_id` set) are
+      // managed from /landlord/promote and are not ours to print against.
+      .is('owner_id', null)
       .order('created_at', { ascending: false })
       .limit(500),
   ])
@@ -96,6 +99,7 @@ export async function POST(req: Request) {
     .from('growth_campaigns')
     .select('id, short_code, utm_campaign, path')
     .eq('utm_campaign', utm_campaign)
+    .is('owner_id', null)
     .maybeSingle<{ id: string; short_code: string; utm_campaign: string; path: string }>()
 
   const site = getSiteUrl()

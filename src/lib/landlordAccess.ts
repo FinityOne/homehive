@@ -40,14 +40,21 @@ function under(pathname: string, base: string): boolean {
 }
 
 /**
- * The free portal: building listings, and the two pages that sell a plan.
+ * The free portal: building listings, promoting them, and the two pages that
+ * sell a plan.
  *
  * `/landlord/listings` covers the whole subtree deliberately — the editor,
  * media, location, availability, preview, FAQ and status all live under it and
  * all of them are "manage your property".
+ *
+ * `/landlord/promote` is free for a reason worth stating: a listing publishes
+ * free, so the tools that get a free listing *seen* have to be free too, or the
+ * free listing is a dead end. Promotion produces traffic; the paid line stays
+ * exactly where it was, at the leads that traffic turns into.
  */
 export const FREE_LANDLORD_PATHS = [
   '/landlord/listings',
+  '/landlord/promote',
   '/landlord/subscribe',
   '/landlord/billing',
 ]

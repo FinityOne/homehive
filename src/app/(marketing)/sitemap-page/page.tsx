@@ -18,6 +18,7 @@ const SECTIONS = [
       { label: 'Browse Listings',     href: '/homes'         },
       { label: 'How It Works',        href: '/how-it-works'  },
       { label: 'Pricing & Fees',      href: '/pricing'       },
+      { label: 'Features: Free vs Plan', href: '/features'   },
       { label: 'Student Housing Guide', href: '/student-guide'},
       { label: 'List Your Place',     href: '/for-landlords' },
       { label: 'Blog & Research',     href: '/blog'          },

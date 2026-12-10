@@ -54,7 +54,10 @@ const FAQS_STUDENT = [
 const FAQS_LANDLORD = [
   {
     q: 'Can I start without paying?',
-    a: `Yes. Sign up and build up to ${FREE_PROPERTY_LIMIT} properties for free — the full editor, photos, pricing, availability, and a preview of exactly how your listing will look. You only need a plan when you want those listings live in front of students, and to use the rest of the portal: leads, screening, leases, rent collection and move-out.`,
+    // Rewritten when publishing became free: the old answer said a plan was
+    // needed to go live, which stopped being true, and said nothing about the
+    // promotion kit, which is the most valuable free thing on the platform.
+    a: `Yes. Sign up and build up to ${FREE_PROPERTY_LIMIT} properties for free — the full editor, photos, pricing, availability — and publish them live to students at no cost. Promoting them is free as well: paste-ready posts for the ASU housing groups, printable flyers with tear-off tabs, and a tracked link per channel so you can see which post actually sent people. A plan is what opens the contact details of the students who enquire, and the rest of the portal: screening, tours, leases, rent collection and move-out. The full breakdown is at /features.`,
   },
   {
     q: 'What exactly am I paying for?',
@@ -343,10 +346,17 @@ export default function PricingPage() {
                 </div>
                 <p className="free-start-body">
                   Post up to {FREE_PROPERTY_LIMIT} properties at no cost and every one goes live to students
-                  immediately — no review queue, no card. A free listing collects real
-                  inquiries and we email you about each one with the student&rsquo;s name, email
-                  and phone masked. A plan unlocks those details and the rest of the portal:
-                  screening, tours, leases and rent collection.
+                  immediately — no review queue, no card. Marketing them is free too: the
+                  share pack writes the group posts, prints the campus flyers and gives you a
+                  tracked link per channel. A free listing collects real inquiries and we email
+                  you about each one with the student&rsquo;s name, email and phone masked. A plan
+                  unlocks those details and the rest of the portal: screening, tours, leases and
+                  rent collection.
+                </p>
+                <p className="free-start-body" style={{ marginTop: 10 }}>
+                  <a href="/features" style={{ color: '#0f7a43', fontWeight: 600 }}>
+                    See every feature, free versus plan &rarr;
+                  </a>
                 </p>
               </div>
               <div className="free-start-price">
