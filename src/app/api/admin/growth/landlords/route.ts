@@ -29,13 +29,15 @@ type PropertyRow = {
   id: string
   slug: string
   name: string
-  landlord_id: string | null
+  /** The owning landlord. `properties` names this column `owner_id`, not
+   *  `landlord_id` — the rest of the platform owns a listing through
+   *  `owner_id`, and only the reach engine speaks of a `landlord_id`. */
+  owner_id: string | null
   listing_status: string | null
   show_when_rented: boolean | null
   admin_status: string | null
   is_active: boolean | null
   is_test: boolean | null
-  owner_plan_active: boolean | null
   archived_at: string | null
 }
 
@@ -50,8 +52,8 @@ export async function GET(req: Request) {
   const { data: properties, error } = await growthAdmin
     .from('properties')
     .select(`
-      id, slug, name, landlord_id, listing_status, show_when_rented,
-      admin_status, is_active, is_test, owner_plan_active, archived_at
+      id, slug, name, owner_id, listing_status, show_when_rented,
+      admin_status, is_active, is_test, archived_at
     `)
     .limit(2_000)
     .returns<PropertyRow[]>()
@@ -61,8 +63,8 @@ export async function GET(req: Request) {
     return Response.json({ error: error.message }, { status: 500 })
   }
 
-  const rows = (properties ?? []).filter(p => p.landlord_id)
-  const landlordIds = [...new Set(rows.map(p => p.landlord_id!))]
+  const rows = (properties ?? []).filter(p => p.owner_id)
+  const landlordIds = [...new Set(rows.map(p => p.owner_id!))]
   if (!landlordIds.length) return Response.json({ board: [], days, today: billingToday() })
 
   const slugs = rows.map(p => p.slug)
@@ -105,7 +107,7 @@ export async function GET(req: Request) {
   // ownership is resolved through the listing it names. A portfolio-wide
   // campaign (no property) belongs to nobody in particular and is dropped here,
   // which is the same rule `landlordReach` applies to the gap count.
-  const ownerByProperty = new Map(rows.map(p => [p.id, p.landlord_id!]))
+  const ownerByProperty = new Map(rows.map(p => [p.id, p.owner_id!]))
 
   const board = reachBoard({
     landlords: landlordIds.map(id => {
@@ -122,12 +124,11 @@ export async function GET(req: Request) {
       id: p.id,
       slug: p.slug,
       name: p.name,
-      landlord_id: p.landlord_id!,
+      landlord_id: p.owner_id!,
       public:
         p.is_active === true &&
         p.admin_status === 'active' &&
         p.is_test === false &&
-        p.owner_plan_active === true &&
         !p.archived_at &&
         // A null status is not a public one. Defaulting it to 'inactive'
         // rather than trusting the cast keeps a half-written row out of the

@@ -522,6 +522,75 @@ const daysAgo = (n) => {
   ok('reach: a landlord with no address cannot be sent a kit', r.canSendShareKit === false)
 }
 
+// ─── 4. THE COLUMNS THE GROWTH ROUTES ASK POSTGRES FOR ───────────────────────
+//
+// The reach board shipped broken for one reason: it selected
+// `properties.landlord_id`, a column that does not exist — the table names its
+// owner `owner_id`. Nothing above could catch that, because every test here
+// hands the engine rows it built itself. The engine was right, the query was
+// wrong, and the whole page rendered one red line instead of a board.
+//
+// So the route files are read as text and every `properties` column they name
+// is checked against the `Property` type in `src/lib/properties.ts`, which is
+// this repo's declaration of that table. A typo now fails here instead of in
+// front of an admin.
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+const propertySrc = readFileSync('src/lib/properties.ts', 'utf8')
+const typeStart = propertySrc.indexOf('export type Property = {')
+const propertyType = propertySrc.slice(typeStart, propertySrc.indexOf('\n}', typeStart))
+const KNOWN = new Set(
+  [...propertyType.matchAll(/^ {2}([a-z_][a-z0-9_]*)\s*[?:]/gm)].map(m => m[1]),
+)
+// Columns the table carries that the shared `Property` type does not.
+for (const extra of ['archived_at', 'show_when_rented', 'marketing_enabled']) KNOWN.add(extra)
+
+ok('schema: the Property type parsed', KNOWN.size > 20, `${KNOWN.size} columns`)
+ok('schema: properties owns `owner_id`, never `landlord_id`',
+  KNOWN.has('owner_id') && !KNOWN.has('landlord_id'))
+
+const growthDir = 'src/app/api/admin/growth'
+const routeFiles = []
+for (const entry of readdirSync(growthDir, { withFileTypes: true })) {
+  if (entry.isDirectory()) routeFiles.push(join(growthDir, entry.name, 'route.ts'))
+  else if (entry.name.endsWith('.ts')) routeFiles.push(join(growthDir, entry.name))
+}
+
+let columnsChecked = 0
+for (const file of routeFiles) {
+  let src
+  try { src = readFileSync(file, 'utf8') } catch { continue }
+  const label = file.replace(growthDir + '/', '')
+
+  // Every select list handed to a `properties` query: the shared
+  // `publicListings(...)` helper, a literal `.from('properties').select(...)`,
+  // or the module-level constant those helpers are handed.
+  const selects = [
+    ...src.matchAll(/publicListings\(\s*`([^`]*)`/g),
+    ...src.matchAll(/from\('properties'\)[\s\S]{0,200}?\.select\(\s*`([^`]*)`/g),
+    ...src.matchAll(/const\s+LISTING_SELECT\s*=\s*`([^`]*)`/g),
+  ]
+  for (const [, list] of selects) {
+    for (const col of list.split(',').map(c => c.trim()).filter(Boolean)) {
+      // `alias:column` — PostgREST renames; the real column is on the right.
+      const real = col.includes(':') ? col.split(':')[1].trim() : col
+      if (real.includes('(')) continue // an embedded relation, not a column
+      columnsChecked++
+      ok(`schema: ${label} selects properties.${real}`,
+        KNOWN.has(real), 'no such column on properties')
+    }
+  }
+
+  // `owner_plan_active` gates LEADS, never visibility — a listing publishes
+  // free. A growth surface filtering on it would under-report what is live and
+  // tell an admin that a published listing is nothing to promote.
+  ok(`schema: ${label} does not gate reach on owner_plan_active`,
+    !/(?:eq|is)\(\s*'owner_plan_active'|owner_plan_active\s*===\s*true/.test(src))
+}
+
+ok('schema: the growth routes were actually read', columnsChecked > 10, `${columnsChecked} columns`)
+
 // ─── REPORT ───────────────────────────────────────────────────────────────────
 
 console.log(`\n✓ ${pass.length} passed`)

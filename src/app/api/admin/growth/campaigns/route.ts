@@ -17,7 +17,7 @@ import { getSiteUrl } from '@/lib/siteUrl'
 /** Listings a campaign may point at — the ones a student can actually open. */
 const LISTING_SELECT = `
   id, slug, name, price, beds, baths, asu_distance, rental_mode,
-  available, utilities_included, available_from, landlord_id
+  available, utilities_included, available_from, owner_id
 `
 
 export async function GET(req: Request) {
