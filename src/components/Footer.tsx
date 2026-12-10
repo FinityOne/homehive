@@ -18,6 +18,7 @@ const SECTIONS = [
     heading: 'Hosts',
     links: [
       { label: 'List a place',    href: '/for-landlords'          },
+      { label: "What's free",     href: '/features'               },
       { label: 'Pricing',         href: '/pricing'                },
       { label: 'Host handbook',   href: '/how-it-works#landlords' },
       { label: 'Tax & lease docs',href: '/blog'                   },
