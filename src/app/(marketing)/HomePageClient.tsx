@@ -74,13 +74,19 @@ function SkeletonRow() {
     <div style={{ marginBottom: '52px' }}>
       <div style={{ height: '22px', width: '200px', background: 'var(--hh-bg-alt)', borderRadius: '6px', marginBottom: '8px' }} />
       <div style={{ height: '13px', width: '140px', background: 'var(--hh-bg-alt)', borderRadius: '6px', marginBottom: '22px' }} />
-      <div style={{ display: 'flex', gap: '16px', overflow: 'hidden' }}>
+      {/* Shaped like the real card — one bordered white surface with the photo
+          flush to the top and a divided price foot — so the swap from skeleton
+          to listings does not change the geometry of the row. */}
+      <div className="lc-grid">
         {[1, 2, 3, 4].map(n => (
-          <div key={n} style={{ flexShrink: 0, width: '260px', background: '#fff', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }}>
-            <div style={{ height: '200px', background: 'linear-gradient(90deg,var(--hh-bg-alt) 25%,var(--hh-bg) 50%,var(--hh-bg-alt) 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite' }} />
-            <div style={{ padding: '13px 14px 15px' }}>
-              <div style={{ height: '15px', background: 'var(--hh-bg-alt)', borderRadius: '4px', marginBottom: '10px', width: '75%' }} />
-              <div style={{ height: '24px', background: 'var(--hh-border-faint)', borderRadius: '20px', width: '50%' }} />
+          <div key={n} style={{ background: '#fff', border: '1px solid var(--hh-border-faint)', borderRadius: '16px', overflow: 'hidden', boxShadow: 'var(--hh-shadow-sm)' }}>
+            <div style={{ aspectRatio: '4 / 3', background: 'linear-gradient(90deg,var(--hh-bg-alt) 25%,var(--hh-bg) 50%,var(--hh-bg-alt) 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite' }} />
+            <div style={{ padding: '13px 15px 14px' }}>
+              <div style={{ height: '15px', background: 'var(--hh-bg-alt)', borderRadius: '4px', width: '75%' }} />
+              <div style={{ height: '13px', background: 'var(--hh-bg-alt)', borderRadius: '4px', width: '50%', marginTop: '8px' }} />
+            </div>
+            <div style={{ padding: '11px 15px 13px', borderTop: '1px solid var(--hh-border-faint)' }}>
+              <div style={{ height: '17px', background: 'var(--hh-border-faint)', borderRadius: '4px', width: '42%' }} />
             </div>
           </div>
         ))}
@@ -115,6 +121,8 @@ function ListingCard({ h }: { h: Property }) {
           {[h.beds > 0 ? `${h.beds} bd` : null, h.baths > 0 ? `${h.baths} ba` : null, h.tags?.[0] || null]
             .filter(Boolean).join(' · ')}
         </div>
+      </div>
+      <div className="lc-foot">
         <div className="lc-price"><strong>${h.price?.toLocaleString()}</strong> <span>/mo</span></div>
       </div>
     </a>
@@ -774,28 +782,53 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
         .hh-live-landlord:hover { border-bottom-color: var(--hh-primary); }
         .hh-live-landlord:hover .lead-cta-arrow { transform: translateX(3px); }
 
-        /* ── LISTINGS GRID ── */
-        .lc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 24px 20px; }
-        .lc-card { text-decoration: none; color: inherit; display: flex; flex-direction: column; transition: transform 0.18s; }
-        .lc-card:hover { transform: translateY(-3px); }
-        .lc-media { position: relative; aspect-ratio: 4 / 3; border-radius: 16px; overflow: hidden; background: var(--hh-bg-alt); box-shadow: var(--hh-shadow-sm); transition: box-shadow 0.18s; }
-        .lc-card:hover .lc-media { box-shadow: var(--hh-shadow-md); }
+        /* ── LISTINGS GRID ──────────────────────────────────────────────
+           The cards are *contained*, not floating: before this, a listing was
+           a rounded photo with loose text under it, so a row of them read as
+           three images and some drifting captions rather than three objects.
+           Each card is now one white surface with a hairline edge — the photo
+           is flush to the top corners, the copy lives inside the same box, and
+           the price sits on its own divided foot. The shadow belongs to the
+           whole card, so hover lifts one *thing*.
+
+           The body stretches and the foot is pushed down, which keeps the
+           prices on a single baseline across the row even when one home's
+           name wraps. */
+        .lc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 24px 20px;
+          align-items: stretch; }
+        .lc-card { text-decoration: none; color: inherit; display: flex; flex-direction: column; height: 100%;
+          background: #fff; border: 1px solid var(--hh-border-faint); border-radius: 16px; overflow: hidden;
+          box-shadow: var(--hh-shadow-sm);
+          transition: transform 0.18s, box-shadow 0.18s, border-color 0.18s; }
+        .lc-card:hover { transform: translateY(-3px); box-shadow: var(--hh-shadow-md); border-color: var(--hh-border); }
+        .lc-card:focus-visible { outline: none; box-shadow: var(--hh-ring-accent); border-color: var(--hh-accent); }
+        /* Flush to the card's top corners — the photo no longer has a radius of
+           its own, because it is no longer its own object. */
+        .lc-media { position: relative; aspect-ratio: 4 / 3; overflow: hidden; background: var(--hh-bg-alt); }
+        .lc-media::after { content: ''; position: absolute; inset: 0; pointer-events: none;
+          box-shadow: inset 0 -1px 0 var(--hh-border-faint); }
         .lc-media img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.4s ease; }
         .lc-card:hover .lc-media img { transform: scale(1.045); }
         .lc-media-ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 40px; background: linear-gradient(135deg, #F6EBE4 0%, #E3D9D5 100%); }
-        .lc-badge { position: absolute; left: 12px; bottom: 12px; background: rgba(74,15,34,0.84); backdrop-filter: blur(8px); color: #fff; font-size: 11px; font-weight: 600; padding: 5px 11px; border-radius: 100px; }
-        .lc-type { position: absolute; top: 12px; left: 12px; background: var(--hh-accent); color: #1F1517; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; padding: 4px 9px; border-radius: 6px; }
-        .lc-body { padding: 12px 4px 4px; }
+        .lc-badge { position: absolute; left: 12px; bottom: 12px; background: rgba(74,15,34,0.84); backdrop-filter: blur(8px); color: #fff; font-size: 11px; font-weight: 600; padding: 5px 11px; border-radius: 100px; z-index: 1; }
+        .lc-type { position: absolute; top: 12px; left: 12px; background: var(--hh-accent); color: #1F1517; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; padding: 4px 9px; border-radius: 6px; z-index: 1; }
+        .lc-body { flex: 1; display: flex; flex-direction: column; padding: 13px 15px 0; }
         .lc-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
         .lc-name { font-size: 15px; font-weight: 600; color: var(--hh-text); line-height: 1.3; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color 0.15s; }
         .lc-card:hover .lc-name { color: var(--hh-primary); }
         .lc-score { flex-shrink: 0; font-size: 13px; font-weight: 600; color: var(--hh-text); }
         .lc-meta { font-size: 13px; color: var(--hh-text-muted); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .lc-price { font-size: 14px; color: var(--hh-text); margin-top: 8px; }
+        /* margin-top:auto is what holds the price line to the bottom of the
+           card rather than to the bottom of the text above it. */
+        .lc-foot { margin-top: auto; padding: 11px 15px 13px; border-top: 1px solid var(--hh-border-faint); }
+        .lc-price { font-size: 14px; color: var(--hh-text); }
         .lc-price strong { font-size: 17px; font-weight: 700; }
         .lc-price span { color: var(--hh-text-muted); font-size: 13px; }
         @media (max-width: 600px) {
-          .lc-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 12px; }
+          .lc-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 12px; }
+          .lc-card { border-radius: 14px; }
+          .lc-body { padding: 11px 12px 0; }
+          .lc-foot { padding: 9px 12px 11px; }
         }
 
         /* ── LIST CTA ── */
