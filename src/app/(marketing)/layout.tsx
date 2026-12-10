@@ -5,6 +5,7 @@ import UtmCapture from '@/components/UtmCapture'
 import VisitTracker from '@/components/VisitTracker'
 import GoogleOneTap from '@/components/GoogleOneTap'
 import EmailGate from '@/components/EmailGate'
+import HoneyBubble from '@/components/HoneyBubble'
 
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -16,6 +17,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
       {children}
       <Footer />
       <EmailGate />
+      <HoneyBubble />
     </>
   )
 }
