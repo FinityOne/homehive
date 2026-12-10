@@ -81,7 +81,7 @@ async function buildKit(landlordId: string, userId: string): Promise<Kit | Block
     id, slug, name, price, beds, baths, asu_distance, rental_mode,
     available, utilities_included, available_from
   `)
-    .eq('landlord_id', landlordId)
+    .eq('owner_id', landlordId)
     .order('name')
     .returns<Array<KitListing & { id: string }>>()
 
