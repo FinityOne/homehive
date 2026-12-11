@@ -8,12 +8,15 @@
 
 import {
   APPROACH_UNITS,
+  MAX_QUICK_LINKS,
   availabilityLine,
   beatProgress,
   buildImmersiveScript,
+  buildQuickLinks,
   photoOpacity,
   photoProgress,
 } from '../src/lib/immersiveListing.ts'
+import { ASU_TEMPE, arcBetween, tileUrlsAround, tileXY } from '../src/lib/listingGeo.ts'
 
 let failures = 0
 function check(name, fn) {
@@ -292,6 +295,142 @@ check('the opening card states the address and nothing it cannot know', () => {
   assert(s.openingLines.some(l => l.includes('1.1 mi')), 'the ASU distance went missing')
   const bare = buildImmersiveScript(home({ asu_distance: null, address: '' }), faqs)
   assert(bare.openingLines.length === 0, `invented an opening line: ${bare.openingLines.join(' | ')}`)
+})
+
+
+// ── The map act: route, then descent ─────────────────────────────────────────
+
+check('the act opens framed on campus AND the door, then descends', () => {
+  const s = buildImmersiveScript(home(), faqs)
+  assert(s.approach.campus.lat === ASU_TEMPE.lat, 'the route does not start at ASU Tempe')
+  assert(s.approach.campus.lng === ASU_TEMPE.lng, 'the route does not start at ASU Tempe')
+  assert(s.approach.zoomFrom < s.approach.zoomTo, 'the act does not zoom in')
+  // Wider and the two ends are specks in a metro-wide view; tighter and campus
+  // is off screen before the route can reach the door.
+  assert(
+    s.approach.zoomFrom >= 13 && s.approach.zoomFrom <= 15,
+    `opening zoom ${s.approach.zoomFrom} does not frame campus and door together`,
+  )
+  assert(s.approach.routeEnd > 0 && s.approach.routeEnd < 1, 'the route never finishes, or never runs')
+  // The route must finish while both ends are still in frame, which means
+  // before the descent has eaten most of the act.
+  assert(s.approach.routeEnd <= 0.7, 'the descent starts too late to be seen')
+})
+
+check('an unlocated listing has no route to draw', () => {
+  const s = buildImmersiveScript(home({ lat: 0, lng: 0 }), faqs)
+  assert(s.approach === null, 'a route was built for a listing with no coordinates')
+})
+
+check('the arc runs from campus to the door and bows between them', () => {
+  const a = { lat: 33.4242, lng: -111.9281 }
+  const b = { lat: 33.3986, lng: -111.9441 }
+  const pts = arcBetween(a, b)
+  assert(pts.length > 2, 'the arc is not a line')
+  assert(Math.abs(pts[0][0] - a.lat) < 1e-9 && Math.abs(pts[0][1] - a.lng) < 1e-9, 'the arc does not start at campus')
+  const last = pts[pts.length - 1]
+  assert(Math.abs(last[0] - b.lat) < 1e-9 && Math.abs(last[1] - b.lng) < 1e-9, 'the arc does not end at the door')
+  // Bowed, not straight: the midpoint sits off the direct line.
+  const mid = pts[Math.floor(pts.length / 2)]
+  const straight = [(a.lat + b.lat) / 2, (a.lng + b.lng) / 2]
+  const off = Math.hypot(mid[0] - straight[0], mid[1] - straight[1])
+  assert(off > 1e-4, `the arc is straight (off by ${off})`)
+  // …but still a bow, not a detour: nowhere near as long as the span itself.
+  const span = Math.hypot(b.lat - a.lat, b.lng - a.lng)
+  assert(off < span * 0.5, `the arc wanders ${(off / span).toFixed(2)} of the span off course`)
+})
+
+check('tile coordinates are the standard slippy-map ones', () => {
+  // The whole world is one tile at zoom 0.
+  const z0 = tileXY(33.4242, -111.9281, 0)
+  assert(z0.x === 0 && z0.y === 0, `zoom 0 gave ${z0.x},${z0.y}`)
+  // ASU Tempe at z14. These two numbers come from working the published
+  // slippy-map formula by hand, not from this implementation's own output —
+  // a constant copied out of the code under test proves nothing.
+  const z14 = tileXY(33.4242, -111.9281, 14)
+  assert(z14.x === 3098 && z14.y === 6576, `ASU at z14 gave ${z14.x},${z14.y}`)
+  // Out-of-range input is clamped onto the map rather than producing a 404.
+  const polar = tileXY(89.9, 179.9, 3)
+  assert(polar.x >= 0 && polar.x < 8 && polar.y >= 0 && polar.y < 8, 'a polar point fell off the grid')
+  const urls = tileUrlsAround(33.4242, -111.9281, 14, 2, 1)
+  assert(urls.length === 15, `expected a 5x3 block, got ${urls.length}`)
+  assert(urls.every(u => /^https:\/\/tile\.openstreetmap\.org\/14\/\d+\/\d+\.png$/.test(u)), 'a preload url is malformed')
+})
+
+// ── Quick links ──────────────────────────────────────────────────────────────
+
+check('quick links open with the map and end at the form', () => {
+  const links = buildQuickLinks(buildImmersiveScript(home(), faqs))
+  assert(links[0].id === 'map', `first chip is ${links[0].id}`)
+  assert(links[1].id === 'photos', `second chip is ${links[1].id}`)
+  const last = links[links.length - 1]
+  assert(last.outro === true && last.label === 'Ask', 'the last chip does not lead to the form')
+  assert(links.length <= MAX_QUICK_LINKS, `${links.length} chips is more than a reader will scan`)
+})
+
+check('a listing with no map gets no Map chip', () => {
+  const links = buildQuickLinks(buildImmersiveScript(home({ lat: 0, lng: 0 }), faqs))
+  assert(!links.some(l => l.id === 'map'), 'offered a jump to a map that does not exist')
+  assert(links[0].id === 'photos', 'the chips do not start at the photos')
+})
+
+check('every chip lands inside the act it names', () => {
+  const script = buildImmersiveScript(home(), faqs)
+  const links = buildQuickLinks(script)
+  for (const link of links) {
+    if (link.outro) continue
+    assert(link.progress >= 0 && link.progress <= 1, `${link.label} points outside the scroll`)
+    if (link.id === 'map') {
+      assert(link.progress < script.approach.end, 'the Map chip lands after the map act')
+      continue
+    }
+    const beat = script.beats.find(b => b.id === link.beatId)
+    assert(beat, `${link.label} names a beat that does not exist`)
+    assert(
+      link.progress > beat.start && link.progress < beat.end,
+      `${link.label} lands outside its own beat`,
+    )
+    // And it must land where that beat is actually readable, not on a fade.
+    const lp = beatProgress(beat, link.progress)
+    assert(lp > 0.3 && lp < 0.7, `${link.label} lands mid-fade (${lp.toFixed(2)})`)
+  }
+})
+
+check('chips never name a section the listing does not have', () => {
+  const whole = buildQuickLinks(buildImmersiveScript(home({ rental_mode: 'whole_home' }), faqs))
+  assert(!whole.some(l => l.label === 'Rooms'), 'a whole home offered a Rooms chip')
+  const bare = buildQuickLinks(
+    buildImmersiveScript(home({ tags: [], nearby: [], asu_reasons: [], description: '' }), []),
+  )
+  assert(!bare.some(l => l.label === 'Amenities'), 'chip for amenities that do not exist')
+  assert(!bare.some(l => l.label === 'Nearby'), 'chip for a nearby list that does not exist')
+  assert(!bare.some(l => l.label === 'FAQ'), 'chip for FAQs that do not exist')
+  assert(!bare.some(l => l.label === 'About'), 'chip for a description that does not exist')
+})
+
+check('two chips never carry the same word, or the same destination', () => {
+  const links = buildQuickLinks(buildImmersiveScript(home(), faqs))
+  const labels = links.map(l => l.label)
+  assert(new Set(labels).size === labels.length, `duplicate chip labels: ${labels.join(', ')}`)
+  // A chip that lands exactly where another chip lands is a chip that appears
+  // to do nothing when a reader presses it.
+  const beatIds = links.map(l => l.beatId).filter(Boolean)
+  assert(new Set(beatIds).size === beatIds.length, 'two chips jump to the same beat')
+  const spots = links.filter(l => !l.outro).map(l => l.progress.toFixed(4))
+  assert(new Set(spots).size === spots.length, 'two chips jump to the same scroll position')
+})
+
+check('the chips a skimmer needs beat the ones they do not', () => {
+  // With more panels than slots, price and rooms must survive and the colour
+  // (highlights, dates, prose) must be what gets dropped.
+  const script = buildImmersiveScript(home({ available_from: '2027-01-15' }), faqs)
+  const labels = buildQuickLinks(script).map(l => l.label)
+  assert(labels.includes('Price'), 'dropped the price chip')
+  assert(labels.includes('Rooms'), 'dropped the rooms chip')
+  assert(
+    !labels.includes('Dates') || !labels.includes('Highlights'),
+    'kept both of the low-value chips while slots were scarce',
+  )
 })
 
 console.log(

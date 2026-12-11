@@ -34,15 +34,28 @@
 
 import type { Property } from './properties'
 import type { PropertyFaq } from './faqs'
-import { isMappable } from './listingGeo'
+import { ASU_TEMPE, type Geo, isMappable } from './listingGeo'
 
 /** Scroll distance, in viewport heights, that one photo/panel beat occupies. */
 export const BEAT_VH = 78
-/** The map act is slower than a beat — the descent is the whole point of it. */
-export const APPROACH_UNITS = 2.4
-/** Zoom the map act travels through: city block → roof. */
-export const APPROACH_ZOOM_FROM = 12.4
-export const APPROACH_ZOOM_TO = 18.4
+/** The map act is slower than a beat — it carries two moves, not one. */
+export const APPROACH_UNITS = 3.2
+/**
+ * Zoom the map act travels through.
+ *
+ * It opens wide enough to hold ASU Tempe and the front door in one frame —
+ * the first question a student asks about a listing is how far it is from
+ * campus — and ends on the roof. Two zoom levels wider showed the whole
+ * Phoenix metro, where campus and door are a couple of specks an inch apart.
+ */
+export const APPROACH_ZOOM_FROM = 14
+export const APPROACH_ZOOM_TO = 18
+/**
+ * How much of the act is spent drawing the campus→door route before the
+ * descent starts. The route has to finish while both ends are still on
+ * screen; past this point the zoom takes over and campus leaves the frame.
+ */
+export const APPROACH_ROUTE_END = 0.52
 
 export type Fact = { label: string; value: string; good?: boolean }
 
@@ -74,10 +87,15 @@ export type Beat = {
 }
 
 export type Approach = {
+  /** The home. The map is centred here for the whole act and never pans. */
   lat: number
   lng: number
+  /** The other end of the route: ASU Tempe. */
+  campus: Geo
   zoomFrom: number
   zoomTo: number
+  /** Local progress within the act at which the route finishes drawing. */
+  routeEnd: number
   start: number
   end: number
 }
@@ -277,12 +295,14 @@ export function buildImmersiveScript(
       last = slot
     })
   }
-  const approach = isMappable(home)
+  const approach: Approach | null = isMappable(home)
     ? {
         lat: home.lat,
         lng: home.lng,
+        campus: ASU_TEMPE,
         zoomFrom: APPROACH_ZOOM_FROM,
         zoomTo: APPROACH_ZOOM_TO,
+        routeEnd: APPROACH_ROUTE_END,
         start: 0,
         end: 0,
       }
@@ -409,4 +429,113 @@ export function photoOpacity(beat: Beat, progress: number): number {
   // into the empty end of the track; the reader scrolls on to the form.
   const left = beat.photoEnd >= 1 ? 0 : smoothstep(beat.photoEnd - ext, beat.photoEnd + ext, progress)
   return arrived * (1 - left)
+}
+
+// ── Quick links ──────────────────────────────────────────────────────────────
+// A scroll this long needs a way out of it. These are the jumps offered at the
+// top of the page: the act of the scroll each one lands on, derived from the
+// script so a link can never point at a panel the listing does not have.
+
+export type QuickLink = {
+  id: string
+  label: string
+  /** Where in the stage to land, in [0,1]. */
+  progress: number
+  /** The beat it belongs to, for the reduced-motion read's anchors. */
+  beatId: string | null
+  /** The form after the scroll, which is not part of the stage. */
+  outro?: true
+}
+
+/** Most chips a reader can scan without it becoming a menu. */
+export const MAX_QUICK_LINKS = 8
+
+/**
+ * Which panels are worth a jump, best first. A reader skipping the scroll is
+ * looking for what it costs and what they get, not for prose they could have
+ * read anywhere; `prose` and `dates` are therefore last in line for the few
+ * slots available.
+ */
+function panelRank(panel: Panel): number {
+  switch (panel.kind) {
+    case 'pricing': return 1
+    case 'rooms': return 2
+    // "The basics" is the summary a skimmer wants; "Dates" is a detail.
+    case 'facts': return panel.title === 'Dates' ? 8 : 3
+    // Amenities are shopped for; the ASU highlights are colour.
+    case 'list': return panel.title === "What's included" ? 4 : 9
+    case 'nearby': return 5
+    case 'faq': return 6
+    case 'prose': return 7
+  }
+}
+
+/** Short enough for a chip, and the panel's own words wherever they fit. */
+function linkLabel(panel: Panel): string {
+  switch (panel.kind) {
+    case 'pricing': return 'Price'
+    case 'rooms': return 'Rooms'
+    case 'nearby': return 'Nearby'
+    case 'faq': return 'FAQ'
+    case 'prose': return 'About'
+    case 'facts': return panel.title === 'Dates' ? 'Dates' : 'Basics'
+    case 'list': return panel.title === "What's included" ? 'Amenities' : 'Highlights'
+  }
+}
+
+export function buildQuickLinks(script: ImmersiveScript): QuickLink[] {
+  const links: QuickLink[] = []
+
+  if (script.approach) {
+    // Partway down the descent: far enough in that the map is close on the
+    // street, early enough that the reader still sees it move.
+    links.push({ id: 'map', label: 'Map', progress: script.approach.end * 0.62, beatId: null })
+  }
+
+  const firstPhoto = script.beats.find(b => b.photo)
+  if (firstPhoto) {
+    links.push({
+      id: 'photos',
+      label: 'Photos',
+      progress: firstPhoto.start + (firstPhoto.end - firstPhoto.start) * 0.5,
+      beatId: firstPhoto.id,
+    })
+  }
+
+  // Panels, best first, then put back into scroll order so the chips read
+  // left-to-right the way the page does.
+  const roomLeft = MAX_QUICK_LINKS - links.length - 1 // one slot kept for the form
+  const panelLinks = script.beats
+    .filter(b => b.panel)
+    .map(b => ({
+      beat: b,
+      panel: b.panel as Panel,
+      rank: panelRank(b.panel as Panel),
+    }))
+    .sort((a, b) => a.rank - b.rank || a.beat.start - b.beat.start)
+    .slice(0, Math.max(0, roomLeft))
+    .sort((a, b) => a.beat.start - b.beat.start)
+    .map(({ beat, panel }) => ({
+      id: beat.id,
+      label: linkLabel(panel),
+      progress: beat.start + (beat.end - beat.start) * 0.5,
+      beatId: beat.id,
+    }))
+
+  // Two chips must never be two ways of saying the same jump:
+  //  - the same label twice (two `facts` panels, say) tells a reader nothing
+  //    about where either one goes;
+  //  - a panel sharing the first photo's beat is already where "Photos" lands,
+  //    so a second chip for it moves the page nowhere.
+  const seen = new Set(links.map(l => l.label))
+  const taken = new Set(links.map(l => l.beatId).filter(Boolean))
+  for (const link of panelLinks) {
+    if (seen.has(link.label) || taken.has(link.beatId)) continue
+    seen.add(link.label)
+    taken.add(link.beatId)
+    links.push(link)
+  }
+
+  links.push({ id: 'ask', label: 'Ask', progress: 1, beatId: null, outro: true })
+  return links
 }
