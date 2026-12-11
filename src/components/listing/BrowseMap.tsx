@@ -10,11 +10,11 @@
  *
  * Three rules this file exists to hold:
  *
- * 1. **The basemap is softened here, not swapped.** `TILE_URL` is keyless OSM
- *    and must stay the one tile source in the app, but OSM's standard style is
- *    loud — full-saturation parks, motorways and retail. The filter below is
- *    applied to `.leaflet-tile-pane` *only*. Putting it on the container would
- *    drain the pins and the campus outline along with the tiles.
+ * 1. **The basemap is never named here.** It comes from `attachBasemap`
+ *    (`src/lib/mapChrome.ts`), which picks the keyless vector style or the
+ *    raster fallback and credits whichever one loaded. A tile URL written out
+ *    beside a map is exactly how this map spent months rendering grey squares
+ *    stamped "API KEY REQUIRED" with nothing failing anywhere.
  * 2. **Markers are HTML strings, so nothing from the stylesheet reaches them.**
  *    Leaflet's `divIcon` takes markup, not components: no CSS variable resolves
  *    inside it and no React can run. Colours therefore come from literals, and
@@ -30,7 +30,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type * as Leaflet from 'leaflet'
 import type { Property } from '@/lib/properties'
-import { TILE_ATTRIBUTION, TILE_MAX_ZOOM, TILE_URL, isMappable } from '@/lib/listingGeo'
+import { isMappable } from '@/lib/listingGeo'
 import {
   ASU_CAMPUS_LABEL_AT,
   ASU_CAMPUS_OUTLINE,
@@ -41,14 +41,19 @@ import {
   landmarkCountsByCategory,
   type LandmarkCategoryId,
 } from '@/lib/campusMap'
-
-// Brand literals. Markers are injected HTML, where `var(--hh-primary)` is just
-// an unresolvable string, so these cannot be tokens — see rule 2 above.
-const MAROON = '#8C1D40'
-const MAROON_DEEP = '#5E1230'
-const GOLD = '#FFC627'
-const INK = '#1F1517'
-const INK_MUTED = '#6E5B59'
+import {
+  MAP_CHROME_CSS,
+  MAP_GOLD as GOLD,
+  MAP_INK as INK,
+  MAP_INK_MUTED as INK_MUTED,
+  MAP_MAROON as MAROON,
+  MAP_MAROON_DEEP as MAROON_DEEP,
+  attachBasemap,
+  basemapVars,
+  escapeMapHtml,
+  landmarkMarkerHtml,
+  landmarkTooltipHtml,
+} from '@/lib/mapChrome'
 
 /** Labels beside the landmark glyphs appear from this zoom up. */
 const LABEL_ZOOM = 15
@@ -105,16 +110,18 @@ export default function BrowseMap({
         attributionControl: false,
       })
 
-      // The shared basemap. This used to name CARTO's tile URL inline, which
-      // is how it went unnoticed when CARTO put the style behind an API key
-      // and every tile here became a grey square reading "API KEY REQUIRED".
-      // One constant now, in src/lib/listingGeo.ts.
-      L.tileLayer(TILE_URL, { maxZoom: TILE_MAX_ZOOM }).addTo(map)
+      // Only reaches the raster fallback: the vector basemap draws into its
+      // own canvas, not a tile pane, and is already pale.
+      for (const [prop, value] of Object.entries(basemapVars('soft'))) {
+        map.getContainer().style.setProperty(prop, value)
+      }
 
-      L.control
-        .attribution({ position: 'bottomleft', prefix: false })
-        .addAttribution(TILE_ATTRIBUTION)
-        .addTo(map)
+      // The shared basemap: Positron where the browser can draw vector tiles,
+      // raster OSM where it cannot, with the credit line naming whichever one
+      // loaded. Never a tile URL written out here — that is how it went
+      // unnoticed when CARTO put its style behind an API key and every tile
+      // on this map became a grey square reading "API KEY REQUIRED".
+      void attachBasemap(L, map)
       L.control.zoom({ position: 'bottomright' }).addTo(map)
 
       // ── Campus ───────────────────────────────────────────────────────────
@@ -164,18 +171,14 @@ export default function BrowseMap({
               className: 'lm-icon',
               iconSize: undefined,
               iconAnchor: [0, 0],
-              html:
-                `<div class="lm" style="--lm:${category.color}">` +
-                `<span class="lm-disc">${categoryGlyph(category)}</span>` +
-                `<span class="lm-name">${escapeHtml(lm.name)}</span>` +
-                `</div>`,
+              html: landmarkMarkerHtml(category, lm.name),
             }),
           })
-            .bindTooltip(
-              `<strong>${escapeHtml(lm.name)}</strong>` +
-                (lm.where ? `<span>${escapeHtml(lm.where)}</span>` : ''),
-              { direction: 'top', offset: [0, -12], className: 'lm-tip' },
-            )
+            .bindTooltip(landmarkTooltipHtml(lm.name, lm.where), {
+              direction: 'top',
+              offset: [0, -12],
+              className: 'lm-tip',
+            })
             .addTo(group)
         }
         landmarkLayersRef.current.set(category.id, group)
@@ -318,9 +321,10 @@ export default function BrowseMap({
 
   return (
     <>
+      <style>{MAP_CHROME_CSS}</style>
       <style>{MAP_CSS}</style>
       <div className="browse-map">
-        <div ref={mapRef} className="browse-map-canvas" />
+        <div ref={mapRef} className="browse-map-canvas map-chrome" />
 
         {/* What is on the map besides the homes. Collapsed on a phone, where
             the map is 300px tall and a seven-row panel would be the map. */}
@@ -389,22 +393,13 @@ export default function BrowseMap({
   )
 }
 
-/** Listing copy is landlord-written and goes into injected markup. */
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
 function popupHtml(home: Property): string {
   const img = home.images?.[0]
   return (
     `<div class="hp">` +
-    (img ? `<img class="hp-img" src="${escapeHtml(img)}" alt="" />` : '') +
-    `<div class="hp-name">${escapeHtml(home.name)}</div>` +
-    `<div class="hp-addr">${escapeHtml(home.address)}</div>` +
+    (img ? `<img class="hp-img" src="${escapeMapHtml(img)}" alt="" />` : '') +
+    `<div class="hp-name">${escapeMapHtml(home.name)}</div>` +
+    `<div class="hp-addr">${escapeMapHtml(home.address)}</div>` +
     `<div class="hp-row">` +
     `<span class="hp-price">$${home.price.toLocaleString()}<span>/mo</span></span>` +
     `<span class="hp-open">${home.available} open</span>` +
@@ -419,62 +414,10 @@ const MAP_CSS = `
 /* The colour the basemap fades into — see the filter below. */
 .browse-map-canvas { width: 100%; height: 100%; background: #F7F3F0; }
 
-/* Rule 1: the tile pane only. OSM's standard style is drawn to be read on its
-   own, with saturated landuse and its own name for every street, park and rail
-   stop. Here it is the backdrop to our pins, and at full strength it competes
-   with them — OSM labels the rail stops this map already labels, in a second
-   voice, which is most of what made the old map feel busy.
-   So the tiles are drained of colour, and opacity fades what is left into the
-   container's background, leaving streets and shapes legible as a substrate
-   while OSM's lettering drops back. The pins, the glyphs and the campus
-   outline all live in other panes and keep their full strength; putting this
-   on the container instead would wash out those too. */
-.browse-map-canvas .leaflet-tile-pane {
-  filter: saturate(0.16) brightness(1.07) contrast(0.88);
-  opacity: 0.74;
-}
+/* The basemap treatment, the campus label, the landmark discs and Leaflet's
+   own chrome are shared with the listing map and live in MAP_CHROME_CSS
+   (src/lib/mapChrome.ts). Only what is particular to browsing is below. */
 
-/* ── Campus ──────────────────────────────────────────────────────────────── */
-.campus-label-icon { pointer-events: none; }
-.browse-map-canvas .campus-label {
-  position: absolute; left: 0; top: 0; transform: translate(-50%, -50%);
-  display: flex; flex-direction: column; align-items: center; gap: 1px;
-  font-family: var(--hh-font-ui), system-ui, sans-serif;
-  font-size: 12px; font-weight: 700; line-height: 1.1;
-  letter-spacing: 0.09em; text-transform: uppercase;
-  color: ${MAROON}; opacity: 0.72;
-  text-shadow: 0 1px 0 rgba(255,255,255,0.9), 0 0 6px rgba(255,255,255,0.85);
-  white-space: nowrap;
-}
-.browse-map-canvas .campus-label span { font-size: 10px; font-weight: 600; letter-spacing: 0.14em; }
-
-/* ── Landmarks ───────────────────────────────────────────────────────────── */
-.lm-icon { pointer-events: auto; }
-.browse-map-canvas .lm {
-  position: absolute; left: 0; top: 0; transform: translate(-50%, -50%);
-  display: flex; align-items: center; gap: 5px;
-  cursor: default;
-}
-.browse-map-canvas .lm-disc {
-  flex: none;
-  width: 23px; height: 23px; border-radius: 50%;
-  display: grid; place-items: center;
-  background: #fff;
-  border: 1px solid color-mix(in srgb, var(--lm) 32%, #fff);
-  box-shadow: 0 1px 3px rgba(31,21,23,0.16);
-  transition: transform 0.15s ease;
-}
-.browse-map-canvas .lm:hover .lm-disc { transform: scale(1.12); }
-.browse-map-canvas .lm-name {
-  display: none;
-  font-family: var(--hh-font-ui), system-ui, sans-serif;
-  font-size: 11px; font-weight: 600; letter-spacing: -0.01em;
-  color: ${INK}; white-space: nowrap;
-  padding: 2px 6px; border-radius: 5px;
-  background: rgba(255,252,250,0.86);
-  text-shadow: 0 1px 0 rgba(255,255,255,0.8);
-}
-.browse-map-canvas.lm-labelled .lm-name { display: block; }
 /* With a pin hovered, the landmarks step back so the price stands out. */
 .browse-map-canvas.has-hover .lm { opacity: 0.45; }
 
@@ -568,25 +511,6 @@ const MAP_CSS = `
   background: ${MAROON}; color: #fff;
   padding: 10px 12px; border-radius: 100px;
   font-size: 13px; font-weight: 600; letter-spacing: -0.01em;
-}
-
-/* ── Leaflet chrome ──────────────────────────────────────────────────────── */
-.leaflet-control-zoom {
-  border: 1px solid var(--hh-border-faint, #E3D9D5) !important;
-  border-radius: 10px !important; overflow: hidden;
-  box-shadow: 0 2px 10px rgba(31,21,23,0.08) !important;
-}
-.leaflet-control-zoom a {
-  color: ${INK} !important; font-size: 16px !important;
-  background: var(--hh-bg, #FFF7F2) !important;
-}
-.leaflet-control-zoom a:hover { background: var(--hh-bg-alt, #FBEFE7) !important; }
-.leaflet-control-attribution {
-  font-size: 9px !important;
-  background: rgba(255,247,242,0.85) !important;
-  backdrop-filter: blur(6px);
-  border-radius: 8px !important; padding: 3px 8px !important;
-  color: ${INK_MUTED} !important;
 }
 
 /* ── Overlays ────────────────────────────────────────────────────────────── */

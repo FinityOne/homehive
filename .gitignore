@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Generated from node_modules on every dev start and build — see scripts/sync-maplibre-worker.mjs
+/public/maplibre/
