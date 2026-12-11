@@ -1,14 +1,19 @@
 'use client'
 
 import '@/styles/brand-tokens.css'
-import { useState, use, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { usePostHog } from 'posthog-js/react'
 import { supabase } from '@/lib/supabase'
 import { schoolYearLongLabel } from '@/lib/schoolYear'
-import { getPropertyBySlug, Property } from '@/lib/properties'
-import { getFaqsByPropertyId, PropertyFaq } from '@/lib/faqs'
+import { Property } from '@/lib/properties'
+import type { PropertyFaq } from '@/lib/faqs'
+import type { RecommendedListing } from '@/lib/homeData'
 import { acceptsInquiries, acceptsWaitlist } from '@/lib/listingStatus'
-import { notFound } from 'next/navigation'
+import { notFound, useSearchParams } from 'next/navigation'
+// Every internal hop on this page goes through `Link`. The bare anchors these
+// replace each cost a full document load - new bundle, root layout re-run - to
+// move between two pages the router already had.
+import Link from 'next/link'
 import PhoneInput from '@/components/ui/PhoneInput'
 import SaveButton from '@/components/SaveButton'
 import { identifyVisitor, getAnonId, getSessionId } from '@/lib/visitorId'
@@ -60,18 +65,41 @@ function availabilityConfig(available: number, total: number) {
   return { color: '#16a34a', bg: '#f0fdf4', text: `${available} of ${total} rooms available`, urgent: false }
 }
 
+/** The unzoomed viewer. Module-level so effects can reset to it freely. */
+const ZOOM_OFF = { scale: 1, x: 0, y: 0 }
+/** Past 4x a listing photo is pixels, not detail. */
+const ZOOM_MAX = 4
+
 export default function PropertyPageClient({
-  params,
-  searchParams,
+  slug,
+  initialProperty,
+  initialFaqs,
+  initialRecommended,
 }: {
-  params: Promise<{ slug: string }>
-  searchParams: Promise<{ name?: string; msg?: string; from?: string; view?: string }>
+  slug: string
+  /**
+   * The listing, already read on the server. This component used to fetch it
+   * itself on mount, so the page showed a shimmer until a Supabase round trip
+   * finished *after* this 100KB bundle had downloaded and hydrated. `null`
+   * means the server looked and there is no such live listing.
+   */
+  initialProperty: Property | null
+  initialFaqs: PropertyFaq[]
+  initialRecommended: RecommendedListing[]
 }) {
-  const { slug } = use(params)
-  const resolvedSearch = use(searchParams)
+  // Read in the browser rather than handed down from the server: a page that
+  // reads searchParams on the server cannot be prerendered, and these four
+  // values are personalisation, not content.
+  const sp = useSearchParams()
+  const resolvedSearch = {
+    name: sp.get('name') ?? undefined,
+    msg: sp.get('msg') ?? undefined,
+    from: sp.get('from') ?? undefined,
+    view: sp.get('view') ?? undefined,
+  }
 
   // ── All hooks unconditionally at the top ─────────────────────────────────
-  const [home, setHome] = useState<Property | null | undefined>(undefined)
+  const [home, setHome] = useState<Property | null | undefined>(initialProperty)
   const [activePhoto, setActivePhoto] = useState(0)
   const [formData, setFormData] = useState({ first_name: '', email: '', phone: '', move_in_date: '' })
   const [loggedInUser, setLoggedInUser] = useState<{ id: string; name: string; email: string; phone: string; avatarUrl: string | null } | null>(null)
@@ -87,11 +115,7 @@ export default function PropertyPageClient({
   // are too few people for the sentence to help (see describeSocialProof).
   const [socialProof, setSocialProof] = useState<SocialProof | null>(null)
   const [landlordProfile, setLandlordProfile] = useState<{ first_name: string | null; avatar_url: string | null } | null>(null)
-  const [recommended, setRecommended] = useState<{
-    slug: string; name: string; address: string; price: number; beds: number; baths: number
-    available: number; total_rooms: number; asu_distance: number; is_featured: boolean
-    asu_score: number; rental_mode: string; cover: string | null
-  }[]>([])
+  const recommended = initialRecommended
   const titleRef = useRef<HTMLDivElement>(null)
   const formStartedRef = useRef(false)
   const submittedRef = useRef(false)
@@ -100,7 +124,7 @@ export default function PropertyPageClient({
   const [commentText, setCommentText] = useState('')
   const [submittingComment, setSubmittingComment] = useState(false)
   const [commentError, setCommentError] = useState<string | null>(null)
-  const [faqs, setFaqs] = useState<PropertyFaq[]>([])
+  const [faqs] = useState<PropertyFaq[]>(initialFaqs)
   // Starts on the default for everyone so the first paint matches the server's;
   // the stored preference and any `?view=` are applied in an effect below.
   const [view, setView] = useState<ListingView>('immersive')
@@ -151,16 +175,73 @@ export default function PropertyPageClient({
   const roomLbPrev = useCallback(() => setRoomLightbox(lb => lb ? { ...lb, index: (lb.index - 1 + lb.images.length) % lb.images.length } : lb), [])
   const roomLbNext = useCallback(() => setRoomLightbox(lb => lb ? { ...lb, index: (lb.index + 1) % lb.images.length } : lb), [])
 
+  // ── Zoom ──────────────────────────────────────────────────────────────────
+  // A renter looking at a kitchen wants to read the countertop, not admire the
+  // composition, so the viewer magnifies in place: `scale` with a pan offset,
+  // on one transform. Zoom always returns to 1 when the photo changes — a
+  // leftover magnification would open the next photo on a corner of it.
+  const [zoom, setZoom] = useState(ZOOM_OFF)
+  const zoomBoxRef = useRef<HTMLDivElement>(null)
+  const panRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null)
+
+  /** Keep the image overlapping its frame: panning must not lose it off-screen. */
+  const clampPan = useCallback((scale: number, x: number, y: number) => {
+    const box = zoomBoxRef.current?.getBoundingClientRect()
+    if (!box || scale <= 1) return { scale, x: 0, y: 0 }
+    const mx = (box.width * (scale - 1)) / 2
+    const my = (box.height * (scale - 1)) / 2
+    return {
+      scale,
+      x: Math.max(-mx, Math.min(mx, x)),
+      y: Math.max(-my, Math.min(my, y)),
+    }
+  }, [])
+
+  /**
+   * Zoom about a point, so the pixel under the cursor stays under it. With
+   * `transform: translate(x,y) scale(s)` and a centred origin, a point `p`
+   * measured from the centre lands at `x + s·p`; holding it still gives
+   * `x = p·(1 − s)`.
+   */
+  const zoomAbout = useCallback((scale: number, clientX: number, clientY: number) => {
+    const box = zoomBoxRef.current?.getBoundingClientRect()
+    const next = Math.max(1, Math.min(ZOOM_MAX, scale))
+    if (!box || next <= 1) { setZoom(ZOOM_OFF); return }
+    const px = clientX - (box.left + box.width / 2)
+    const py = clientY - (box.top + box.height / 2)
+    setZoom(clampPan(next, px * (1 - next), py * (1 - next)))
+  }, [clampPan])
+
+  // Every photo opens unzoomed, whichever way the reader got to it.
+  useEffect(() => { setZoom(ZOOM_OFF) }, [roomLightbox?.index, roomLightbox?.images])
+
   useEffect(() => {
     if (!roomLightbox) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft') roomLbPrev()
-      else if (e.key === 'ArrowRight') roomLbNext()
-      else if (e.key === 'Escape') closeRoomLightbox()
+      // While zoomed the arrows pan rather than skipping to the next photo:
+      // stepping away from a detail the reader has just magnified reads as the
+      // viewer losing their place.
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const dir = e.key === 'ArrowLeft' ? -1 : 1
+        if (zoom.scale > 1) setZoom(z => clampPan(z.scale, z.x - dir * 60, z.y))
+        else if (dir === 1) roomLbNext()
+        else roomLbPrev()
+      } else if (e.key === '+' || e.key === '=') {
+        setZoom(z => clampPan(Math.min(ZOOM_MAX, z.scale + 0.5), z.x, z.y))
+      } else if (e.key === '-' || e.key === '_') {
+        setZoom(z => clampPan(Math.max(1, z.scale - 0.5), z.x, z.y))
+      } else if (e.key === '0') {
+        setZoom(ZOOM_OFF)
+      } else if (e.key === 'Escape') {
+        // One Escape backs out of the magnification, the next closes the
+        // viewer — so a reader deep in a photo is never thrown out of both.
+        if (zoom.scale > 1) setZoom(ZOOM_OFF)
+        else closeRoomLightbox()
+      }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [roomLightbox, roomLbPrev, roomLbNext, closeRoomLightbox])
+  }, [roomLightbox, roomLbPrev, roomLbNext, closeRoomLightbox, zoom.scale, clampPan])
 
   const ph = usePostHog()
 
@@ -169,15 +250,10 @@ export default function PropertyPageClient({
   const fromName    = resolvedSearch?.from || 'Heran'
   const isPersonalized = !!guestName
 
-  useEffect(() => {
-    getPropertyBySlug(slug).then(p => setHome(p ?? null))
-  }, [slug])
-
-  // Load FAQs once we know the property id
-  useEffect(() => {
-    if (!home?.id) return
-    getFaqsByPropertyId(home.id).then(rows => setFaqs(rows.filter(f => f.answer.trim())))
-  }, [home?.id])
+  // The listing and its FAQ arrive as props, read on the server alongside the
+  // page. `setHome` survives for the inquiry flow, which updates the room
+  // availability in place after a submission.
+  useEffect(() => { setHome(initialProperty) }, [initialProperty])
 
   useEffect(() => {
     if (!home?.owner_id) return
@@ -186,31 +262,6 @@ export default function PropertyPageClient({
       .then(data => { if (data.first_name) setLandlordProfile(data) })
       .catch(() => {})
   }, [home?.owner_id]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!home) return
-    supabase
-      .from('properties')
-      .select('slug, name, address, price, beds, baths, available, total_rooms, asu_distance, is_featured, asu_score, rental_mode, property_images(url, position)')
-      .eq('is_active', true)
-      .eq('admin_status', 'active')
-      .eq('is_test', false)
-      .eq('is_featured', true)
-      .neq('slug', slug)
-      .order('asu_score', { ascending: false })
-      .limit(3)
-      .then(({ data }) => {
-        if (!data) return
-        const mapped = data.map((p: any) => ({
-          slug: p.slug, name: p.name, address: p.address, price: p.price,
-          beds: p.beds, baths: p.baths, available: p.available, total_rooms: p.total_rooms,
-          asu_distance: p.asu_distance, is_featured: p.is_featured, asu_score: p.asu_score,
-          rental_mode: p.rental_mode ?? 'whole_home',
-          cover: p.property_images?.sort((a: any, b: any) => a.position - b.position)?.[0]?.url ?? null,
-        }))
-        setRecommended(mapped)
-      })
-  }, [home]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     fetch(`/api/comments?property=${slug}`)
@@ -516,9 +567,9 @@ export default function PropertyPageClient({
             This home isn&apos;t accepting new requests at the moment. Browse other verified homes near
             campus — most students find a match the same week.
           </p>
-          <a href="/homes" style={{ display: 'block', textAlign: 'center', padding: '12px', background: 'var(--hh-ink-900)', color: '#fff', borderRadius: '9px', fontSize: '13px', fontWeight: 700, textDecoration: 'none' }}>
+          <Link href="/homes" style={{ display: 'block', textAlign: 'center', padding: '12px', background: 'var(--hh-ink-900)', color: '#fff', borderRadius: '9px', fontSize: '13px', fontWeight: 700, textDecoration: 'none' }}>
             See similar homes →
-          </a>
+          </Link>
         </div>
       )
     }
@@ -561,12 +612,12 @@ export default function PropertyPageClient({
             <p style={{ fontSize: '13px', color: 'var(--hh-text-2)', lineHeight: 1.6 }}>{cfg.desc}</p>
           </div>
           {needsPrescreen && (
-            <a
+            <Link
               href={`/pre-screen/${existingLead.id}`}
               style={{ display: 'block', width: '100%', padding: '14px', background: 'var(--hh-accent)', color: 'var(--hh-ink-900)', border: 'none', borderRadius: '9px', fontSize: '14px', fontWeight: 800, cursor: 'pointer', fontFamily: "var(--hh-font-ui)", letterSpacing: '0.1px', textAlign: 'center', textDecoration: 'none', boxShadow: '0 4px 18px rgba(255,198,39,0.45)', animation: 'goldPulse 2.8s ease-in-out infinite' }}
             >
               Complete your pre-screen →
-            </a>
+            </Link>
           )}
           {!needsPrescreen && (
             <div style={{ textAlign: 'center', fontSize: '12px', color: 'var(--hh-text-muted)', marginTop: '4px' }}>
@@ -619,12 +670,12 @@ export default function PropertyPageClient({
 
           {/* CTA */}
           {submittedLeadId && (
-            <a
+            <Link
               href={`/pre-screen/${submittedLeadId}`}
               style={{ display: 'block', padding: '14px', background: 'var(--hh-accent)', color: 'var(--hh-ink-900)', borderRadius: '9px', fontSize: '15px', fontWeight: 800, textDecoration: 'none', textAlign: 'center', boxShadow: '0 4px 18px rgba(255,198,39,0.45)', marginBottom: '10px' }}
             >
               Complete my pre-screen →
-            </a>
+            </Link>
           )}
 
           {loggedInUser && (
@@ -835,24 +886,91 @@ export default function PropertyPageClient({
     if (!roomLightbox) return null
     return (
         <div
-          onClick={closeRoomLightbox}
+          onClick={() => { if (zoom.scale === 1) closeRoomLightbox() }}
           style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.93)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--hh-font-ui)' }}
         >
           <div onClick={e => e.stopPropagation()} style={{ position: 'relative', maxWidth: '90vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={roomLightbox.images[roomLightbox.index]}
-              alt={`${roomLightbox.roomName} photo ${roomLightbox.index + 1}`}
-              style={{ maxWidth: '90vw', maxHeight: '78vh', objectFit: 'contain', borderRadius: 10, userSelect: 'none', display: 'block' }}
-              draggable={false}
-            />
+            {/* The frame is what clips the magnified photo, so the image can
+                grow past its own edges without pushing the thumbnail strip and
+                the caption around. */}
+            <div
+              ref={zoomBoxRef}
+              style={{ position: 'relative', overflow: 'hidden', borderRadius: 10, maxWidth: '90vw', maxHeight: '78vh', touchAction: zoom.scale > 1 ? 'none' : 'auto' }}
+              onWheel={e => {
+                // Trackpad pinch arrives as a ctrl-wheel; a plain wheel is the
+                // reader scrolling the page, which the viewer leaves alone.
+                if (!e.ctrlKey && zoom.scale === 1) return
+                e.preventDefault()
+                zoomAbout(zoom.scale * (e.deltaY < 0 ? 1.12 : 1 / 1.12), e.clientX, e.clientY)
+              }}
+              onPointerDown={e => {
+                if (zoom.scale <= 1) return
+                panRef.current = { px: e.clientX, py: e.clientY, x: zoom.x, y: zoom.y }
+                ;(e.target as HTMLElement).setPointerCapture?.(e.pointerId)
+              }}
+              onPointerMove={e => {
+                const p = panRef.current
+                if (!p) return
+                setZoom(z => clampPan(z.scale, p.x + (e.clientX - p.px), p.y + (e.clientY - p.py)))
+              }}
+              onPointerUp={() => { panRef.current = null }}
+              onPointerCancel={() => { panRef.current = null }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={roomLightbox.images[roomLightbox.index]}
+                alt={`${roomLightbox.roomName} photo ${roomLightbox.index + 1}`}
+                style={{
+                  maxWidth: '90vw', maxHeight: '78vh', objectFit: 'contain',
+                  userSelect: 'none', display: 'block',
+                  transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
+                  transition: panRef.current ? 'none' : 'transform 0.18s ease-out',
+                  cursor: zoom.scale > 1 ? 'grab' : 'zoom-in',
+                }}
+                draggable={false}
+                onClick={e => {
+                  e.stopPropagation()
+                  // A click magnifies where the reader pointed; a second one
+                  // puts the whole photo back.
+                  if (zoom.scale > 1) setZoom(ZOOM_OFF)
+                  else zoomAbout(2.4, e.clientX, e.clientY)
+                }}
+              />
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
               <span style={{ fontSize: 13, fontWeight: 600, color: '#fff', opacity: 0.9 }}>{roomLightbox.roomName}</span>
               {roomLightbox.images.length > 1 && (
                 <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)' }}>{roomLightbox.index + 1} / {roomLightbox.images.length}</span>
               )}
+              {/* Zoom is the one control a tap cannot discover on its own. */}
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  onClick={e => { e.stopPropagation(); setZoom(z => clampPan(Math.max(1, z.scale - 0.6), z.x, z.y)) }}
+                  disabled={zoom.scale <= 1}
+                  aria-label="Zoom out"
+                  style={{ width: 30, height: 30, borderRadius: '50%', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', color: '#fff', fontSize: 16, lineHeight: 1, cursor: zoom.scale <= 1 ? 'default' : 'pointer', opacity: zoom.scale <= 1 ? 0.4 : 1, fontFamily: 'var(--hh-font-ui)' }}
+                >−</button>
+                <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', minWidth: 30, textAlign: 'center' }}>
+                  {zoom.scale.toFixed(1)}×
+                </span>
+                <button
+                  onClick={e => {
+                    e.stopPropagation()
+                    // Magnify about what is already in the middle of the frame:
+                    // the content point at the centre is `−x/s`, so holding it
+                    // there scales the offset by the same factor as the zoom.
+                    setZoom(z => {
+                      const next = Math.min(ZOOM_MAX, z.scale + 0.6)
+                      return clampPan(next, (z.x * next) / z.scale, (z.y * next) / z.scale)
+                    })
+                  }}
+                  disabled={zoom.scale >= ZOOM_MAX}
+                  aria-label="Zoom in"
+                  style={{ width: 30, height: 30, borderRadius: '50%', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', color: '#fff', fontSize: 15, lineHeight: 1, cursor: zoom.scale >= ZOOM_MAX ? 'default' : 'pointer', opacity: zoom.scale >= ZOOM_MAX ? 0.4 : 1, fontFamily: 'var(--hh-font-ui)' }}
+                >+</button>
+              </span>
             </div>
-            {roomLightbox.images.length > 1 && (
+            {roomLightbox.images.length > 1 && zoom.scale === 1 && (
               <>
                 <button onClick={e => { e.stopPropagation(); roomLbPrev() }} style={{ position: 'absolute', left: -60, top: '40%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', borderRadius: '50%', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 20, color: '#fff', fontFamily: 'var(--hh-font-ui)' }}>‹</button>
                 <button onClick={e => { e.stopPropagation(); roomLbNext() }} style={{ position: 'absolute', right: -60, top: '40%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', borderRadius: '50%', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 20, color: '#fff', fontFamily: 'var(--hh-font-ui)' }}>›</button>
@@ -886,7 +1004,7 @@ export default function PropertyPageClient({
           {roomLightbox.images.length > 1 && (
             <style>{`@media (max-width: 767px) { .rlb-arrow { display: none !important; } }`}</style>
           )}
-          {roomLightbox.images.length > 1 && (
+          {roomLightbox.images.length > 1 && zoom.scale === 1 && (
             <>
               <div onClick={e => { e.stopPropagation(); roomLbPrev() }} style={{ position: 'fixed', left: 0, top: 60, bottom: 80, width: '38%', cursor: 'pointer', zIndex: 1 }} />
               <div onClick={e => { e.stopPropagation(); roomLbNext() }} style={{ position: 'fixed', right: 0, top: 60, bottom: 80, width: '38%', cursor: 'pointer', zIndex: 1 }} />
@@ -1080,19 +1198,19 @@ export default function PropertyPageClient({
         )}
 
         {/* BACK LINK — subtle, won't compete with the form */}
-        <a
+        <Link
           href="/homes"
           style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '13px', color: '#A8938F', textDecoration: 'none', marginBottom: '10px', transition: 'color 0.15s' }}
           onMouseEnter={e => (e.currentTarget as HTMLAnchorElement).style.color = 'var(--hh-text-muted)'}
           onMouseLeave={e => (e.currentTarget as HTMLAnchorElement).style.color = '#A8938F'}
         >
           <span style={{ fontSize: '15px', lineHeight: 1 }}>←</span> All homes
-        </a>
+        </Link>
 
         {/* BREADCRUMB + the way back to the immersive read */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           <div className="breadcrumb">
-            <a href="/">HomeHive</a> › <a href="/homes">Homes</a> › <strong>{home.name}</strong>
+            <Link href="/">HomeHive</Link> › <Link href="/homes">Homes</Link> › <strong>{home.name}</strong>
           </div>
           <button
             onClick={() => chooseView('immersive')}
@@ -1488,7 +1606,7 @@ export default function PropertyPageClient({
                 <div className="section-label">Location</div>
                 {isMappable(home) ? (
                   <div style={{ marginBottom: 14 }}>
-                    <ListingMap lat={home.lat} lng={home.lng} label={home.name} />
+                    <ListingMap lat={home.lat} lng={home.lng} label={home.name} height={320} />
                   </div>
                 ) : home.map_embed_url ? (
                   <div className="map-wrap">
@@ -1528,9 +1646,9 @@ export default function PropertyPageClient({
                     </details>
                   ))}
                 </div>
-                <a href={`/homes/${home.slug}/faq`} className="faq-inline-more">
+                <Link href={`/homes/${home.slug}/faq`} className="faq-inline-more">
                   {faqs.length > 4 ? `View all ${faqs.length} questions` : 'View full FAQ page'} →
-                </a>
+                </Link>
               </div>
             )}
 
@@ -1542,7 +1660,7 @@ export default function PropertyPageClient({
                   {recommended.map(p => {
                     const pAvail = availabilityConfig(p.available, p.total_rooms)
                     return (
-                      <a key={p.slug} href={`/homes/${p.slug}`} className="rec-card">
+                      <Link key={p.slug} href={`/homes/${p.slug}`} className="rec-card">
                         {p.cover ? (
                           <img src={p.cover} alt={p.name} className="rec-img" />
                         ) : (
@@ -1569,17 +1687,17 @@ export default function PropertyPageClient({
                           </div>
                           <div className="rec-cta">View listing →</div>
                         </div>
-                      </a>
+                      </Link>
                     )
                   })}
                 </div>
                 <div style={{ marginTop: 14, textAlign: 'center' }}>
-                  <a href="/homes" style={{ fontSize: 13, color: 'var(--hh-text-muted)', textDecoration: 'none', fontWeight: 500, transition: 'color 0.15s' }}
+                  <Link href="/homes" style={{ fontSize: 13, color: 'var(--hh-text-muted)', textDecoration: 'none', fontWeight: 500, transition: 'color 0.15s' }}
                     onMouseEnter={e => (e.currentTarget as HTMLAnchorElement).style.color = '#1F1517'}
                     onMouseLeave={e => (e.currentTarget as HTMLAnchorElement).style.color = 'var(--hh-text-muted)'}
                   >
                     Browse all homes →
-                  </a>
+                  </Link>
                 </div>
               </div>
             )}
@@ -1629,7 +1747,7 @@ export default function PropertyPageClient({
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24, padding: '12px 16px', background: 'var(--hh-bg-alt)', borderRadius: 10, border: '1px solid var(--hh-border-faint)' }}>
                 <div style={{ width: 36, height: 36, borderRadius: '50%', background: '#E3D9D5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0 }}>👤</div>
                 <div style={{ fontSize: 13, color: 'var(--hh-text-muted)' }}>
-                  <a href="/login" style={{ color: '#8C1D40', fontWeight: 600, textDecoration: 'none' }}>Sign in</a> to ask a question or leave a comment
+                  <Link href="/login" style={{ color: '#8C1D40', fontWeight: 600, textDecoration: 'none' }}>Sign in</Link> to ask a question or leave a comment
                 </div>
               </div>
             )}

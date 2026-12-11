@@ -21,9 +21,14 @@
  *    0,0 is a real point in the Atlantic, so a map act for an unlocated row
  *    would open the page by flying the reader to "Null Island" and claiming it
  *    was the home. `isMappable` is the shared guard (see `listingGeo.ts`).
- *  - **Every photo appears exactly once, in the listing's own order.** The
- *    flight is the gallery; a photo missing from it is a photo the renter never
- *    sees.
+ *  - **Every photo appears exactly once, in the listing's own order** — either
+ *    in the flight or in the gallery that follows it. A photo in neither is a
+ *    photo the renter never sees.
+ *  - **Every beat carries information.** The flight is as long as the listing
+ *    has things to say, and not one scroll longer: one panel per beat, in the
+ *    order a renter asks the questions. The photos that the flight does not
+ *    need are not dropped — they become the gallery at the end, where a reader
+ *    who wants to look at the place can click through and zoom in.
  *  - **Nothing is invented.** Every number in a panel is a field of the
  *    property row. A field that is absent produces no panel line at all —
  *    never a `0`, never a `—`, never a guess. An empty section is dropped
@@ -34,15 +39,28 @@
 
 import type { Property } from './properties'
 import type { PropertyFaq } from './faqs'
-import { isMappable } from './listingGeo'
+import { ASU_TEMPE, type Geo, isMappable } from './listingGeo'
 
 /** Scroll distance, in viewport heights, that one photo/panel beat occupies. */
 export const BEAT_VH = 78
-/** The map act is slower than a beat — the descent is the whole point of it. */
-export const APPROACH_UNITS = 2.4
-/** Zoom the map act travels through: city block → roof. */
-export const APPROACH_ZOOM_FROM = 12.4
-export const APPROACH_ZOOM_TO = 18.4
+/** The map act is slower than a beat — it carries two moves, not one. */
+export const APPROACH_UNITS = 3.2
+/**
+ * Zoom the map act travels through.
+ *
+ * It opens wide enough to hold ASU Tempe and the front door in one frame —
+ * the first question a student asks about a listing is how far it is from
+ * campus — and ends on the roof. Two zoom levels wider showed the whole
+ * Phoenix metro, where campus and door are a couple of specks an inch apart.
+ */
+export const APPROACH_ZOOM_FROM = 14
+export const APPROACH_ZOOM_TO = 18
+/**
+ * How much of the act is spent drawing the campus→door route before the
+ * descent starts. The route has to finish while both ends are still on
+ * screen; past this point the zoom takes over and campus leaves the frame.
+ */
+export const APPROACH_ROUTE_END = 0.52
 
 export type Fact = { label: string; value: string; good?: boolean }
 
@@ -74,20 +92,34 @@ export type Beat = {
 }
 
 export type Approach = {
+  /** The home. The map is centred here for the whole act and never pans. */
   lat: number
   lng: number
+  /** The other end of the route: ASU Tempe. */
+  campus: Geo
   zoomFrom: number
   zoomTo: number
+  /** Local progress within the act at which the route finishes drawing. */
+  routeEnd: number
   start: number
   end: number
 }
+
+export type GalleryPhoto = { url: string; index: number }
 
 export type ImmersiveScript = {
   /** `null` when the listing has no real coordinates — see the rules above. */
   approach: Approach | null
   beats: Beat[]
+  /**
+   * The photos the flight did not need, in the listing's own order, each
+   * carrying its index among *all* the photos so a click opens the lightbox on
+   * the right one. Rendered as a grid after the scroll.
+   */
+  gallery: GalleryPhoto[]
   /** Height of the scroll track that drives the pinned stage, in vh. */
   stageVh: number
+  /** Every photo on the listing — the flight and the gallery together. */
   photoCount: number
   /** One line for the opening card — address and, when known, the ASU hop. */
   openingLines: string[]
@@ -246,43 +278,44 @@ export function buildImmersiveScript(
 ): ImmersiveScript {
   const photos = (home.images ?? []).filter(Boolean)
 
+  // ── The reading order ────────────────────────────────────────────────────
+  // Highest priority first, which for a student looking for a room means: can
+  // I live here, what does it cost, which room, when can I move in, what do I
+  // get, how do I get to campus — and only then the landlord's prose and the
+  // long tail of questions. A renter who stops scrolling after three beats has
+  // still seen the three things that decide it.
   const panels = [
     basicsPanel(home),
-    descriptionPanel(home),
-    reasonsPanel(home),
-    amenitiesPanel(home, iconFor),
+    pricingPanel(home),
     roomsPanel(home),
     datesPanel(home),
-    pricingPanel(home),
+    amenitiesPanel(home, iconFor),
     nearbyPanel(home),
+    reasonsPanel(home),
+    descriptionPanel(home),
     faqPanel(home, faqs),
   ].filter((p): p is Panel => p !== null)
 
-  // One beat per photo, and the panels are spread across the whole flight
-  // rather than dealt onto the front of it: twenty photos with nine panels
-  // stacked at the start would answer every question in the first third and
-  // leave the back half as a wordless slideshow. Any panel beyond the photo
-  // count gets a beat of its own rather than being dropped.
-  const beatCount = Math.max(photos.length, panels.length)
+  // One beat per panel — never one per photo. A listing with twenty photos and
+  // nine things to say used to be eleven beats of wordless slideshow; the
+  // flight is now exactly as long as the listing has information, each beat
+  // pairing one panel with one photo. The photos the flight does not reach
+  // become the gallery, which is a better place to look at them anyway: there
+  // they can be clicked through and zoomed into.
+  const beatCount = Math.max(1, panels.length)
   const panelAt = new Map<number, Panel>()
-  if (panels.length === 1) {
-    panelAt.set(0, panels[0])
-  } else if (panels.length > 1) {
-    let last = -1
-    panels.forEach((panel, j) => {
-      const even = Math.round((j * (beatCount - 1)) / (panels.length - 1))
-      // `last + 1` keeps two panels off the same beat when rounding collides.
-      const slot = Math.min(beatCount - 1, Math.max(even, last + 1))
-      panelAt.set(slot, panel)
-      last = slot
-    })
-  }
-  const approach = isMappable(home)
+  panels.forEach((panel, j) => panelAt.set(j, panel))
+  const gallery: GalleryPhoto[] = photos
+    .slice(beatCount)
+    .map((url, i) => ({ url, index: beatCount + i }))
+  const approach: Approach | null = isMappable(home)
     ? {
         lat: home.lat,
         lng: home.lng,
+        campus: ASU_TEMPE,
         zoomFrom: APPROACH_ZOOM_FROM,
         zoomTo: APPROACH_ZOOM_TO,
+        routeEnd: APPROACH_ROUTE_END,
         start: 0,
         end: 0,
       }
@@ -333,6 +366,7 @@ export function buildImmersiveScript(
   return {
     approach,
     beats,
+    gallery,
     stageVh: Math.round(units * BEAT_VH),
     photoCount: photos.length,
     openingLines,
@@ -409,4 +443,84 @@ export function photoOpacity(beat: Beat, progress: number): number {
   // into the empty end of the track; the reader scrolls on to the form.
   const left = beat.photoEnd >= 1 ? 0 : smoothstep(beat.photoEnd - ext, beat.photoEnd + ext, progress)
   return arrived * (1 - left)
+}
+
+// ── Quick links ──────────────────────────────────────────────────────────────
+// A scroll this long needs a way out of it. These are the jumps offered at the
+// top of the page: the act of the scroll each one lands on, derived from the
+// script so a link can never point at a panel the listing does not have.
+
+export type QuickLink = {
+  id: string
+  label: string
+  /** Where in the stage to land, in [0,1]. */
+  progress: number
+  /** The beat it belongs to, for the reduced-motion read's anchors. */
+  beatId: string | null
+  /** An element after the scroll — the gallery, or the form. */
+  anchor?: string
+}
+
+/** Most chips a reader can scan without it becoming a menu. */
+export const MAX_QUICK_LINKS = 8
+
+/** Short enough for a chip, and the panel's own words wherever they fit. */
+function linkLabel(panel: Panel): string {
+  switch (panel.kind) {
+    case 'pricing': return 'Price'
+    case 'rooms': return 'Rooms'
+    case 'nearby': return 'Nearby'
+    case 'faq': return 'FAQ'
+    case 'prose': return 'About'
+    case 'facts': return panel.title === 'Dates' ? 'Dates' : 'Basics'
+    case 'list': return panel.title === "What's included" ? 'Amenities' : 'Highlights'
+  }
+}
+
+/**
+ * The chips offered at the top of the page: the way out of a long scroll.
+ *
+ * The beats are already in priority order, so the chips are simply the front
+ * of that order — which is both the most useful set *and* the page's own
+ * reading order, so they read left-to-right the way the scroll does. No chip
+ * can name a section the listing does not have, because each one is built from
+ * a panel that exists.
+ */
+export function buildQuickLinks(script: ImmersiveScript): QuickLink[] {
+  const links: QuickLink[] = []
+
+  if (script.approach) {
+    // Partway down the descent: far enough in that the map is close on the
+    // street, early enough that the reader still sees it move.
+    links.push({ id: 'map', label: 'Map', progress: script.approach.end * 0.62, beatId: null })
+  }
+
+  // Slots held back for what sits after the scroll: the gallery, when there is
+  // one, and always the form.
+  const tail = script.gallery.length ? 2 : 1
+  const roomLeft = Math.max(0, MAX_QUICK_LINKS - links.length - tail)
+
+  const seen = new Set(links.map(l => l.label))
+  let used = 0
+  for (const beat of script.beats) {
+    if (used >= roomLeft) break
+    if (!beat.panel) continue
+    const label = linkLabel(beat.panel)
+    // The same word twice tells a reader nothing about where either one goes.
+    if (seen.has(label)) continue
+    seen.add(label)
+    used++
+    links.push({
+      id: beat.id,
+      label,
+      progress: beat.start + (beat.end - beat.start) * 0.5,
+      beatId: beat.id,
+    })
+  }
+
+  if (script.gallery.length) {
+    links.push({ id: 'gallery', label: 'Photos', progress: 1, beatId: null, anchor: 'imm-gallery' })
+  }
+  links.push({ id: 'ask', label: 'Ask', progress: 1, beatId: null, anchor: 'imm-outro' })
+  return links
 }

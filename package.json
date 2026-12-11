@@ -4,6 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "predev": "node scripts/sync-maplibre-worker.mjs",
+    "prebuild": "node scripts/sync-maplibre-worker.mjs",
+    "maplibre:worker": "node scripts/sync-maplibre-worker.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -53,10 +56,13 @@
     "coords:preview": "node --no-warnings --env-file=.env.local scripts/backfill-listing-coords.mjs",
     "coords:write": "node --no-warnings --env-file=.env.local scripts/backfill-listing-coords.mjs --write",
     "verify:immersive": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-immersive-listing.mjs",
+    "verify:campus-map": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-campus-map.mjs",
+    "verify:listing-speed": "node --no-warnings scripts/verify-listing-speed.mjs",
     "verify:school-year": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-school-year.mjs",
     "verify:promo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-promo.mjs"
   },
   "dependencies": {
+    "@maplibre/maplibre-gl-leaflet": "^0.1.4",
     "@stripe/react-stripe-js": "^6.1.0",
     "@stripe/stripe-js": "^9.0.1",
     "@supabase/ssr": "^0.9.0",
@@ -64,6 +70,7 @@
     "@types/d3": "^7.4.3",
     "d3": "^7.9.0",
     "leaflet": "^1.9.4",
+    "maplibre-gl": "^6.22.0",
     "next": "16.2.0",
     "posthog-js": "^1.363.3",
     "react": "19.2.4",
