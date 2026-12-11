@@ -77,11 +77,23 @@ check('the listing page does not read searchParams on the server', () => {
   )
 })
 
-check('a cache miss paints a page frame, not a blank screen', () => {
+check('a dead listing answers 404, not a soft 404', () => {
   assert(
-    existsSync(`${LISTING_DIR}/loading.tsx`),
-    `${LISTING_DIR}/loading.tsx is missing. Without it a navigation to an ` +
-      'uncached listing shows nothing at all until the server answers.',
+    !existsSync(`${LISTING_DIR}/loading.tsx`),
+    `${LISTING_DIR}/loading.tsx must not exist. It reads like a pure win and ` +
+      'is not: it makes Next start streaming before the page body runs, which ' +
+      'commits a `200` to the wire, and the page\'s own notFound() can then ' +
+      'only change the markup, never the status. A slug with no live listing ' +
+      'answers 200 with 404 markup — a soft 404, which search engines index ' +
+      'as a real page. Measured both ways: with it a dead slug is 200, ' +
+      'without it 404. Nothing is lost, because the route is prerendered and ' +
+      'prefetched, so the loading frame was for a wait that no longer happens.',
+  )
+  assert(
+    /notFound\(\)/.test(code(page)),
+    'The listing page must call notFound() for a slug with no live listing, ' +
+      'on the server. Deciding it in the browser costs a whole bundle ' +
+      'download to admit the link is dead.',
   )
 })
 
