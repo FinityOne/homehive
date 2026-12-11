@@ -1,13 +1,18 @@
 'use client'
 
 import '@/styles/brand-tokens.css'
-import { useState, use, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { usePostHog } from 'posthog-js/react'
 import { supabase } from '@/lib/supabase'
-import { getPropertyBySlug, Property } from '@/lib/properties'
-import { getFaqsByPropertyId, PropertyFaq } from '@/lib/faqs'
+import { Property } from '@/lib/properties'
+import type { PropertyFaq } from '@/lib/faqs'
+import type { RecommendedListing } from '@/lib/homeData'
 import { acceptsInquiries, acceptsWaitlist } from '@/lib/listingStatus'
-import { notFound } from 'next/navigation'
+import { notFound, useSearchParams } from 'next/navigation'
+// Every internal hop on this page goes through `Link`. The bare anchors these
+// replace each cost a full document load - new bundle, root layout re-run - to
+// move between two pages the router already had.
+import Link from 'next/link'
 import PhoneInput from '@/components/ui/PhoneInput'
 import SaveButton from '@/components/SaveButton'
 import { identifyVisitor, getAnonId, getSessionId } from '@/lib/visitorId'
@@ -60,17 +65,35 @@ function availabilityConfig(available: number, total: number) {
 }
 
 export default function PropertyPageClient({
-  params,
-  searchParams,
+  slug,
+  initialProperty,
+  initialFaqs,
+  initialRecommended,
 }: {
-  params: Promise<{ slug: string }>
-  searchParams: Promise<{ name?: string; msg?: string; from?: string; view?: string }>
+  slug: string
+  /**
+   * The listing, already read on the server. This component used to fetch it
+   * itself on mount, so the page showed a shimmer until a Supabase round trip
+   * finished *after* this 100KB bundle had downloaded and hydrated. `null`
+   * means the server looked and there is no such live listing.
+   */
+  initialProperty: Property | null
+  initialFaqs: PropertyFaq[]
+  initialRecommended: RecommendedListing[]
 }) {
-  const { slug } = use(params)
-  const resolvedSearch = use(searchParams)
+  // Read in the browser rather than handed down from the server: a page that
+  // reads searchParams on the server cannot be prerendered, and these four
+  // values are personalisation, not content.
+  const sp = useSearchParams()
+  const resolvedSearch = {
+    name: sp.get('name') ?? undefined,
+    msg: sp.get('msg') ?? undefined,
+    from: sp.get('from') ?? undefined,
+    view: sp.get('view') ?? undefined,
+  }
 
   // ── All hooks unconditionally at the top ─────────────────────────────────
-  const [home, setHome] = useState<Property | null | undefined>(undefined)
+  const [home, setHome] = useState<Property | null | undefined>(initialProperty)
   const [activePhoto, setActivePhoto] = useState(0)
   const [formData, setFormData] = useState({ first_name: '', email: '', phone: '', move_in_date: '' })
   const [loggedInUser, setLoggedInUser] = useState<{ id: string; name: string; email: string; phone: string; avatarUrl: string | null } | null>(null)
@@ -86,11 +109,7 @@ export default function PropertyPageClient({
   // are too few people for the sentence to help (see describeSocialProof).
   const [socialProof, setSocialProof] = useState<SocialProof | null>(null)
   const [landlordProfile, setLandlordProfile] = useState<{ first_name: string | null; avatar_url: string | null } | null>(null)
-  const [recommended, setRecommended] = useState<{
-    slug: string; name: string; address: string; price: number; beds: number; baths: number
-    available: number; total_rooms: number; asu_distance: number; is_featured: boolean
-    asu_score: number; rental_mode: string; cover: string | null
-  }[]>([])
+  const recommended = initialRecommended
   const titleRef = useRef<HTMLDivElement>(null)
   const formStartedRef = useRef(false)
   const submittedRef = useRef(false)
@@ -99,7 +118,7 @@ export default function PropertyPageClient({
   const [commentText, setCommentText] = useState('')
   const [submittingComment, setSubmittingComment] = useState(false)
   const [commentError, setCommentError] = useState<string | null>(null)
-  const [faqs, setFaqs] = useState<PropertyFaq[]>([])
+  const [faqs] = useState<PropertyFaq[]>(initialFaqs)
   // Starts on the default for everyone so the first paint matches the server's;
   // the stored preference and any `?view=` are applied in an effect below.
   const [view, setView] = useState<ListingView>('immersive')
@@ -168,15 +187,10 @@ export default function PropertyPageClient({
   const fromName    = resolvedSearch?.from || 'Heran'
   const isPersonalized = !!guestName
 
-  useEffect(() => {
-    getPropertyBySlug(slug).then(p => setHome(p ?? null))
-  }, [slug])
-
-  // Load FAQs once we know the property id
-  useEffect(() => {
-    if (!home?.id) return
-    getFaqsByPropertyId(home.id).then(rows => setFaqs(rows.filter(f => f.answer.trim())))
-  }, [home?.id])
+  // The listing and its FAQ arrive as props, read on the server alongside the
+  // page. `setHome` survives for the inquiry flow, which updates the room
+  // availability in place after a submission.
+  useEffect(() => { setHome(initialProperty) }, [initialProperty])
 
   useEffect(() => {
     if (!home?.owner_id) return
@@ -185,31 +199,6 @@ export default function PropertyPageClient({
       .then(data => { if (data.first_name) setLandlordProfile(data) })
       .catch(() => {})
   }, [home?.owner_id]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!home) return
-    supabase
-      .from('properties')
-      .select('slug, name, address, price, beds, baths, available, total_rooms, asu_distance, is_featured, asu_score, rental_mode, property_images(url, position)')
-      .eq('is_active', true)
-      .eq('admin_status', 'active')
-      .eq('is_test', false)
-      .eq('is_featured', true)
-      .neq('slug', slug)
-      .order('asu_score', { ascending: false })
-      .limit(3)
-      .then(({ data }) => {
-        if (!data) return
-        const mapped = data.map((p: any) => ({
-          slug: p.slug, name: p.name, address: p.address, price: p.price,
-          beds: p.beds, baths: p.baths, available: p.available, total_rooms: p.total_rooms,
-          asu_distance: p.asu_distance, is_featured: p.is_featured, asu_score: p.asu_score,
-          rental_mode: p.rental_mode ?? 'whole_home',
-          cover: p.property_images?.sort((a: any, b: any) => a.position - b.position)?.[0]?.url ?? null,
-        }))
-        setRecommended(mapped)
-      })
-  }, [home]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     fetch(`/api/comments?property=${slug}`)
@@ -515,9 +504,9 @@ export default function PropertyPageClient({
             This home isn&apos;t accepting new requests at the moment. Browse other verified homes near
             campus — most students find a match the same week.
           </p>
-          <a href="/homes" style={{ display: 'block', textAlign: 'center', padding: '12px', background: 'var(--hh-ink-900)', color: '#fff', borderRadius: '9px', fontSize: '13px', fontWeight: 700, textDecoration: 'none' }}>
+          <Link href="/homes" style={{ display: 'block', textAlign: 'center', padding: '12px', background: 'var(--hh-ink-900)', color: '#fff', borderRadius: '9px', fontSize: '13px', fontWeight: 700, textDecoration: 'none' }}>
             See similar homes →
-          </a>
+          </Link>
         </div>
       )
     }
@@ -560,12 +549,12 @@ export default function PropertyPageClient({
             <p style={{ fontSize: '13px', color: 'var(--hh-text-2)', lineHeight: 1.6 }}>{cfg.desc}</p>
           </div>
           {needsPrescreen && (
-            <a
+            <Link
               href={`/pre-screen/${existingLead.id}`}
               style={{ display: 'block', width: '100%', padding: '14px', background: 'var(--hh-accent)', color: 'var(--hh-ink-900)', border: 'none', borderRadius: '9px', fontSize: '14px', fontWeight: 800, cursor: 'pointer', fontFamily: "var(--hh-font-ui)", letterSpacing: '0.1px', textAlign: 'center', textDecoration: 'none', boxShadow: '0 4px 18px rgba(255,198,39,0.45)', animation: 'goldPulse 2.8s ease-in-out infinite' }}
             >
               Complete your pre-screen →
-            </a>
+            </Link>
           )}
           {!needsPrescreen && (
             <div style={{ textAlign: 'center', fontSize: '12px', color: 'var(--hh-text-muted)', marginTop: '4px' }}>
@@ -618,12 +607,12 @@ export default function PropertyPageClient({
 
           {/* CTA */}
           {submittedLeadId && (
-            <a
+            <Link
               href={`/pre-screen/${submittedLeadId}`}
               style={{ display: 'block', padding: '14px', background: 'var(--hh-accent)', color: 'var(--hh-ink-900)', borderRadius: '9px', fontSize: '15px', fontWeight: 800, textDecoration: 'none', textAlign: 'center', boxShadow: '0 4px 18px rgba(255,198,39,0.45)', marginBottom: '10px' }}
             >
               Complete my pre-screen →
-            </a>
+            </Link>
           )}
 
           {loggedInUser && (
@@ -1076,19 +1065,19 @@ export default function PropertyPageClient({
         )}
 
         {/* BACK LINK — subtle, won't compete with the form */}
-        <a
+        <Link
           href="/homes"
           style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '13px', color: '#A8938F', textDecoration: 'none', marginBottom: '10px', transition: 'color 0.15s' }}
           onMouseEnter={e => (e.currentTarget as HTMLAnchorElement).style.color = 'var(--hh-text-muted)'}
           onMouseLeave={e => (e.currentTarget as HTMLAnchorElement).style.color = '#A8938F'}
         >
           <span style={{ fontSize: '15px', lineHeight: 1 }}>←</span> All homes
-        </a>
+        </Link>
 
         {/* BREADCRUMB + the way back to the immersive read */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           <div className="breadcrumb">
-            <a href="/">HomeHive</a> › <a href="/homes">Homes</a> › <strong>{home.name}</strong>
+            <Link href="/">HomeHive</Link> › <Link href="/homes">Homes</Link> › <strong>{home.name}</strong>
           </div>
           <button
             onClick={() => chooseView('immersive')}
@@ -1512,9 +1501,9 @@ export default function PropertyPageClient({
                     </details>
                   ))}
                 </div>
-                <a href={`/homes/${home.slug}/faq`} className="faq-inline-more">
+                <Link href={`/homes/${home.slug}/faq`} className="faq-inline-more">
                   {faqs.length > 4 ? `View all ${faqs.length} questions` : 'View full FAQ page'} →
-                </a>
+                </Link>
               </div>
             )}
 
@@ -1526,7 +1515,7 @@ export default function PropertyPageClient({
                   {recommended.map(p => {
                     const pAvail = availabilityConfig(p.available, p.total_rooms)
                     return (
-                      <a key={p.slug} href={`/homes/${p.slug}`} className="rec-card">
+                      <Link key={p.slug} href={`/homes/${p.slug}`} className="rec-card">
                         {p.cover ? (
                           <img src={p.cover} alt={p.name} className="rec-img" />
                         ) : (
@@ -1553,17 +1542,17 @@ export default function PropertyPageClient({
                           </div>
                           <div className="rec-cta">View listing →</div>
                         </div>
-                      </a>
+                      </Link>
                     )
                   })}
                 </div>
                 <div style={{ marginTop: 14, textAlign: 'center' }}>
-                  <a href="/homes" style={{ fontSize: 13, color: 'var(--hh-text-muted)', textDecoration: 'none', fontWeight: 500, transition: 'color 0.15s' }}
+                  <Link href="/homes" style={{ fontSize: 13, color: 'var(--hh-text-muted)', textDecoration: 'none', fontWeight: 500, transition: 'color 0.15s' }}
                     onMouseEnter={e => (e.currentTarget as HTMLAnchorElement).style.color = '#1F1517'}
                     onMouseLeave={e => (e.currentTarget as HTMLAnchorElement).style.color = 'var(--hh-text-muted)'}
                   >
                     Browse all homes →
-                  </a>
+                  </Link>
                 </div>
               </div>
             )}
@@ -1613,7 +1602,7 @@ export default function PropertyPageClient({
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24, padding: '12px 16px', background: 'var(--hh-bg-alt)', borderRadius: 10, border: '1px solid var(--hh-border-faint)' }}>
                 <div style={{ width: 36, height: 36, borderRadius: '50%', background: '#E3D9D5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0 }}>👤</div>
                 <div style={{ fontSize: 13, color: 'var(--hh-text-muted)' }}>
-                  <a href="/login" style={{ color: '#8C1D40', fontWeight: 600, textDecoration: 'none' }}>Sign in</a> to ask a question or leave a comment
+                  <Link href="/login" style={{ color: '#8C1D40', fontWeight: 600, textDecoration: 'none' }}>Sign in</Link> to ask a question or leave a comment
                 </div>
               </div>
             )}

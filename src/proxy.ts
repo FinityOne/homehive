@@ -10,6 +10,26 @@ const GUARDED: { prefix: string; roles?: string[] }[] = [
   { prefix: '/applications' },
 ]
 
+/**
+ * Does this request carry a Supabase session at all?
+ *
+ * Supabase stores the session as `sb-<project-ref>-auth-token`, chunked across
+ * `.0`, `.1`, … when it is large. A visitor who has never signed in sends none
+ * of them — and that is most of the traffic on a public listings site.
+ *
+ * This matters because the proxy runs ahead of *every* page, prerendered ones
+ * included, and `auth.getUser()` is a network round trip to the Supabase auth
+ * server. Paying for it on an anonymous request bought nothing: there is no
+ * token to refresh and no user to find, but every visitor waited for the answer
+ * before Next was allowed to start serving the page. Next's own guidance is
+ * that the proxy is "not intended for slow data fetching".
+ */
+function hasSessionCookie(request: NextRequest): boolean {
+  return request.cookies
+    .getAll()
+    .some(c => c.name.startsWith('sb-') && c.name.includes('auth-token'))
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
 
@@ -40,13 +60,24 @@ export async function proxy(request: NextRequest) {
     }
   )
 
-  // Runs on every matched request, public pages included. This is the only place
-  // an expired access token gets exchanged for a fresh one when the user returns
-  // to a cold tab, so skipping it on public routes is what used to make a
-  // returning visitor land on the site logged out.
+  const guard = GUARDED.find(g => pathname === g.prefix || pathname.startsWith(`${g.prefix}/`))
+
+  // Nothing to refresh and nobody to identify. A guarded route still has its
+  // answer — no session means not signed in — and it needs no round trip to
+  // reach it. Public routes are served with the proxy adding nothing at all.
+  if (!hasSessionCookie(request)) {
+    if (!guard) return response
+    const login = new URL('/login', request.url)
+    login.searchParams.set('next', pathname + request.nextUrl.search)
+    return NextResponse.redirect(login)
+  }
+
+  // From here there *is* a session cookie. This is still the only place an
+  // expired access token gets exchanged for a fresh one when the user returns
+  // to a cold tab, so it must keep happening on public routes too — skipping it
+  // there is what used to make a returning visitor land on the site logged out.
   const { data: { user } } = await supabase.auth.getUser()
 
-  const guard = GUARDED.find(g => pathname === g.prefix || pathname.startsWith(`${g.prefix}/`))
   if (!guard) return response
 
   if (!user) {

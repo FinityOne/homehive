@@ -57,6 +57,7 @@
     "coords:write": "node --no-warnings --env-file=.env.local scripts/backfill-listing-coords.mjs --write",
     "verify:immersive": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-immersive-listing.mjs",
     "verify:campus-map": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-campus-map.mjs",
+    "verify:listing-speed": "node --no-warnings scripts/verify-listing-speed.mjs",
     "verify:promo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-promo.mjs"
   },
   "dependencies": {

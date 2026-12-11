@@ -1,10 +1,21 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { getPropertyBySlug } from '@/lib/properties'
-import { getFaqsByPropertyId, FAQ_CATEGORIES, PropertyFaq } from '@/lib/faqs'
+import { getListingBySlug, getListingFaqs, getListingSlugs } from '@/lib/homeData'
+import { FAQ_CATEGORIES, type PropertyFaq } from '@/lib/faqs'
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://homehive.live'
+
+// Prerendered and re-read at most once a minute, like the listing it belongs
+// to. It was the last dynamic route in this corner of the site: a page of
+// landlord-written answers that is identical for every reader was being
+// server-rendered from scratch, twice over, on every single visit.
+export const revalidate = 60
+
+export async function generateStaticParams() {
+  const slugs = await getListingSlugs()
+  return slugs.map(slug => ({ slug }))
+}
 
 type Props = { params: Promise<{ slug: string }> }
 
@@ -27,7 +38,7 @@ function groupByCategory(faqs: PropertyFaq[]) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params
-  const property = await getPropertyBySlug(slug)
+  const property = await getListingBySlug(slug)
   if (!property) return { title: 'FAQ Not Found — HomeHive' }
 
   const title = `${property.name} — Frequently Asked Questions | HomeHive`
@@ -44,11 +55,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function PropertyFaqPage({ params }: Props) {
   const { slug } = await params
-  const property = await getPropertyBySlug(slug)
+  const property = await getListingBySlug(slug)
   if (!property) notFound()
 
-  const faqs = await getFaqsByPropertyId(property.id)
-  const answered = faqs.filter(f => f.answer.trim())
+  // `getListingFaqs` has already dropped the unanswered entries.
+  const answered = await getListingFaqs(property.id)
   const groups = groupByCategory(answered)
   const hero = property.images?.[0] || ''
 

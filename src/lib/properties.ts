@@ -96,7 +96,7 @@ export type NewPropertyInput = {
   available_from?: string | null
 }
 
-const PROPERTY_SELECT = `
+export const PROPERTY_SELECT = `
   *,
   property_tags ( tag ),
   property_images ( id, url, position, room_id ),
@@ -118,7 +118,7 @@ function statusDefaults(p: any) {
   }
 }
 
-function mapProperty(p: any): Property {
+export function mapProperty(p: any): Property {
   // Sort all images by position
   const allImages: any[] = [...(p.property_images ?? [])].sort((a, b) => a.position - b.position)
 
