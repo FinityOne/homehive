@@ -1461,7 +1461,7 @@ export default function PropertyPageClient({
                 <div className="section-label">Location</div>
                 {isMappable(home) ? (
                   <div style={{ marginBottom: 14 }}>
-                    <ListingMap lat={home.lat} lng={home.lng} label={home.name} />
+                    <ListingMap lat={home.lat} lng={home.lng} label={home.name} height={320} />
                   </div>
                 ) : home.map_embed_url ? (
                   <div className="map-wrap">
