@@ -1,18 +1,42 @@
 import type { Metadata } from 'next'
-import { getPropertyBySlug } from '@/lib/properties'
+import { Suspense } from 'react'
+import { notFound } from 'next/navigation'
+import {
+  getListingBySlug,
+  getListingFaqs,
+  getListingSlugs,
+  getRecommendedListings,
+} from '@/lib/homeData'
 import PropertyPageClient from './PropertyPageClient'
+import ListingSkeleton from './ListingSkeleton'
+
+// The listing page is the same for everyone who opens it, so it is prerendered
+// and re-read at most once a minute rather than rebuilt per visitor. Everything
+// that *is* per-visitor — the `?name=` personalisation, the saved view, the
+// signed-in user's prefilled form — is read in the browser, which is what lets
+// this route be static at all. Being static is the point: Next prefetches a
+// static route in full, so a click from the browse map paints immediately
+// instead of waiting on a server render.
+export const revalidate = 60
+
+// Warms the cache for every live listing at build time. Anything new (or
+// anything missed because the database was unreachable mid-build) is still
+// generated on demand and then cached.
+export async function generateStaticParams() {
+  const slugs = await getListingSlugs()
+  return slugs.map(slug => ({ slug }))
+}
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://homehive.live'
 const DEFAULT_OG = `${SITE_URL}/opengraph-image`
 
 type Props = {
   params: Promise<{ slug: string }>
-  searchParams: Promise<{ name?: string; msg?: string; from?: string; view?: string }>
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params
-  const property = await getPropertyBySlug(slug)
+  const property = await getListingBySlug(slug)
 
   if (!property) {
     return {
@@ -66,7 +90,21 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function PropertyPage(props: Props) {
   const { slug } = await props.params
-  const property = await getPropertyBySlug(slug)
+  const property = await getListingBySlug(slug)
+
+  // A slug with no live listing behind it is a 404, decided here. It used to be
+  // decided in the browser, which meant a dead link still cost a full bundle
+  // download and a hydration pass before it could say so - and answered 200
+  // while it did.
+  if (!property) notFound()
+
+  // Read alongside the listing rather than after it: these used to be three
+  // more browser round trips that could not even start until the page had
+  // hydrated and the listing had come back.
+  const [faqs, recommended] = await Promise.all([
+    getListingFaqs(property.id),
+    getRecommendedListings(slug),
+  ])
 
   const jsonLd = property
     ? {
@@ -144,7 +182,14 @@ export default async function PropertyPage(props: Props) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
         />
       )}
-      <PropertyPageClient {...props} />
+      <Suspense fallback={<ListingSkeleton />}>
+        <PropertyPageClient
+          slug={slug}
+          initialProperty={property}
+          initialFaqs={faqs}
+          initialRecommended={recommended}
+        />
+      </Suspense>
     </>
   )
 }

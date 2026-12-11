@@ -1,10 +1,17 @@
-import { createSupabaseServerClient } from '@/lib/supabase-server'
+import { publicDb } from '@/lib/homeData'
 import { PUBLIC_STATUS_FILTER } from '@/lib/properties'
 import { PLANS, PLAN_ORDER, formatUsd, formatPropertyLimit } from '@/lib/landlordPlans'
 import { FREE_PROPERTY_LIMIT } from '@/lib/landlordAccess'
 import '@/styles/brand-tokens.css'
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://homehive.live'
+
+// A marketing page with one public number on it. It used to be rendered from
+// scratch on every visit for no reason anyone intended: the count went through
+// the cookie-reading server client, and reading cookies opts a route out of
+// prerendering entirely. The count is the same for every visitor, so it is
+// read anonymously and cached with the page.
+export const revalidate = 300
 
 export const metadata = {
   title: 'List Your Place Free on HomeHive — ASU Student Rentals in Tempe',
@@ -54,8 +61,7 @@ const breadcrumbSchema = {
 // listings, unapproved and archived rows are all excluded. An unfiltered count
 // here quoted our own test data back to prospective landlords.
 async function getListingCount(): Promise<number> {
-  const supabase = await createSupabaseServerClient()
-  const { count } = await supabase
+  const { count } = await publicDb
     .from('properties')
     .select('*', { count: 'exact', head: true })
     .eq('is_active', true)

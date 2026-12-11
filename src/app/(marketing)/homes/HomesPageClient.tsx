@@ -3,6 +3,7 @@
 import '@/styles/brand-tokens.css'
 import { useState, useMemo, useEffect, useRef, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import { getProperties, Property } from '@/lib/properties'
 import { usePostHog } from 'posthog-js/react'
 import SaveButton from '@/components/SaveButton'
@@ -65,8 +66,13 @@ function HomeCard({ home, onHover, featured = false, rank, observe }: {
   const isRented = home.listing_status === 'rented'
 
   return (
-    <a
+    // A `<Link>`, not an `<a>`: the bare anchor this used to be made every
+    // click from the browse grid a full document load — the whole bundle and
+    // the root layout again, with no prefetch — which is most of why opening a
+    // listing felt like leaving the site and coming back.
+    <Link
       href={`/homes/${home.slug}`}
+      prefetch
       className={`hc2-card${featured ? ' hc2-featured' : ''}${isRented ? ' hc2-rented' : ''}`}
       // An impression is recorded when this card is genuinely on screen, and
       // the click beside it is what turns the pair into a click-through rate —
@@ -125,7 +131,7 @@ function HomeCard({ home, onHover, featured = false, rank, observe }: {
           )}
         </div>
       </div>
-    </a>
+    </Link>
   )
 }
 

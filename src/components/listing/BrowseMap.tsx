@@ -27,7 +27,8 @@
  *    the inner element centres itself over it with a transform.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import type * as Leaflet from 'leaflet'
 import type { Property } from '@/lib/properties'
 import { TILE_ATTRIBUTION, TILE_MAX_ZOOM, TILE_URL, isMappable } from '@/lib/listingGeo'
@@ -60,7 +61,30 @@ export default function BrowseMap({
   homes: Property[]
   hoveredId: string | null
 }) {
+  const router = useRouter()
   const mapRef = useRef<HTMLDivElement>(null)
+
+  /**
+   * Open a listing without reloading the site.
+   *
+   * The popup's "View home" is injected markup, so it has to be a real
+   * `<a href>` — that is what makes it middle-clickable and crawlable. But a
+   * plain left click on it used to tear down the whole app and boot it again
+   * from scratch: new document, new bundle, root layout re-run, listing read
+   * from the database with nothing prefetched. That is the wait people feel
+   * when they click a pin. Caught here and handed to the router instead, the
+   * listing is already prefetched (see `popupopen` below) and paints at once.
+   */
+  const onMapClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const link = (e.target as HTMLElement).closest?.('a.hp-cta') as HTMLAnchorElement | null
+    if (!link) return
+    // Leave every click that means "somewhere else, or another tab" alone.
+    if (e.defaultPrevented || e.button !== 0) return
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    if (link.target && link.target !== '_self') return
+    e.preventDefault()
+    router.push(link.getAttribute('href') || '/homes')
+  }, [router])
   // Leaflet arrives lazily, so the module itself is held beside the map it
   // built: every helper below needs both and neither exists until then.
   const mapInstanceRef = useRef<{ map: Leaflet.Map; L: typeof Leaflet } | null>(null)
@@ -248,6 +272,9 @@ export default function BrowseMap({
       })
         .addTo(map)
         .bindPopup(popupHtml(home), { maxWidth: 252, className: 'home-popup' })
+        // Fetch the listing the moment its card is on screen, so the click
+        // that follows has nothing left to wait for.
+        .on('popupopen', () => router.prefetch(`/homes/${home.slug}`))
       markersRef.current.set(home.slug, marker)
     }
 
@@ -319,7 +346,7 @@ export default function BrowseMap({
   return (
     <>
       <style>{MAP_CSS}</style>
-      <div className="browse-map">
+      <div className="browse-map" onClick={onMapClick}>
         <div ref={mapRef} className="browse-map-canvas" />
 
         {/* What is on the map besides the homes. Collapsed on a phone, where
