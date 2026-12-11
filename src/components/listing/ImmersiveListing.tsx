@@ -421,10 +421,12 @@ export default function ImmersiveListing({
 
       const panelEl = panelRefs.current[i]
       if (panelEl) {
-        // The facts land after the photo and leave before it, so they read as
-        // annotations on that photo rather than a competing slide.
-        const arrive = smoothstep(0.14, 0.42, lp)
-        const leave = smoothstep(0.62, 0.9, lp)
+        // The facts land just after the photo and hold for the rest of the
+        // beat. Every beat carries one panel, so these windows are what makes
+        // the promise true: leaving early (it used to fade at 0.62) left the
+        // back third of every beat as a wordless photo.
+        const arrive = smoothstep(0.06, 0.26, lp)
+        const leave = smoothstep(0.84, 0.99, lp)
         const vis = arrive * (1 - leave)
         panelEl.style.opacity = String(vis)
         panelEl.style.visibility = vis < 0.01 ? 'hidden' : 'visible'
@@ -480,6 +482,12 @@ export default function ImmersiveListing({
     document.getElementById('imm-outro')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [])
 
+  /** What follows the last beat: the gallery if the listing has one, else the form. */
+  const toAfterFlight = useCallback(() => {
+    const el = document.getElementById('imm-gallery') ?? document.getElementById('imm-outro')
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [])
+
   /**
    * Arrow keys step whole beats. Each target is an act's *hold centre*, never a
    * boundary: on a boundary two beats are both half-faded and nothing on screen
@@ -507,14 +515,15 @@ export default function ImmersiveListing({
           ? centres.find(c => c > prog + 0.004)
           : [...centres].reverse().find(c => c < prog - 0.004)
       if (target == null) {
-        // Past the last beat the next step is the form; before the first, the
-        // reader is already at the top.
-        if (dir === 1) toOutro()
+        // Past the last beat the next step is the gallery (or the form, when
+        // every photo was in the flight); before the first, the reader is
+        // already at the top.
+        if (dir === 1) toAfterFlight()
         return
       }
       window.scrollTo({ top: base + target * travel, behavior: 'smooth' })
     },
-    [centres, toOutro],
+    [centres, toAfterFlight],
   )
 
   // ── Quick links ────────────────────────────────────────────────────────────
@@ -522,7 +531,10 @@ export default function ImmersiveListing({
 
   const goTo = useCallback(
     (link: QuickLink) => {
-      if (link.outro) { toOutro(); return }
+      if (link.anchor) {
+        document.getElementById(link.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        return
+      }
       // The reduced-motion read is a document, not a stage: its sections are
       // real anchors, so scroll to the element rather than to a scroll offset.
       if (staticMode) {
@@ -539,7 +551,7 @@ export default function ImmersiveListing({
       const base = track.getBoundingClientRect().top + window.scrollY - stickyTop
       window.scrollTo({ top: base + link.progress * travel, behavior: 'smooth' })
     },
-    [staticMode, toOutro],
+    [staticMode],
   )
 
   useEffect(() => {
@@ -695,6 +707,46 @@ export default function ImmersiveListing({
       )}
 
       </div>{/* /imm-reel */}
+
+      {/* The rest of the photos.
+          The flight is as long as the listing has things to say, so on a
+          well-photographed home most of the pictures never reach it. They are
+          not lost — they land here, where looking at them is the only job on
+          screen: a grid the reader clicks through and zooms into, rather than
+          twelve more scrolls of wordless slideshow. */}
+      {script.gallery.length > 0 && (
+        <section className="imm-gallery" id="imm-gallery">
+          <div className="imm-gallery-inner">
+            <div className="imm-gallery-head">
+              <h2 className="imm-gallery-title">See the rest of it</h2>
+              <p className="imm-gallery-sub">
+                {script.gallery.length} more {script.gallery.length === 1 ? 'photo' : 'photos'}
+                {' · tap one to open it full size and zoom in'}
+              </p>
+            </div>
+            <div className="imm-gallery-grid">
+              {script.gallery.map(photo => (
+                <button
+                  key={`${photo.index}-${photo.url}`}
+                  type="button"
+                  className="imm-gallery-cell"
+                  onClick={() => onPhotoClick?.(photo.index)}
+                  aria-label={`Open photo ${photo.index + 1} of ${script.photoCount}`}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={photo.url}
+                    alt={`${home.name} — photo ${photo.index + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <span className="imm-gallery-mark" aria-hidden="true">⤢</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Solid ground: the form, and the way back to the conventional page. */}
       <section className="imm-outro" id="imm-outro">
@@ -1207,6 +1259,46 @@ const CSS = `
 .imm-hint-arrow { animation: immBob 1.8s ease-in-out infinite; font-size: 15px; }
 @keyframes immBob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
 
+/* ── Gallery ────────────────────────────────────────────────────────── */
+/* Still the dark surface of the stage, so the photos keep the frame they had
+   in the flight; the cream outro below is what ends the reel. */
+.imm-gallery { background: var(--imm-ink); padding: 54px 24px 60px; }
+.imm-gallery-inner { max-width: 1120px; margin: 0 auto; }
+.imm-gallery-head { margin-bottom: 22px; }
+.imm-gallery-title {
+  font-family: var(--hh-font-display); font-weight: 400; font-size: clamp(22px, 3vw, 31px);
+  line-height: 1.12; letter-spacing: -0.02em; color: var(--imm-cream); margin: 0 0 7px;
+}
+.imm-gallery-sub { font-size: 13.5px; color: rgba(255,247,242,0.62); margin: 0; }
+.imm-gallery-grid {
+  display: grid; gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+.imm-gallery-cell {
+  position: relative; display: block; padding: 0; overflow: hidden;
+  border: 1px solid rgba(255,247,242,0.1); border-radius: 14px;
+  background: #1C0A0F; cursor: zoom-in; aspect-ratio: 4 / 3;
+  transition: border-color 0.18s ease, transform 0.18s ease;
+}
+.imm-gallery-cell img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  transition: transform 0.4s ease;
+}
+.imm-gallery-cell:hover { border-color: var(--imm-gold); transform: translateY(-2px); }
+.imm-gallery-cell:hover img { transform: scale(1.045); }
+.imm-gallery-cell:focus-visible { outline: 2px solid var(--imm-gold); outline-offset: 2px; }
+.imm-gallery-mark {
+  position: absolute; right: 9px; bottom: 9px;
+  width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; color: var(--imm-cream);
+  background: rgba(28,10,15,0.62); backdrop-filter: blur(6px);
+  border: 1px solid rgba(255,247,242,0.18);
+  opacity: 0; transition: opacity 0.18s ease;
+}
+.imm-gallery-cell:hover .imm-gallery-mark,
+.imm-gallery-cell:focus-visible .imm-gallery-mark { opacity: 1; }
+
 /* ── Outro ──────────────────────────────────────────────────────────── */
 .imm-outro { background: var(--hh-bg); color: var(--hh-text); padding: 56px 24px 100px; }
 .imm-outro-inner {
@@ -1276,6 +1368,9 @@ const CSS = `
   .imm-opening { bottom: 178px; padding: 13px 15px 14px; }
   .imm-opening-proof { display: none; }
   .imm-hint { display: none; }
+  .imm-gallery { padding: 36px 16px 42px; }
+  .imm-gallery-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .imm-gallery-mark { opacity: 1; }
   .imm-outro-inner { grid-template-columns: 1fr; }
   .imm-hud-cta { padding: 11px 16px; font-size: 13px; }
 }

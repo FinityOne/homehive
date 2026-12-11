@@ -106,13 +106,36 @@ check('the map act is longer than one beat', () => {
 
 // ── Photos ───────────────────────────────────────────────────────────────────
 
-check('every photo appears exactly once, in the listing order', () => {
-  const imgs = ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg', 'e.jpg', 'f.jpg']
+check('every photo appears exactly once — in the flight or in the gallery', () => {
+  const imgs = Array.from({ length: 14 }, (_, i) => `p${i}.jpg`)
   const s = buildImmersiveScript(home({ images: imgs }), faqs)
   const flown = s.beats.filter(b => b.photo).map(b => b.photo.url)
-  assert(flown.length === imgs.length, `${imgs.length} photos in, ${flown.length} shown`)
-  imgs.forEach((url, i) => assert(flown[i] === url, `photo ${i} is ${flown[i]}, expected ${url}`))
-  assert(s.photoCount === imgs.length, 'photoCount disagrees with the beats')
+  const shown = [...flown, ...s.gallery.map(g => g.url)]
+  assert(shown.length === imgs.length, `${imgs.length} photos in, ${shown.length} shown`)
+  imgs.forEach((url, i) => assert(shown[i] === url, `photo ${i} is ${shown[i]}, expected ${url}`))
+  assert(s.photoCount === imgs.length, 'photoCount is not every photo on the listing')
+  // The flight is capped by what the listing has to say, so a well-photographed
+  // home has a gallery rather than a longer slideshow.
+  assert(s.gallery.length > 0, 'fourteen photos and nothing left for the gallery')
+})
+
+check('a gallery photo carries its index among ALL the photos', () => {
+  // The index is what opens the lightbox on the right picture; off by the
+  // length of the flight and every gallery click opens the wrong photo.
+  const imgs = Array.from({ length: 14 }, (_, i) => `p${i}.jpg`)
+  const s = buildImmersiveScript(home({ images: imgs }), faqs)
+  for (const g of s.gallery) {
+    assert(imgs[g.index] === g.url, `gallery photo ${g.url} claims index ${g.index}, which is ${imgs[g.index]}`)
+  }
+  const flightCount = s.beats.filter(b => b.photo).length
+  assert(s.gallery[0].index === flightCount, `the gallery starts at ${s.gallery[0].index}, not where the flight ended (${flightCount})`)
+})
+
+check('a listing with few photos has no gallery, and loses none of them', () => {
+  const s = buildImmersiveScript(home({ images: ['a.jpg', 'b.jpg'] }), faqs)
+  assert(s.gallery.length === 0, 'built a gallery out of photos the flight already showed')
+  const flown = s.beats.filter(b => b.photo).map(b => b.photo.url)
+  assert(flown.join() === 'a.jpg,b.jpg', `the flight shows ${flown.join()}`)
 })
 
 check('blank image urls are dropped, not flown as empty frames', () => {
@@ -185,22 +208,42 @@ check('photos cross rather than cut — two are lit at a boundary', () => {
   assert(lit === 2, `${lit} photos lit at a beat boundary, expected the pair to cross`)
 })
 
-check('panels are spread across the flight, not dealt onto the front', () => {
-  const s = buildImmersiveScript(home({ images: Array.from({ length: 20 }, (_, i) => `p${i}.jpg`) }), faqs)
-  const withPanels = s.beats.map((b, i) => (b.panel ? i : -1)).filter(i => i >= 0)
-  assert(withPanels.length >= 8, `only ${withPanels.length} panels built`)
-  assert(withPanels[0] === 0, 'the first beat has no facts beside it')
-  assert(
-    withPanels[withPanels.length - 1] >= s.beats.length - 2,
-    `the last panel is on beat ${withPanels[withPanels.length - 1]} of ${s.beats.length} — the back half is wordless`,
-  )
-  // No two panels on one beat, and no two adjacent when there is room to spread.
-  const gaps = withPanels.slice(1).map((v, i) => v - withPanels[i])
-  assert(new Set(withPanels).size === withPanels.length, 'two panels landed on one beat')
-  assert(Math.min(...gaps) >= 2, `panels bunched: smallest gap is ${Math.min(...gaps)} beats`)
+check('EVERY beat carries information — no wordless scroll', () => {
+  for (const images of [[], ['a.jpg'], ['a.jpg', 'b.jpg', 'c.jpg'], Array.from({ length: 20 }, (_, i) => `p${i}.jpg`)]) {
+    const s = buildImmersiveScript(home({ images }), faqs)
+    const mute = s.beats.map((b, i) => (b.panel ? -1 : i)).filter(i => i >= 0)
+    assert(mute.length === 0, `${images.length} photos: beats ${mute.join(', ')} say nothing`)
+  }
 })
 
-check('every panel survives when there are fewer photos than panels', () => {
+check('the flight is exactly as long as the listing has things to say', () => {
+  // Twenty photos used to buy twenty beats, eleven of them wordless. The beat
+  // count is the panel count now, whatever the photographer handed in.
+  const few = buildImmersiveScript(home({ images: ['a.jpg'] }), faqs)
+  const many = buildImmersiveScript(home({ images: Array.from({ length: 20 }, (_, i) => `p${i}.jpg`) }), faqs)
+  assert(
+    few.beats.length === many.beats.length,
+    `one photo gives ${few.beats.length} beats and twenty gives ${many.beats.length}`,
+  )
+  const panels = many.beats.filter(b => b.panel).length
+  assert(many.beats.length === panels, `${many.beats.length} beats for ${panels} panels`)
+})
+
+check('the beats run highest priority first', () => {
+  // What decides it for a renter — can I live here, what does it cost, which
+  // room — comes before the landlord's prose and the long tail of questions.
+  const s = buildImmersiveScript(home({ available_from: '2027-01-15' }), faqs)
+  const titles = s.beats.map(b => b.panel.title)
+  const order = pos => titles.indexOf(pos)
+  assert(titles[0] === 'The basics', `the scroll opens on "${titles[0]}"`)
+  assert(order('What it really costs') === 1, 'the price is not the second thing said')
+  assert(order('Pick your room') < order("What's included"), 'amenities beat the rooms on offer')
+  assert(order('Dates') < order('About this home'), 'the prose beats the move-in date')
+  assert(order('Getting around') < order('Asked and answered'), 'the FAQ beats getting to campus')
+  assert(titles[titles.length - 1] === 'Asked and answered', `the scroll ends on "${titles[titles.length - 1]}"`)
+})
+
+check('a panel never floats over nothing when the photos run out first', () => {
   const s = buildImmersiveScript(home({ images: ['only.jpg'] }), faqs)
   const panels = s.beats.filter(b => b.panel).length
   assert(panels >= 8, `${panels} panels survived a one-photo listing`)
@@ -362,23 +405,37 @@ check('tile coordinates are the standard slippy-map ones', () => {
 check('quick links open with the map and end at the form', () => {
   const links = buildQuickLinks(buildImmersiveScript(home(), faqs))
   assert(links[0].id === 'map', `first chip is ${links[0].id}`)
-  assert(links[1].id === 'photos', `second chip is ${links[1].id}`)
+  assert(links[1].label === 'Basics', `second chip is ${links[1].label}`)
   const last = links[links.length - 1]
-  assert(last.outro === true && last.label === 'Ask', 'the last chip does not lead to the form')
+  assert(last.anchor === 'imm-outro' && last.label === 'Ask', 'the last chip does not lead to the form')
   assert(links.length <= MAX_QUICK_LINKS, `${links.length} chips is more than a reader will scan`)
+})
+
+check('a listing with a gallery offers a chip straight to it', () => {
+  const s = buildImmersiveScript(home({ images: Array.from({ length: 14 }, (_, i) => `p${i}.jpg`) }), faqs)
+  const links = buildQuickLinks(s)
+  const photos = links.find(l => l.id === 'gallery')
+  assert(photos, 'a listing with twelve unseen photos offers no way to them')
+  assert(photos.label === 'Photos', `the gallery chip reads "${photos.label}"`)
+  assert(photos.anchor === 'imm-gallery', 'the gallery chip does not point at the gallery')
+  assert(links[links.length - 1].id === 'ask', 'the gallery chip pushed the form out of last place')
+  assert(links.length <= MAX_QUICK_LINKS, `${links.length} chips is more than a reader will scan`)
+  // …and a listing whose photos all fly does not offer a chip to an empty grid.
+  const small = buildQuickLinks(buildImmersiveScript(home({ images: ['a.jpg'] }), faqs))
+  assert(!small.some(l => l.id === 'gallery'), 'offered a jump to a gallery that is not rendered')
 })
 
 check('a listing with no map gets no Map chip', () => {
   const links = buildQuickLinks(buildImmersiveScript(home({ lat: 0, lng: 0 }), faqs))
   assert(!links.some(l => l.id === 'map'), 'offered a jump to a map that does not exist')
-  assert(links[0].id === 'photos', 'the chips do not start at the photos')
+  assert(links[0].label === 'Basics', `the chips start at "${links[0].label}"`)
 })
 
 check('every chip lands inside the act it names', () => {
   const script = buildImmersiveScript(home(), faqs)
   const links = buildQuickLinks(script)
   for (const link of links) {
-    if (link.outro) continue
+    if (link.anchor) continue
     assert(link.progress >= 0 && link.progress <= 1, `${link.label} points outside the scroll`)
     if (link.id === 'map') {
       assert(link.progress < script.approach.end, 'the Map chip lands after the map act')
@@ -416,21 +473,24 @@ check('two chips never carry the same word, or the same destination', () => {
   // to do nothing when a reader presses it.
   const beatIds = links.map(l => l.beatId).filter(Boolean)
   assert(new Set(beatIds).size === beatIds.length, 'two chips jump to the same beat')
-  const spots = links.filter(l => !l.outro).map(l => l.progress.toFixed(4))
+  const spots = links.filter(l => !l.anchor).map(l => l.progress.toFixed(4))
   assert(new Set(spots).size === spots.length, 'two chips jump to the same scroll position')
 })
 
 check('the chips a skimmer needs beat the ones they do not', () => {
-  // With more panels than slots, price and rooms must survive and the colour
-  // (highlights, dates, prose) must be what gets dropped.
+  // With more panels than slots, the front of the reading order survives and
+  // the colour (highlights, prose, FAQ) is what gets dropped.
   const script = buildImmersiveScript(home({ available_from: '2027-01-15' }), faqs)
   const labels = buildQuickLinks(script).map(l => l.label)
   assert(labels.includes('Price'), 'dropped the price chip')
   assert(labels.includes('Rooms'), 'dropped the rooms chip')
-  assert(
-    !labels.includes('Dates') || !labels.includes('Highlights'),
-    'kept both of the low-value chips while slots were scarce',
-  )
+  assert(!labels.includes('About'), 'spent a scarce chip on the landlord prose')
+  // And the chips read in the order the page does, so pressing them walks
+  // down the page rather than jumping about in it.
+  const script2 = buildImmersiveScript(home(), faqs)
+  const spots = buildQuickLinks(script2).filter(l => !l.anchor).map(l => l.progress)
+  const sorted = [...spots].sort((a, b) => a - b)
+  assert(spots.join() === sorted.join(), 'the chips are out of page order')
 })
 
 console.log(

@@ -21,9 +21,14 @@
  *    0,0 is a real point in the Atlantic, so a map act for an unlocated row
  *    would open the page by flying the reader to "Null Island" and claiming it
  *    was the home. `isMappable` is the shared guard (see `listingGeo.ts`).
- *  - **Every photo appears exactly once, in the listing's own order.** The
- *    flight is the gallery; a photo missing from it is a photo the renter never
- *    sees.
+ *  - **Every photo appears exactly once, in the listing's own order** — either
+ *    in the flight or in the gallery that follows it. A photo in neither is a
+ *    photo the renter never sees.
+ *  - **Every beat carries information.** The flight is as long as the listing
+ *    has things to say, and not one scroll longer: one panel per beat, in the
+ *    order a renter asks the questions. The photos that the flight does not
+ *    need are not dropped — they become the gallery at the end, where a reader
+ *    who wants to look at the place can click through and zoom in.
  *  - **Nothing is invented.** Every number in a panel is a field of the
  *    property row. A field that is absent produces no panel line at all —
  *    never a `0`, never a `—`, never a guess. An empty section is dropped
@@ -100,12 +105,21 @@ export type Approach = {
   end: number
 }
 
+export type GalleryPhoto = { url: string; index: number }
+
 export type ImmersiveScript = {
   /** `null` when the listing has no real coordinates — see the rules above. */
   approach: Approach | null
   beats: Beat[]
+  /**
+   * The photos the flight did not need, in the listing's own order, each
+   * carrying its index among *all* the photos so a click opens the lightbox on
+   * the right one. Rendered as a grid after the scroll.
+   */
+  gallery: GalleryPhoto[]
   /** Height of the scroll track that drives the pinned stage, in vh. */
   stageVh: number
+  /** Every photo on the listing — the flight and the gallery together. */
   photoCount: number
   /** One line for the opening card — address and, when known, the ASU hop. */
   openingLines: string[]
@@ -264,37 +278,36 @@ export function buildImmersiveScript(
 ): ImmersiveScript {
   const photos = (home.images ?? []).filter(Boolean)
 
+  // ── The reading order ────────────────────────────────────────────────────
+  // Highest priority first, which for a student looking for a room means: can
+  // I live here, what does it cost, which room, when can I move in, what do I
+  // get, how do I get to campus — and only then the landlord's prose and the
+  // long tail of questions. A renter who stops scrolling after three beats has
+  // still seen the three things that decide it.
   const panels = [
     basicsPanel(home),
-    descriptionPanel(home),
-    reasonsPanel(home),
-    amenitiesPanel(home, iconFor),
+    pricingPanel(home),
     roomsPanel(home),
     datesPanel(home),
-    pricingPanel(home),
+    amenitiesPanel(home, iconFor),
     nearbyPanel(home),
+    reasonsPanel(home),
+    descriptionPanel(home),
     faqPanel(home, faqs),
   ].filter((p): p is Panel => p !== null)
 
-  // One beat per photo, and the panels are spread across the whole flight
-  // rather than dealt onto the front of it: twenty photos with nine panels
-  // stacked at the start would answer every question in the first third and
-  // leave the back half as a wordless slideshow. Any panel beyond the photo
-  // count gets a beat of its own rather than being dropped.
-  const beatCount = Math.max(photos.length, panels.length)
+  // One beat per panel — never one per photo. A listing with twenty photos and
+  // nine things to say used to be eleven beats of wordless slideshow; the
+  // flight is now exactly as long as the listing has information, each beat
+  // pairing one panel with one photo. The photos the flight does not reach
+  // become the gallery, which is a better place to look at them anyway: there
+  // they can be clicked through and zoomed into.
+  const beatCount = Math.max(1, panels.length)
   const panelAt = new Map<number, Panel>()
-  if (panels.length === 1) {
-    panelAt.set(0, panels[0])
-  } else if (panels.length > 1) {
-    let last = -1
-    panels.forEach((panel, j) => {
-      const even = Math.round((j * (beatCount - 1)) / (panels.length - 1))
-      // `last + 1` keeps two panels off the same beat when rounding collides.
-      const slot = Math.min(beatCount - 1, Math.max(even, last + 1))
-      panelAt.set(slot, panel)
-      last = slot
-    })
-  }
+  panels.forEach((panel, j) => panelAt.set(j, panel))
+  const gallery: GalleryPhoto[] = photos
+    .slice(beatCount)
+    .map((url, i) => ({ url, index: beatCount + i }))
   const approach: Approach | null = isMappable(home)
     ? {
         lat: home.lat,
@@ -353,6 +366,7 @@ export function buildImmersiveScript(
   return {
     approach,
     beats,
+    gallery,
     stageVh: Math.round(units * BEAT_VH),
     photoCount: photos.length,
     openingLines,
@@ -443,32 +457,12 @@ export type QuickLink = {
   progress: number
   /** The beat it belongs to, for the reduced-motion read's anchors. */
   beatId: string | null
-  /** The form after the scroll, which is not part of the stage. */
-  outro?: true
+  /** An element after the scroll — the gallery, or the form. */
+  anchor?: string
 }
 
 /** Most chips a reader can scan without it becoming a menu. */
 export const MAX_QUICK_LINKS = 8
-
-/**
- * Which panels are worth a jump, best first. A reader skipping the scroll is
- * looking for what it costs and what they get, not for prose they could have
- * read anywhere; `prose` and `dates` are therefore last in line for the few
- * slots available.
- */
-function panelRank(panel: Panel): number {
-  switch (panel.kind) {
-    case 'pricing': return 1
-    case 'rooms': return 2
-    // "The basics" is the summary a skimmer wants; "Dates" is a detail.
-    case 'facts': return panel.title === 'Dates' ? 8 : 3
-    // Amenities are shopped for; the ASU highlights are colour.
-    case 'list': return panel.title === "What's included" ? 4 : 9
-    case 'nearby': return 5
-    case 'faq': return 6
-    case 'prose': return 7
-  }
-}
 
 /** Short enough for a chip, and the panel's own words wherever they fit. */
 function linkLabel(panel: Panel): string {
@@ -483,6 +477,15 @@ function linkLabel(panel: Panel): string {
   }
 }
 
+/**
+ * The chips offered at the top of the page: the way out of a long scroll.
+ *
+ * The beats are already in priority order, so the chips are simply the front
+ * of that order — which is both the most useful set *and* the page's own
+ * reading order, so they read left-to-right the way the scroll does. No chip
+ * can name a section the listing does not have, because each one is built from
+ * a panel that exists.
+ */
 export function buildQuickLinks(script: ImmersiveScript): QuickLink[] {
   const links: QuickLink[] = []
 
@@ -492,50 +495,32 @@ export function buildQuickLinks(script: ImmersiveScript): QuickLink[] {
     links.push({ id: 'map', label: 'Map', progress: script.approach.end * 0.62, beatId: null })
   }
 
-  const firstPhoto = script.beats.find(b => b.photo)
-  if (firstPhoto) {
+  // Slots held back for what sits after the scroll: the gallery, when there is
+  // one, and always the form.
+  const tail = script.gallery.length ? 2 : 1
+  const roomLeft = Math.max(0, MAX_QUICK_LINKS - links.length - tail)
+
+  const seen = new Set(links.map(l => l.label))
+  let used = 0
+  for (const beat of script.beats) {
+    if (used >= roomLeft) break
+    if (!beat.panel) continue
+    const label = linkLabel(beat.panel)
+    // The same word twice tells a reader nothing about where either one goes.
+    if (seen.has(label)) continue
+    seen.add(label)
+    used++
     links.push({
-      id: 'photos',
-      label: 'Photos',
-      progress: firstPhoto.start + (firstPhoto.end - firstPhoto.start) * 0.5,
-      beatId: firstPhoto.id,
+      id: beat.id,
+      label,
+      progress: beat.start + (beat.end - beat.start) * 0.5,
+      beatId: beat.id,
     })
   }
 
-  // Panels, best first, then put back into scroll order so the chips read
-  // left-to-right the way the page does.
-  const roomLeft = MAX_QUICK_LINKS - links.length - 1 // one slot kept for the form
-  const panelLinks = script.beats
-    .filter(b => b.panel)
-    .map(b => ({
-      beat: b,
-      panel: b.panel as Panel,
-      rank: panelRank(b.panel as Panel),
-    }))
-    .sort((a, b) => a.rank - b.rank || a.beat.start - b.beat.start)
-    .slice(0, Math.max(0, roomLeft))
-    .sort((a, b) => a.beat.start - b.beat.start)
-    .map(({ beat, panel }) => ({
-      id: beat.id,
-      label: linkLabel(panel),
-      progress: beat.start + (beat.end - beat.start) * 0.5,
-      beatId: beat.id,
-    }))
-
-  // Two chips must never be two ways of saying the same jump:
-  //  - the same label twice (two `facts` panels, say) tells a reader nothing
-  //    about where either one goes;
-  //  - a panel sharing the first photo's beat is already where "Photos" lands,
-  //    so a second chip for it moves the page nowhere.
-  const seen = new Set(links.map(l => l.label))
-  const taken = new Set(links.map(l => l.beatId).filter(Boolean))
-  for (const link of panelLinks) {
-    if (seen.has(link.label) || taken.has(link.beatId)) continue
-    seen.add(link.label)
-    taken.add(link.beatId)
-    links.push(link)
+  if (script.gallery.length) {
+    links.push({ id: 'gallery', label: 'Photos', progress: 1, beatId: null, anchor: 'imm-gallery' })
   }
-
-  links.push({ id: 'ask', label: 'Ask', progress: 1, beatId: null, outro: true })
+  links.push({ id: 'ask', label: 'Ask', progress: 1, beatId: null, anchor: 'imm-outro' })
   return links
 }
