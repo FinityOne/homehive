@@ -7,7 +7,7 @@ import { getProperties, Property } from '@/lib/properties'
 import { usePostHog } from 'posthog-js/react'
 import SaveButton from '@/components/SaveButton'
 import { createImpressionTracker, trackListingEvent } from '@/lib/listingEvents'
-import { TILE_ATTRIBUTION, TILE_MAX_ZOOM, TILE_URL, isMappable } from '@/lib/listingGeo'
+import BrowseMap from '@/components/listing/BrowseMap'
 
 // ─── FILTER STATE ────────────────────────────────────────────────────────────
 type Filters = {
@@ -33,251 +33,6 @@ function useInitialFilters(): Filters {
     maxDistance: sp.get('distance_max') ? Number(sp.get('distance_max')) : DEFAULT_FILTERS.maxDistance,
     search: sp.get('q') || DEFAULT_FILTERS.search,
   }
-}
-
-// ─── LANDMARKS ───────────────────────────────────────────────────────────────
-// Brand hex values (used in injected map HTML where CSS vars don't apply)
-const BRAND = { primary: '#8C1D40', accent: '#FFC627', bg: '#FFF7F2', bgAlt: '#FBEFE7', text: '#1F1517', textMuted: '#6E5B59', border: '#E3D9D5' }
-
-const LANDMARKS = [
-  { coords: [33.4242, -111.9281] as [number, number], label: '⚡ ASU', color: BRAND.primary, textColor: BRAND.accent, border: BRAND.accent, description: 'Arizona State University' },
-  { coords: [33.3955, -111.9459] as [number, number], label: '⛰ A Mountain', color: '#fff', textColor: BRAND.text, border: BRAND.border, description: 'Hayden Butte / A Mountain' },
-  { coords: [33.4265, -111.9403] as [number, number], label: '🌯 Chipotle', color: '#fff', textColor: '#7B341E', border: BRAND.border, description: 'Chipotle — Mill Ave' },
-  { coords: [33.4152, -111.9090] as [number, number], label: '🌯 Chipotle', color: '#fff', textColor: '#7B341E', border: BRAND.border, description: 'Chipotle — Rural Rd' },
-  { coords: [33.4268, -111.9397] as [number, number], label: '🚉 Light Rail', color: '#fff', textColor: '#1a73e8', border: BRAND.border, description: 'Mill Ave / 3rd St Station' },
-  { coords: [33.4177, -111.9090] as [number, number], label: '🚉 Light Rail', color: '#fff', textColor: '#1a73e8', border: BRAND.border, description: 'University Dr / Rural Rd Station' },
-  { coords: [33.4338, -111.9399] as [number, number], label: '🏪 Trader Joe\'s', color: '#fff', textColor: '#c41e3a', border: BRAND.border, description: 'Trader Joe\'s — Tempe' },
-]
-
-// ─── LEAFLET MAP ─────────────────────────────────────────────────────────────
-function HomesMap({ homes, hoveredId }: { homes: Property[]; hoveredId: string | null }) {
-  const mapRef = useRef<HTMLDivElement>(null)
-  const mapInstanceRef = useRef<any>(null)
-  const markersRef = useRef<any[]>([])
-
-  const pinned  = homes.filter(isMappable).length
-  const missing = homes.length - pinned
-
-  function makePinHtml(slug: string, price: number, active = false) {
-    const bg     = active ? BRAND.primary : '#4A0F22'
-    const scale  = active ? 'scale(1.14)' : 'scale(1)'
-    const shadow = active ? `0 4px 18px rgba(140,29,64,0.5)` : '0 2px 8px rgba(0,0,0,0.2)'
-    const accent = active ? BRAND.accent : 'rgba(255,255,255,0.75)'
-    return `
-      <div class="map-pin" data-id="${slug}" style="
-        background:${bg};color:#fff;
-        font-size:12px;font-weight:700;
-        padding:6px 12px;border-radius:100px;
-        white-space:nowrap;cursor:pointer;
-        border:1.5px solid ${accent};
-        box-shadow:${shadow};
-        font-family:system-ui,-apple-system,sans-serif;
-        transform:${scale};
-        transition:all 0.18s ease;
-        letter-spacing:-0.2px;
-        position:relative;
-      ">
-        $${price.toLocaleString()}<span style="font-weight:400;opacity:0.7;font-size:10px;">/mo</span>
-        <div style="position:absolute;bottom:-7px;left:50%;transform:translateX(-50%);
-          width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;
-          border-top:7px solid ${bg};"></div>
-      </div>`
-  }
-
-  useEffect(() => {
-    if (!mapRef.current || mapInstanceRef.current) return
-
-    // Leaflet's stylesheet rides the SAME lazy chunk as Leaflet itself: it
-    // used to be fetched from unpkg.com, a third-party CDN in the critical
-    // path of the browse map, where a blocked or slow response renders the
-    // tiles as a scrambled diagonal. Importing it here instead of at module
-    // scope keeps it off the phones that never open the map.
-    Promise.all([import('leaflet'), import('leaflet/dist/leaflet.css')]).then(([L]) => {
-      delete (L.Icon.Default.prototype as any)._getIconUrl
-
-      const map = L.map(mapRef.current!, {
-        center: [33.415, -111.940],
-        zoom: 13,
-        zoomControl: false,
-        attributionControl: false,
-      })
-
-      // The shared basemap. This used to name CARTO's tile URL inline, which
-      // is how it went unnoticed when CARTO put the style behind an API key
-      // and every tile here became a grey square reading "API KEY REQUIRED".
-      // One constant now, in src/lib/listingGeo.ts.
-      L.tileLayer(TILE_URL, { maxZoom: TILE_MAX_ZOOM }).addTo(map)
-
-      // Minimal attribution bottom-left
-      L.control.attribution({ position: 'bottomleft', prefix: false })
-        .addAttribution(TILE_ATTRIBUTION)
-        .addTo(map)
-
-      L.control.zoom({ position: 'bottomright' }).addTo(map)
-
-      // Landmarks
-      LANDMARKS.forEach(lm => {
-        const icon = L.divIcon({
-          className: '',
-          html: `<div style="
-            background:${lm.color};color:${lm.textColor};
-            font-size:11px;font-weight:600;
-            padding:4px 9px;border-radius:20px;
-            white-space:nowrap;
-            border:1.5px solid ${lm.border};
-            box-shadow:0 1px 4px rgba(0,0,0,0.12);
-            font-family:'DM Sans',sans-serif;
-          ">${lm.label}</div>`,
-          iconAnchor: [0, 0],
-        })
-        L.marker(lm.coords, { icon, interactive: false }).addTo(map)
-          .bindTooltip(lm.description, { permanent: false, direction: 'top', className: 'lm-tooltip' })
-      })
-
-      mapInstanceRef.current = { map, L }
-      addMarkers(homes, L, map)
-    })
-
-    return () => {
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.map.remove()
-        mapInstanceRef.current = null
-      }
-    }
-  }, [])
-
-  function addMarkers(homeList: Property[], L: any, map: any) {
-    markersRef.current.forEach(m => m.remove())
-    markersRef.current = []
-
-    homeList.forEach(home => {
-      if (!isMappable(home)) return
-      const icon = L.divIcon({
-        className: '',
-        html: makePinHtml(home.slug, home.price, false),
-        iconAnchor: [40, 38],
-      })
-      const marker = L.marker([home.lat, home.lng] as [number, number], { icon })
-        .addTo(map)
-        .bindPopup(`
-          <div style="font-family:system-ui,-apple-system,sans-serif;min-width:210px;padding:4px 0;">
-            ${home.images?.[0] ? `<img src="${home.images[0]}" style="width:100%;height:118px;object-fit:cover;border-radius:8px;margin-bottom:11px;display:block;" />` : ''}
-            <div style="font-size:14px;font-weight:600;color:${BRAND.text};margin-bottom:3px;line-height:1.3;">${home.name}</div>
-            <div style="font-size:11px;color:${BRAND.textMuted};margin-bottom:9px;">📍 ${home.address}</div>
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:11px;">
-              <span style="font-size:18px;font-weight:700;color:${BRAND.primary};letter-spacing:-0.3px;">$${home.price.toLocaleString()}<span style="font-size:11px;font-weight:400;color:${BRAND.textMuted};">/mo</span></span>
-              <span style="font-size:11px;background:rgba(140,29,64,0.08);color:${BRAND.primary};padding:3px 9px;border-radius:20px;font-weight:600;">${home.available} open</span>
-            </div>
-            <a href="/homes/${home.slug}" style="display:block;background:${BRAND.primary};color:#fff;padding:10px 12px;border-radius:100px;text-decoration:none;text-align:center;font-size:13px;font-weight:600;letter-spacing:-0.1px;">View home →</a>
-          </div>
-        `, { maxWidth: 248, className: 'home-popup' })
-      markersRef.current.push(marker)
-    })
-
-    // Frame the pins that exist instead of a fixed centre/zoom: with a handful
-    // of listings the default view strands them in a corner of an empty map.
-    const pinned = homeList.filter(isMappable)
-    if (pinned.length > 1) {
-      map.fitBounds(
-        L.latLngBounds(pinned.map(h => [h.lat, h.lng] as [number, number])),
-        { padding: [64, 64], maxZoom: 15 }
-      )
-    } else if (pinned.length === 1) {
-      map.setView([pinned[0].lat, pinned[0].lng] as [number, number], 14)
-    }
-  }
-
-  useEffect(() => {
-    if (!mapInstanceRef.current) return
-    const { L, map } = mapInstanceRef.current
-    addMarkers(homes, L, map)
-  }, [homes])
-
-  // Live pin highlight on card hover
-  useEffect(() => {
-    if (!mapInstanceRef.current) return
-    const { L } = mapInstanceRef.current
-    markersRef.current.forEach(marker => {
-      const el = marker.getElement()?.querySelector('.map-pin') as HTMLElement | null
-      if (!el) return
-      const id = el.getAttribute('data-id')
-      const home = homes.find(h => h.slug === id)
-      if (!home) return
-      const isActive = id === hoveredId
-      el.innerHTML = makePinHtml(id!, home.price, isActive).match(/<div[^>]*>([\s\S]*)<\/div>/)?.[0] || el.innerHTML
-      // Re-set icon so Leaflet re-renders
-      marker.setIcon(L.divIcon({
-        className: '',
-        html: makePinHtml(id!, home.price, isActive),
-        iconAnchor: [40, 38],
-      }))
-    })
-  }, [hoveredId])
-
-  return (
-    <>
-      <style>{`
-        .leaflet-popup-content-wrapper { border-radius: 14px !important; box-shadow: 0 12px 40px rgba(31,21,23,0.14) !important; border: 1px solid var(--hh-border-faint, #E3D9D5) !important; padding: 0 !important; overflow: hidden; background: var(--hh-bg, #FFF7F2) !important; }
-        .leaflet-popup-content { margin: 13px 15px !important; }
-        .leaflet-popup-tip-container { display: none; }
-        .lm-tooltip { background: #4A0F22; color: #fff; border: none; border-radius: 6px; font-family: system-ui,-apple-system,sans-serif; font-size: 12px; padding: 4px 9px; box-shadow: 0 2px 8px rgba(0,0,0,0.2); }
-        .lm-tooltip::before { display: none; }
-        .leaflet-control-zoom { border: 1px solid var(--hh-border-faint, #E3D9D5) !important; border-radius: 10px !important; overflow: hidden; box-shadow: 0 2px 10px rgba(31,21,23,0.08) !important; }
-        .leaflet-control-zoom a { color: var(--hh-text, #1F1517) !important; font-size: 16px !important; background: var(--hh-bg, #FFF7F2) !important; }
-        .leaflet-control-zoom a:hover { background: var(--hh-bg-alt, #FBEFE7) !important; }
-        .leaflet-control-attribution { font-size: 9px !important; background: rgba(250,248,243,0.85) !important; backdrop-filter: blur(6px); border-radius: 8px !important; padding: 3px 8px !important; color: var(--hh-text-muted, #6E5B59) !important; }
-        .map-note {
-          position: absolute; left: 12px; top: 12px; z-index: 500;
-          max-width: calc(100% - 24px);
-          display: flex; align-items: center; gap: 7px;
-          background: rgba(255,247,242,0.94);
-          backdrop-filter: blur(6px);
-          border: 1px solid var(--hh-border-faint, #E3D9D5);
-          border-radius: 100px;
-          padding: 7px 13px;
-          font-family: var(--hh-font-ui), system-ui, sans-serif;
-          font-size: 12px; font-weight: 500;
-          color: var(--hh-text-2, #4A3D3B);
-          box-shadow: 0 2px 10px rgba(31,21,23,0.08);
-          letter-spacing: -0.01em;
-        }
-        .map-empty {
-          position: absolute; inset: 0; z-index: 500;
-          display: flex; flex-direction: column; align-items: center; justify-content: center;
-          gap: 8px; padding: 24px; text-align: center;
-          background: var(--hh-bg-alt, #FBEFE7);
-          font-family: var(--hh-font-ui), system-ui, sans-serif;
-        }
-        .map-empty-title { font-size: 14px; font-weight: 600; color: var(--hh-text, #1F1517); letter-spacing: -0.01em; }
-        .map-empty-sub { font-size: 12.5px; color: var(--hh-text-muted, #6E5B59); line-height: 1.5; max-width: 260px; }
-      `}</style>
-      <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-        <div ref={mapRef} style={{ width: '100%', height: '100%' }} />
-
-        {/* The map used to drop coordinate-less listings in silence, so the
-            pin count quietly disagreed with the result count beside it. Say
-            which it is rather than letting the student miscount. */}
-        {pinned === 0 ? (
-          <div className="map-empty">
-            <div className="map-empty-title">No map pins yet</div>
-            <div className="map-empty-sub">
-              {homes.length === 0
-                ? 'No homes match these filters.'
-                : `${homes.length === 1 ? 'This home does not' : `None of these ${homes.length} homes`} have a location set yet — use the list to browse them.`}
-            </div>
-          </div>
-        ) : missing > 0 && (
-          <div className="map-note">
-            <span aria-hidden="true">📍</span>
-            {pinned} of {homes.length} on the map
-            <span style={{ color: 'var(--hh-text-muted, #6E5B59)', fontWeight: 400 }}>
-              · {missing} {missing === 1 ? 'has' : 'have'} no location yet
-            </span>
-          </div>
-        )}
-      </div>
-    </>
-  )
 }
 
 // ─── LISTING TYPE CONFIG ─────────────────────────────────────────────────────
@@ -401,7 +156,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
   const [mapVisible, setMapVisible] = useState(true)
   const [filtersOpen, setFiltersOpen] = useState(false)
   // Phones open with the list, not the map: the map costs 300px of the first
-  // screen and a student came here to see homes. Because <HomesMap> is gated
+  // screen and a student came here to see homes. Because <BrowseMap> is gated
   // on mapVisible, this also keeps Leaflet off the phone bundle entirely.
   // Set after mount so the server HTML still hydrates cleanly.
   useEffect(() => {
@@ -894,7 +649,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
           {/* MAP */}
           {mapVisible && (
             <div className="homes-map">
-              <HomesMap homes={filtered} hoveredId={hoveredId} />
+              <BrowseMap homes={filtered} hoveredId={hoveredId} />
             </div>
           )}
 
