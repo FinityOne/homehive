@@ -64,6 +64,11 @@ function availabilityConfig(available: number, total: number) {
   return { color: '#16a34a', bg: '#f0fdf4', text: `${available} of ${total} rooms available`, urgent: false }
 }
 
+/** The unzoomed viewer. Module-level so effects can reset to it freely. */
+const ZOOM_OFF = { scale: 1, x: 0, y: 0 }
+/** Past 4x a listing photo is pixels, not detail. */
+const ZOOM_MAX = 4
+
 export default function PropertyPageClient({
   slug,
   initialProperty,
@@ -169,16 +174,73 @@ export default function PropertyPageClient({
   const roomLbPrev = useCallback(() => setRoomLightbox(lb => lb ? { ...lb, index: (lb.index - 1 + lb.images.length) % lb.images.length } : lb), [])
   const roomLbNext = useCallback(() => setRoomLightbox(lb => lb ? { ...lb, index: (lb.index + 1) % lb.images.length } : lb), [])
 
+  // ── Zoom ──────────────────────────────────────────────────────────────────
+  // A renter looking at a kitchen wants to read the countertop, not admire the
+  // composition, so the viewer magnifies in place: `scale` with a pan offset,
+  // on one transform. Zoom always returns to 1 when the photo changes — a
+  // leftover magnification would open the next photo on a corner of it.
+  const [zoom, setZoom] = useState(ZOOM_OFF)
+  const zoomBoxRef = useRef<HTMLDivElement>(null)
+  const panRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null)
+
+  /** Keep the image overlapping its frame: panning must not lose it off-screen. */
+  const clampPan = useCallback((scale: number, x: number, y: number) => {
+    const box = zoomBoxRef.current?.getBoundingClientRect()
+    if (!box || scale <= 1) return { scale, x: 0, y: 0 }
+    const mx = (box.width * (scale - 1)) / 2
+    const my = (box.height * (scale - 1)) / 2
+    return {
+      scale,
+      x: Math.max(-mx, Math.min(mx, x)),
+      y: Math.max(-my, Math.min(my, y)),
+    }
+  }, [])
+
+  /**
+   * Zoom about a point, so the pixel under the cursor stays under it. With
+   * `transform: translate(x,y) scale(s)` and a centred origin, a point `p`
+   * measured from the centre lands at `x + s·p`; holding it still gives
+   * `x = p·(1 − s)`.
+   */
+  const zoomAbout = useCallback((scale: number, clientX: number, clientY: number) => {
+    const box = zoomBoxRef.current?.getBoundingClientRect()
+    const next = Math.max(1, Math.min(ZOOM_MAX, scale))
+    if (!box || next <= 1) { setZoom(ZOOM_OFF); return }
+    const px = clientX - (box.left + box.width / 2)
+    const py = clientY - (box.top + box.height / 2)
+    setZoom(clampPan(next, px * (1 - next), py * (1 - next)))
+  }, [clampPan])
+
+  // Every photo opens unzoomed, whichever way the reader got to it.
+  useEffect(() => { setZoom(ZOOM_OFF) }, [roomLightbox?.index, roomLightbox?.images])
+
   useEffect(() => {
     if (!roomLightbox) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft') roomLbPrev()
-      else if (e.key === 'ArrowRight') roomLbNext()
-      else if (e.key === 'Escape') closeRoomLightbox()
+      // While zoomed the arrows pan rather than skipping to the next photo:
+      // stepping away from a detail the reader has just magnified reads as the
+      // viewer losing their place.
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const dir = e.key === 'ArrowLeft' ? -1 : 1
+        if (zoom.scale > 1) setZoom(z => clampPan(z.scale, z.x - dir * 60, z.y))
+        else if (dir === 1) roomLbNext()
+        else roomLbPrev()
+      } else if (e.key === '+' || e.key === '=') {
+        setZoom(z => clampPan(Math.min(ZOOM_MAX, z.scale + 0.5), z.x, z.y))
+      } else if (e.key === '-' || e.key === '_') {
+        setZoom(z => clampPan(Math.max(1, z.scale - 0.5), z.x, z.y))
+      } else if (e.key === '0') {
+        setZoom(ZOOM_OFF)
+      } else if (e.key === 'Escape') {
+        // One Escape backs out of the magnification, the next closes the
+        // viewer — so a reader deep in a photo is never thrown out of both.
+        if (zoom.scale > 1) setZoom(ZOOM_OFF)
+        else closeRoomLightbox()
+      }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [roomLightbox, roomLbPrev, roomLbNext, closeRoomLightbox])
+  }, [roomLightbox, roomLbPrev, roomLbNext, closeRoomLightbox, zoom.scale, clampPan])
 
   const ph = usePostHog()
 
@@ -823,24 +885,91 @@ export default function PropertyPageClient({
     if (!roomLightbox) return null
     return (
         <div
-          onClick={closeRoomLightbox}
+          onClick={() => { if (zoom.scale === 1) closeRoomLightbox() }}
           style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.93)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--hh-font-ui)' }}
         >
           <div onClick={e => e.stopPropagation()} style={{ position: 'relative', maxWidth: '90vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={roomLightbox.images[roomLightbox.index]}
-              alt={`${roomLightbox.roomName} photo ${roomLightbox.index + 1}`}
-              style={{ maxWidth: '90vw', maxHeight: '78vh', objectFit: 'contain', borderRadius: 10, userSelect: 'none', display: 'block' }}
-              draggable={false}
-            />
+            {/* The frame is what clips the magnified photo, so the image can
+                grow past its own edges without pushing the thumbnail strip and
+                the caption around. */}
+            <div
+              ref={zoomBoxRef}
+              style={{ position: 'relative', overflow: 'hidden', borderRadius: 10, maxWidth: '90vw', maxHeight: '78vh', touchAction: zoom.scale > 1 ? 'none' : 'auto' }}
+              onWheel={e => {
+                // Trackpad pinch arrives as a ctrl-wheel; a plain wheel is the
+                // reader scrolling the page, which the viewer leaves alone.
+                if (!e.ctrlKey && zoom.scale === 1) return
+                e.preventDefault()
+                zoomAbout(zoom.scale * (e.deltaY < 0 ? 1.12 : 1 / 1.12), e.clientX, e.clientY)
+              }}
+              onPointerDown={e => {
+                if (zoom.scale <= 1) return
+                panRef.current = { px: e.clientX, py: e.clientY, x: zoom.x, y: zoom.y }
+                ;(e.target as HTMLElement).setPointerCapture?.(e.pointerId)
+              }}
+              onPointerMove={e => {
+                const p = panRef.current
+                if (!p) return
+                setZoom(z => clampPan(z.scale, p.x + (e.clientX - p.px), p.y + (e.clientY - p.py)))
+              }}
+              onPointerUp={() => { panRef.current = null }}
+              onPointerCancel={() => { panRef.current = null }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={roomLightbox.images[roomLightbox.index]}
+                alt={`${roomLightbox.roomName} photo ${roomLightbox.index + 1}`}
+                style={{
+                  maxWidth: '90vw', maxHeight: '78vh', objectFit: 'contain',
+                  userSelect: 'none', display: 'block',
+                  transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
+                  transition: panRef.current ? 'none' : 'transform 0.18s ease-out',
+                  cursor: zoom.scale > 1 ? 'grab' : 'zoom-in',
+                }}
+                draggable={false}
+                onClick={e => {
+                  e.stopPropagation()
+                  // A click magnifies where the reader pointed; a second one
+                  // puts the whole photo back.
+                  if (zoom.scale > 1) setZoom(ZOOM_OFF)
+                  else zoomAbout(2.4, e.clientX, e.clientY)
+                }}
+              />
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
               <span style={{ fontSize: 13, fontWeight: 600, color: '#fff', opacity: 0.9 }}>{roomLightbox.roomName}</span>
               {roomLightbox.images.length > 1 && (
                 <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)' }}>{roomLightbox.index + 1} / {roomLightbox.images.length}</span>
               )}
+              {/* Zoom is the one control a tap cannot discover on its own. */}
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  onClick={e => { e.stopPropagation(); setZoom(z => clampPan(Math.max(1, z.scale - 0.6), z.x, z.y)) }}
+                  disabled={zoom.scale <= 1}
+                  aria-label="Zoom out"
+                  style={{ width: 30, height: 30, borderRadius: '50%', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', color: '#fff', fontSize: 16, lineHeight: 1, cursor: zoom.scale <= 1 ? 'default' : 'pointer', opacity: zoom.scale <= 1 ? 0.4 : 1, fontFamily: 'var(--hh-font-ui)' }}
+                >−</button>
+                <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', minWidth: 30, textAlign: 'center' }}>
+                  {zoom.scale.toFixed(1)}×
+                </span>
+                <button
+                  onClick={e => {
+                    e.stopPropagation()
+                    // Magnify about what is already in the middle of the frame:
+                    // the content point at the centre is `−x/s`, so holding it
+                    // there scales the offset by the same factor as the zoom.
+                    setZoom(z => {
+                      const next = Math.min(ZOOM_MAX, z.scale + 0.6)
+                      return clampPan(next, (z.x * next) / z.scale, (z.y * next) / z.scale)
+                    })
+                  }}
+                  disabled={zoom.scale >= ZOOM_MAX}
+                  aria-label="Zoom in"
+                  style={{ width: 30, height: 30, borderRadius: '50%', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', color: '#fff', fontSize: 15, lineHeight: 1, cursor: zoom.scale >= ZOOM_MAX ? 'default' : 'pointer', opacity: zoom.scale >= ZOOM_MAX ? 0.4 : 1, fontFamily: 'var(--hh-font-ui)' }}
+                >+</button>
+              </span>
             </div>
-            {roomLightbox.images.length > 1 && (
+            {roomLightbox.images.length > 1 && zoom.scale === 1 && (
               <>
                 <button onClick={e => { e.stopPropagation(); roomLbPrev() }} style={{ position: 'absolute', left: -60, top: '40%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', borderRadius: '50%', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 20, color: '#fff', fontFamily: 'var(--hh-font-ui)' }}>‹</button>
                 <button onClick={e => { e.stopPropagation(); roomLbNext() }} style={{ position: 'absolute', right: -60, top: '40%', transform: 'translateY(-50%)', background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.18)', borderRadius: '50%', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: 20, color: '#fff', fontFamily: 'var(--hh-font-ui)' }}>›</button>
@@ -874,7 +1003,7 @@ export default function PropertyPageClient({
           {roomLightbox.images.length > 1 && (
             <style>{`@media (max-width: 767px) { .rlb-arrow { display: none !important; } }`}</style>
           )}
-          {roomLightbox.images.length > 1 && (
+          {roomLightbox.images.length > 1 && zoom.scale === 1 && (
             <>
               <div onClick={e => { e.stopPropagation(); roomLbPrev() }} style={{ position: 'fixed', left: 0, top: 60, bottom: 80, width: '38%', cursor: 'pointer', zIndex: 1 }} />
               <div onClick={e => { e.stopPropagation(); roomLbNext() }} style={{ position: 'fixed', right: 0, top: 60, bottom: 80, width: '38%', cursor: 'pointer', zIndex: 1 }} />
