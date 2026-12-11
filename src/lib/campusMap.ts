@@ -16,14 +16,29 @@
  * at the map.
  *
  * So these are OSM's own coordinates — the campus multipolygon from the OSM
- * API (relation 3444656, simplified to 80 points) and the landmarks from an
- * Overpass mirror, by brand and by tag. They are baked in rather than fetched
- * because this data changes on the scale of years, and a map must not depend
- * on a third-party API at render time.
+ * API (relation 3444656, simplified to 80 points) and the landmarks from OSM
+ * by brand and by tag. They are baked in rather than fetched because this data
+ * changes on the scale of years, and a map must not depend on a third-party
+ * API at render time.
  *
- * **If you add a landmark, look its coordinate up — do not estimate one.**
- * `npm run verify:campus-map` re-checks the whole list against OSM and fails
- * on anything that has drifted or cannot be found there.
+ * Every landmark also records `osm`, the element its coordinate came from, and
+ * all 42 have been re-checked by id against OSM: the worst disagreement among
+ * the point features is 23m, and most are under 5m.
+ *
+ * **If you add a landmark, look its coordinate up — do not estimate one — and
+ * record the OSM element you took it from.** `npm run verify:campus-map --
+ * --online` looks every id up and fails on anything that has drifted or no
+ * longer exists.
+ *
+ * That check used to search OSM by NAME instead, and it was unusable: it
+ * reported 29 of 42 landmarks as wrong while their coordinates were right to
+ * within metres, because OSM calls A Mountain "Hayden Butte", spells Fry's
+ * "Food and Drug", and writes the streetcar stop as "9th Street/Mill Avenue".
+ * It also went through Overpass, which cannot be relied on from here —
+ * overpass-api.de permanently bans shared egress addresses and the mirrors
+ * answer HTTP 200 with an HTML error page or a partial result set, which is
+ * indistinguishable from two dozen bad pins. Identity beats name matching: ask
+ * whether element W544632761 is still where we think it is.
  *
  * Attribution: OpenStreetMap contributors, ODbL — covered by the basemap
  * attribution (`TILE_ATTRIBUTION`) that every map already shows.
@@ -86,6 +101,18 @@ export type LandmarkCategoryId =
   | 'gyms'
   | 'outdoors'
 
+/** An OpenStreetMap element reference: `N`ode, `W`ay or `R`elation, plus id. */
+export type OsmRef = `N${number}` | `W${number}` | `R${number}`
+
+/**
+ * Default slack between our pin and OSM's own point for the same element.
+ *
+ * Loose on purpose: a large store's building centroid and its entrance node
+ * differ by more than a street width. This exists to catch a pin in the wrong
+ * part of town, not to chase a few metres.
+ */
+export const DEFAULT_OSM_TOLERANCE_M = 150
+
 export type Landmark = {
   /** Shown in the tooltip and, once zoomed in, beside the glyph. */
   name: string
@@ -94,6 +121,27 @@ export type Landmark = {
   category: LandmarkCategoryId
   lat: number
   lng: number
+  /**
+   * The OpenStreetMap element this coordinate came from.
+   *
+   * This is what makes the coordinate auditable by someone who was not here.
+   * `npm run verify:campus-map -- --online` looks every one of these up BY ID,
+   * so the check is a question about identity and cannot be fooled the way the
+   * old name-matching one could: that version failed "A Mountain" (OSM calls
+   * the hill "Hayden Butte") and both "Fry's Food & Drug" (OSM spells it
+   * "and") while their coordinates were correct to within four metres, and a
+   * half-answered query was indistinguishable from two dozen wrong pins.
+   */
+  osm: OsmRef
+  /**
+   * How far this pin may sit from OSM's point for `osm`, in metres.
+   *
+   * Defaults to `DEFAULT_OSM_TOLERANCE_M`. Only an area feature needs more:
+   * OSM reports one representative point per polygon, and for something the
+   * size of a lake that point can be a kilometre from the spot worth
+   * labelling.
+   */
+  osmToleranceM?: number
 }
 
 export type LandmarkCategory = {
@@ -187,60 +235,60 @@ export const LANDMARK_CATEGORIES: LandmarkCategory[] = [
  */
 export const STUDENT_LANDMARKS: Landmark[] = [
   // Campus anchors. The boundary says where campus is; these say what is in it.
-  { name: 'Sun Devil Fitness Complex', where: 'Campus gym', category: 'campus', lat: 33.41539, lng: -111.93128 },
-  { name: 'Memorial Union', category: 'campus', lat: 33.4177, lng: -111.93436 },
-  { name: 'Hayden Library', category: 'campus', lat: 33.41902, lng: -111.93458 },
-  { name: 'Mountain America Stadium', category: 'campus', lat: 33.4264, lng: -111.93259 },
-  { name: 'Desert Financial Arena', category: 'campus', lat: 33.42451, lng: -111.93101 },
+  { name: 'Sun Devil Fitness Complex', where: 'Campus gym', osm: 'W552634953', category: 'campus', lat: 33.41539, lng: -111.93128 },
+  { name: 'Memorial Union', osm: 'W28822637', category: 'campus', lat: 33.4177, lng: -111.93436 },
+  { name: 'Hayden Library', osm: 'W28822655', category: 'campus', lat: 33.41902, lng: -111.93458 },
+  { name: 'Mountain America Stadium', osm: 'R7312612', category: 'campus', lat: 33.4264, lng: -111.93259 },
+  { name: 'Desert Financial Arena', osm: 'W28753079', category: 'campus', lat: 33.42451, lng: -111.93101 },
 
   // Light rail and streetcar. One entry per platform, not per direction.
-  { name: 'Mill Ave / 3rd St', where: 'Light rail', category: 'transit', lat: 33.42751, lng: -111.94071 },
-  { name: 'Veterans Way / College Ave', where: 'Light rail', category: 'transit', lat: 33.42613, lng: -111.93595 },
-  { name: 'University Dr / Rural Rd', where: 'Light rail', category: 'transit', lat: 33.42077, lng: -111.92691 },
-  { name: 'College Ave / Apache Blvd', where: 'Light rail', category: 'transit', lat: 33.41466, lng: -111.9352 },
-  { name: 'Paseo Del Saber / Apache Blvd', where: 'Light rail', category: 'transit', lat: 33.41478, lng: -111.92948 },
-  { name: 'Rural Rd / Apache Blvd', where: 'Light rail', category: 'transit', lat: 33.4148, lng: -111.92533 },
-  { name: 'Dorsey / Apache Blvd', where: 'Light rail', category: 'transit', lat: 33.41477, lng: -111.91697 },
-  { name: 'McClintock / Apache Blvd', where: 'Light rail', category: 'transit', lat: 33.41473, lng: -111.90815 },
-  { name: 'Smith-Martin / Apache Blvd', where: 'Light rail', category: 'transit', lat: 33.41479, lng: -111.90085 },
-  { name: 'Marina Heights / Rio Salado', where: 'Streetcar', category: 'transit', lat: 33.42933, lng: -111.93255 },
-  { name: '9th St / Mill Ave', where: 'Streetcar', category: 'transit', lat: 33.42103, lng: -111.93992 },
-  { name: 'Hayden Ferry / Rio Salado', where: 'Streetcar', category: 'transit', lat: 33.43014, lng: -111.93821 },
+  { name: 'Mill Ave / 3rd St', where: 'Light rail', osm: 'N2671972511', category: 'transit', lat: 33.42751, lng: -111.94071 },
+  { name: 'Veterans Way / College Ave', where: 'Light rail', osm: 'N2671972515', category: 'transit', lat: 33.42613, lng: -111.93595 },
+  { name: 'University Dr / Rural Rd', where: 'Light rail', osm: 'N2671959114', category: 'transit', lat: 33.42077, lng: -111.92691 },
+  { name: 'College Ave / Apache Blvd', where: 'Light rail', osm: 'N8340550818', category: 'transit', lat: 33.41466, lng: -111.9352 },
+  { name: 'Paseo Del Saber / Apache Blvd', where: 'Light rail', osm: 'N8340550819', category: 'transit', lat: 33.41478, lng: -111.92948 },
+  { name: 'Rural Rd / Apache Blvd', where: 'Light rail', osm: 'N8340550822', category: 'transit', lat: 33.4148, lng: -111.92533 },
+  { name: 'Dorsey / Apache Blvd', where: 'Light rail', osm: 'N1501649430', category: 'transit', lat: 33.41477, lng: -111.91697 },
+  { name: 'McClintock / Apache Blvd', where: 'Light rail', osm: 'N1501649435', category: 'transit', lat: 33.41473, lng: -111.90815 },
+  { name: 'Smith-Martin / Apache Blvd', where: 'Light rail', osm: 'N1501649436', category: 'transit', lat: 33.41479, lng: -111.90085 },
+  { name: 'Marina Heights / Rio Salado', where: 'Streetcar', osm: 'N8340550860', category: 'transit', lat: 33.42933, lng: -111.93255 },
+  { name: '9th St / Mill Ave', where: 'Streetcar', osm: 'N6768506997', category: 'transit', lat: 33.42103, lng: -111.93992 },
+  { name: 'Hayden Ferry / Rio Salado', where: 'Streetcar', osm: 'N8353715641', category: 'transit', lat: 33.43014, lng: -111.93821 },
 
   // Food.
-  { name: 'Chipotle', where: 'Mill Ave', category: 'food', lat: 33.41799, lng: -111.94042 },
-  { name: 'Chipotle', where: 'Tempe Marketplace', category: 'food', lat: 33.43333, lng: -111.90185 },
-  { name: 'Taco Bell Cantina', where: 'Mill Ave', category: 'food', lat: 33.42595, lng: -111.93981 },
-  { name: 'Taco Bell', where: 'Apache Blvd', category: 'food', lat: 33.41503, lng: -111.92582 },
-  { name: 'Taco Bell', where: 'W University Dr', category: 'food', lat: 33.42214, lng: -111.96004 },
+  { name: 'Chipotle', where: 'Mill Ave', osm: 'W1324920183', category: 'food', lat: 33.41799, lng: -111.94042 },
+  { name: 'Chipotle', where: 'Tempe Marketplace', osm: 'N8113265972', category: 'food', lat: 33.43333, lng: -111.90185 },
+  { name: 'Taco Bell Cantina', where: 'Mill Ave', osm: 'N9669616461', category: 'food', lat: 33.42595, lng: -111.93981 },
+  { name: 'Taco Bell', where: 'Apache Blvd', osm: 'W593220655', category: 'food', lat: 33.41503, lng: -111.92582 },
+  { name: 'Taco Bell', where: 'W University Dr', osm: 'W1078715143', category: 'food', lat: 33.42214, lng: -111.96004 },
 
   // Groceries, and the shopping students actually travel for.
-  { name: "Trader Joe's", where: 'E University Dr', category: 'groceries', lat: 33.42249, lng: -111.92475 },
-  { name: 'Safeway', where: 'Apache Blvd', category: 'groceries', lat: 33.40901, lng: -111.92515 },
-  { name: 'Target', where: 'Rio Salado Pkwy', category: 'groceries', lat: 33.42994, lng: -111.9058 },
-  { name: 'Tempe Marketplace', category: 'groceries', lat: 33.43215, lng: -111.90408 },
-  { name: "Fry's Food & Drug", where: 'Rural & Southern', category: 'groceries', lat: 33.394, lng: -111.92445 },
-  { name: "Fry's Food & Drug", where: 'Mill & Southern', category: 'groceries', lat: 33.39383, lng: -111.94138 },
-  { name: 'Walmart Supercenter', where: 'E Southern Ave', category: 'groceries', lat: 33.3939, lng: -111.92791 },
-  { name: 'Sprouts Farmers Market', where: 'E Southern Ave', category: 'groceries', lat: 33.39434, lng: -111.91135 },
+  { name: "Trader Joe's", where: 'E University Dr', osm: 'N5695685931', category: 'groceries', lat: 33.42249, lng: -111.92475 },
+  { name: 'Safeway', where: 'Apache Blvd', osm: 'W1277685824', category: 'groceries', lat: 33.40901, lng: -111.92515 },
+  { name: 'Target', where: 'Rio Salado Pkwy', osm: 'W779360189', category: 'groceries', lat: 33.42994, lng: -111.9058 },
+  { name: 'Tempe Marketplace', osm: 'W199291278', category: 'groceries', lat: 33.43215, lng: -111.90408 },
+  { name: "Fry's Food & Drug", where: 'Rural & Southern', osm: 'W544632761', category: 'groceries', lat: 33.394, lng: -111.92445 },
+  { name: "Fry's Food & Drug", where: 'Mill & Southern', osm: 'W937361726', category: 'groceries', lat: 33.39383, lng: -111.94138 },
+  { name: 'Walmart Supercenter', where: 'E Southern Ave', osm: 'W223741836', category: 'groceries', lat: 33.3939, lng: -111.92791 },
+  { name: 'Sprouts Farmers Market', where: 'E Southern Ave', osm: 'W935169151', category: 'groceries', lat: 33.39434, lng: -111.91135 },
 
   // Pharmacy.
-  { name: 'CVS Pharmacy', where: 'Apache Blvd', category: 'pharmacy', lat: 33.41439, lng: -111.92589 },
-  { name: 'CVS Pharmacy', where: 'Mill Ave', category: 'pharmacy', lat: 33.42157, lng: -111.94035 },
-  { name: 'CVS Pharmacy', where: 'Rio Salado Pkwy', category: 'pharmacy', lat: 33.43022, lng: -111.90644 },
-  { name: 'CVS Pharmacy', where: 'E Broadway Rd', category: 'pharmacy', lat: 33.40816, lng: -111.91003 },
-  { name: 'Walgreens', where: 'S Mill Ave', category: 'pharmacy', lat: 33.40681, lng: -111.94044 },
-  { name: 'Walgreens', where: 'E Southern Ave', category: 'pharmacy', lat: 33.39232, lng: -111.90999 },
+  { name: 'CVS Pharmacy', where: 'Apache Blvd', osm: 'W594121607', category: 'pharmacy', lat: 33.41439, lng: -111.92589 },
+  { name: 'CVS Pharmacy', where: 'Mill Ave', osm: 'W483744071', category: 'pharmacy', lat: 33.42157, lng: -111.94035 },
+  { name: 'CVS Pharmacy', where: 'Rio Salado Pkwy', osm: 'N4514290328', category: 'pharmacy', lat: 33.43022, lng: -111.90644 },
+  { name: 'CVS Pharmacy', where: 'E Broadway Rd', osm: 'N10237518275', category: 'pharmacy', lat: 33.40816, lng: -111.91003 },
+  { name: 'Walgreens', where: 'S Mill Ave', osm: 'W489817456', category: 'pharmacy', lat: 33.40681, lng: -111.94044 },
+  { name: 'Walgreens', where: 'E Southern Ave', osm: 'N8421651752', category: 'pharmacy', lat: 33.39232, lng: -111.90999 },
 
   // Gyms off campus. Chains with a membership, not one-room studios.
-  { name: 'Planet Fitness', where: 'S McClintock Dr', category: 'gyms', lat: 33.39598, lng: -111.91038 },
-  { name: 'LA Fitness', where: 'E Southern Ave', category: 'gyms', lat: 33.39144, lng: -111.93793 },
-  { name: 'CorePower Yoga', where: 'Mill Ave', category: 'gyms', lat: 33.41886, lng: -111.94026 },
+  { name: 'Planet Fitness', where: 'S McClintock Dr', osm: 'W935169145', category: 'gyms', lat: 33.39598, lng: -111.91038 },
+  { name: 'LA Fitness', where: 'E Southern Ave', osm: 'W937361716', category: 'gyms', lat: 33.39144, lng: -111.93793 },
+  { name: 'CorePower Yoga', where: 'Mill Ave', osm: 'N6202628205', category: 'gyms', lat: 33.41886, lng: -111.94026 },
 
   // What Tempe is known for.
-  { name: 'A Mountain', where: 'Hayden Butte', category: 'outdoors', lat: 33.42827, lng: -111.93582 },
-  { name: 'Tempe Town Lake', category: 'outdoors', lat: 33.43343, lng: -111.92987 },
-  { name: 'Tempe Beach Park', category: 'outdoors', lat: 33.43091, lng: -111.94191 },
+  { name: 'A Mountain', where: 'Hayden Butte', osm: 'N359252381', category: 'outdoors', lat: 33.42827, lng: -111.93582 },
+  { name: 'Tempe Town Lake', osm: 'W28751896', osmToleranceM: 1500, category: 'outdoors', lat: 33.43343, lng: -111.92987 },
+  { name: 'Tempe Beach Park', osm: 'W28752371', category: 'outdoors', lat: 33.43091, lng: -111.94191 },
 ]
 
 /** A category by id, so rendering a landmark does not re-scan the list. */

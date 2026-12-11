@@ -18,6 +18,7 @@ import {
   ASU_CAMPUS_LABEL_AT,
   ASU_CAMPUS_OUTLINE,
   CATEGORY_BY_ID,
+  DEFAULT_OSM_TOLERANCE_M,
   LANDMARK_CATEGORIES,
   STUDENT_LANDMARKS,
   categoryGlyph,
@@ -125,6 +126,24 @@ check('no landmark is far enough away to be useless to a student', () => {
       `${lm.name}${lm.where ? ` (${lm.where})` : ''} is ${d.toFixed(1)} miles from campus — ` +
         'past about 3 miles it is a pin a student scrolls past, not a reason to take a lease',
     )
+  }
+})
+
+check('every landmark cites the OSM element its coordinate came from', () => {
+  const seen = new Map()
+  for (const lm of STUDENT_LANDMARKS) {
+    const label = `${lm.name}${lm.where ? ` (${lm.where})` : ''}`
+    assert(
+      typeof lm.osm === 'string' && /^[NWR][1-9][0-9]*$/.test(lm.osm),
+      `${label} has no usable OSM reference (${JSON.stringify(lm.osm)}) — a ` +
+        'coordinate nobody can re-check is how the first seven got here wrong',
+    )
+    const prior = seen.get(lm.osm)
+    assert(
+      !prior,
+      `${label} and ${prior} both claim to be OSM ${lm.osm} — one of them is mis-sourced`,
+    )
+    seen.set(lm.osm, label)
   }
 })
 
@@ -237,125 +256,98 @@ if (process.argv.includes('--online')) {
 }
 
 async function verifyAgainstOsm() {
-  // A mirror, because the main overpass-api.de instance rate-limits (and bans)
-  // shared egress addresses. Mirrors are also flaky under load, which is why
-  // this is ONE request covering every landmark rather than one request each:
-  // asking once per landmark got about a third of them answered, and in the
-  // output that was indistinguishable from two dozen wrong coordinates.
-  const ENDPOINT = 'https://overpass.kumi.systems/api/interpreter'
-  // How far a pin may be from the nearest thing OSM knows by that name. A
-  // large store's entrance node and its building centroid differ by more than
-  // a street width, so this is loose on purpose: it is here to catch a pin in
-  // the wrong part of town, not to chase a few metres.
-  const TOLERANCE_FEET = 900
-  const radius = Math.round(TOLERANCE_FEET / 3.281)
+  // Nominatim's `lookup`, which takes OSM ids directly and answers every
+  // landmark in ONE request.
+  //
+  // This used to be an Overpass query that searched by NAME within a radius,
+  // and it was wrong twice over. Our names and OSM's disagree on typography
+  // and sometimes on the word itself — OSM calls A Mountain "Hayden Butte" and
+  // spells Fry's "Food and Drug" — so correct pins failed. And the public
+  // Overpass instances are not dependable from here: overpass-api.de
+  // permanently bans shared egress addresses, and the mirrors answer HTTP 200
+  // with an HTML error page or, worse, with a partial element set that reads
+  // exactly like two dozen wrong coordinates. Asking "is element W544632761
+  // still where we think it is" has neither problem.
+  const ENDPOINT = 'https://nominatim.openstreetmap.org/lookup'
+  // Nominatim allows up to 50 ids per lookup; stay well under, and keep to its
+  // one-request-per-second policy between chunks.
+  const CHUNK = 25
 
-  const clauses = STUDENT_LANDMARKS.flatMap(lm =>
-    namePatterns(lm).map(
-      n => `nwr["name"~"${n}",i](around:${radius},${lm.lat},${lm.lng});`,
-    ),
-  )
-  const found = await overpass(
-    ENDPOINT,
-    `[out:json][timeout:120];(${clauses.join('')});out center tags;`,
-  )
-
-  if (found === null) {
-    // Not a failure. The coordinates did not change because a volunteer API
-    // was busy, and a check that fails on someone else's load is a check
-    // people learn to ignore. Say plainly that nothing was checked.
-    console.log(
-      '  ! OSM could not be reached after several tries — coordinates NOT checked.\n' +
-        '    This is a skip, not a pass. Try again later.',
-    )
-    return
+  const refs = STUDENT_LANDMARKS.map(lm => lm.osm)
+  const points = new Map()
+  for (let i = 0; i < refs.length; i += CHUNK) {
+    const chunk = refs.slice(i, i + CHUNK)
+    const got = await lookup(ENDPOINT, chunk)
+    if (got === null) {
+      // Not a failure. The coordinates did not change because a volunteer API
+      // was busy, and a check that fails on someone else's load is a check
+      // people learn to ignore. Say plainly that nothing was checked.
+      console.log(
+        '  ! OSM could not be reached after several tries — coordinates NOT checked.\n' +
+          '    This is a skip, not a pass. Try again later.',
+      )
+      return
+    }
+    for (const el of got) {
+      const ref = `${String(el.osm_type ?? '').charAt(0).toUpperCase()}${el.osm_id}`
+      points.set(ref, { lat: Number(el.lat), lng: Number(el.lon), name: el.display_name ?? '' })
+    }
+    if (i + CHUNK < refs.length) await new Promise(r => setTimeout(r, 1200))
   }
-
-  const places = found
-    .map(el => ({
-      name: el.tags?.name ?? '',
-      lat: el.lat ?? el.center?.lat,
-      lng: el.lon ?? el.center?.lon,
-    }))
-    .filter(p => p.lat != null && p.name)
 
   for (const lm of STUDENT_LANDMARKS) {
     const label = `${lm.name}${lm.where ? ` (${lm.where})` : ''}`
-    const needles = namePatterns(lm).map(n => new RegExp(n, 'i'))
-    const near = places
-      .filter(p => needles.some(re => re.test(p.name)))
-      .map(p => ({
-        name: p.name,
-        feet: milesBetween({ lat: lm.lat, lng: lm.lng }, { lat: p.lat, lng: p.lng }) * 5280,
-      }))
-      // The batched query returns every match for every landmark, so a hit
-      // has to be near THIS one to count for it.
-      .filter(p => p.feet <= TOLERANCE_FEET)
-      .sort((a, b) => a.feet - b.feet)
+    const hit = points.get(lm.osm)
+    const tolerance = lm.osmToleranceM ?? DEFAULT_OSM_TOLERANCE_M
 
-    if (near.length === 0) {
+    if (!hit) {
       failures++
       console.log(
-        `  ✗ ${label}\n      OSM knows nothing by that name within ` +
-          `${TOLERANCE_FEET}ft of ${lm.lat},${lm.lng}`,
+        `  ✗ ${label}\n      OSM has no element ${lm.osm} any more — it was ` +
+          'deleted or renumbered, so this coordinate is unsourced until someone looks it up again',
+      )
+      continue
+    }
+
+    const metres = milesBetween({ lat: lm.lat, lng: lm.lng }, hit) * 1609.344
+    if (metres > tolerance) {
+      failures++
+      console.log(
+        `  ✗ ${label}\n      ${Math.round(metres)}m from OSM's point for ${lm.osm} ` +
+          `(tolerance ${tolerance}m) — "${hit.name.slice(0, 60)}"`,
       )
     } else {
-      console.log(`  ✓ ${label} — OSM has "${near[0].name}" ${Math.round(near[0].feet)}ft away`)
+      console.log(`  ✓ ${label} — ${lm.osm}, ${Math.round(metres)}m from OSM's point`)
     }
   }
 }
 
-async function overpass(endpoint, query, tries = 10) {
+/**
+ * One `lookup` call, retried, returning null if OSM never answered usably.
+ *
+ * The body is the test, not the status code: a loaded instance answers 200
+ * with HTML, and treating that as data is how a broken check starts reporting
+ * confident nonsense.
+ */
+async function lookup(endpoint, refs, tries = 5) {
+  const url = `${endpoint}?osm_ids=${refs.join(',')}&format=jsonv2`
   for (let i = 0; i < tries; i++) {
     try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        body: new URLSearchParams({ data: query }),
-        headers: { 'User-Agent': 'homehive-verify-campus-map' },
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent': 'homehive-verify-campus-map (https://homehive.live)',
+          Accept: 'application/json',
+        },
       })
       const text = await res.text()
-      // A loaded mirror answers 200 with an HTML error page, so the status
-      // code is not the test — the body is.
-      if (text.startsWith('{')) return JSON.parse(text).elements ?? []
+      if (text.trimStart().startsWith('[')) return JSON.parse(text)
     } catch {
       // fall through to the next try
     }
-    // Backing off: a mirror that just refused is not ready a second later.
     await new Promise(r => setTimeout(r, 2000 * (i + 1)))
   }
   return null
 }
-
-/**
- * Patterns that should match what OSM calls this place.
- *
- * Our names and OSM's agree on the place and disagree on the typography, in
- * three recurring ways: punctuation ("Fry's Food & Drug" vs "Fry's Food and
- * Drug"), spacing around a slash ("McClintock / Apache Blvd" vs
- * "McClintock/Apache Blvd" — which silently cost one landmark a pass and
- * handed another a false one), and a suffix we drop ("Marina Heights / Rio
- * Salado" vs "… Rio Salado Pkwy").
- *
- * So two patterns per name: the whole thing as a loose prefix, and its first
- * two words as a fallback for when the punctuation itself differs. A landmark
- * passes on either, and the distance filter is what decides whether a match
- * is really this place.
- */
-function namePatterns(lm) {
-  const loosen = s =>
-    s
-      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      // Where our spelling and OSM's diverge most: an ampersand becomes "and",
-      // an apostrophe is typed straight or curly.
-      .replace(/\s*&\s*|['’]/g, '.')
-      // A slash may or may not be spaced out.
-      .replace(/\s*\/\s*/g, '\\s*/\\s*')
-      .replace(/\s+/g, '\\s+')
-  return [lm.name, lm.where]
-    .filter(Boolean)
-    .flatMap(name => [loosen(name), loosen(name.split(/\s+/).slice(0, 2).join(' '))])
-}
-
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /** Ray casting, so the label can be checked against the ring it labels. */
