@@ -54,6 +54,20 @@ type Body = {
   utilities_included?: boolean
   rental_mode?: 'whole_home' | 'by_room'
   available_from?: string | null
+  school_year_start?: number | null
+}
+
+/**
+ * A school year we are willing to store, or NULL.
+ *
+ * Mirrors `properties_school_year_start_range`. Anything else — a label like
+ * "2027-2028", a float, a year in the 1800s — reads as "not said" instead of
+ * failing the insert.
+ */
+function saneSchoolYear(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isInteger(n) || n < 2000 || n > 2100) return null
+  return n
 }
 
 function slugify(name: string): string {
@@ -127,6 +141,10 @@ export async function POST(req: Request) {
       utilities_included: body.utilities_included ?? false,
       rental_mode: body.rental_mode ?? 'whole_home',
       available_from: body.available_from ?? null,
+      // Clamped to the column's own check constraint rather than trusted: this
+      // arrives from the browser, and a year outside the range would fail the
+      // insert and lose the whole listing the landlord just filled in.
+      school_year_start: saneSchoolYear(body.school_year_start),
       // Published, promoted and open to inquiries from the first second —
       // spelled out rather than left to column defaults, because "a listing a
       // landlord finished is a listing students can see" is the whole point of

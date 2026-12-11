@@ -8,6 +8,7 @@ import { usePostHog } from 'posthog-js/react'
 import SaveButton from '@/components/SaveButton'
 import { createImpressionTracker, trackListingEvent } from '@/lib/listingEvents'
 import { TILE_ATTRIBUTION, TILE_MAX_ZOOM, TILE_URL, isMappable } from '@/lib/listingGeo'
+import { schoolYearLabel } from '@/lib/schoolYear'
 
 // ─── FILTER STATE ────────────────────────────────────────────────────────────
 type Filters = {
@@ -359,6 +360,9 @@ function HomeCard({ home, onHover, featured = false, rank, observe }: {
           {isSub && start && end && (
             <span className="hc2-date-pill">{start} – {end}</span>
           )}
+          {home.school_year_start != null && (
+            <span className="hc2-year-pill">{schoolYearLabel(home.school_year_start)}</span>
+          )}
           {isRented ? (
             <span className="hc2-avail-pill">
               {home.rented_until ? `Opens ${fmtDate(home.rented_until)} · waitlist` : 'Waitlist open'}
@@ -611,6 +615,10 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
         .hc2-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
         .hc2-bed-pill { font-size: 11px; font-weight: 500; color: var(--hh-text-2); background: var(--hh-bg-alt); padding: 3px 9px; border-radius: 100px; border: 1px solid var(--hh-border-faint); }
         .hc2-date-pill { font-size: 11px; font-weight: 600; color: var(--hh-primary); background: rgba(140,29,64,0.07); border: 1px solid rgba(140,29,64,0.18); padding: 3px 9px; border-radius: 100px; }
+        /* School year. On-palette maroon like the sublease date pill — this is
+           information, and the logo palette keeps gold for actions. Filled
+           rather than tinted so the two read apart when a sublease shows both. */
+        .hc2-year-pill { font-size: 11px; font-weight: 700; color: #fff; background: var(--hh-primary); border: 1px solid var(--hh-primary); padding: 3px 9px; border-radius: 100px; letter-spacing: 0.2px; }
         .hc2-avail-pill { font-size: 11px; font-weight: 600; color: #059669; background: rgba(16,185,129,0.07); border: 1px solid rgba(16,185,129,0.22); padding: 3px 9px; border-radius: 100px; }
 
         /* ── MAP ── */

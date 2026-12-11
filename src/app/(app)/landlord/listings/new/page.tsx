@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
 import { createProperty, replacePropertyRooms, uploadPropertyImage } from '@/lib/properties'
 import { useLandlordPlan } from '@/lib/useLandlordPlan'
+import { schoolYearLabel, schoolYearLongLabel, schoolYearOptions, schoolYearForDateString } from '@/lib/schoolYear'
 import Link from 'next/link'
 
 type ListingType = 'sublease' | 'lease_transfer' | 'standard_rental'
@@ -60,6 +61,8 @@ type FormData = {
   price: string
   security_deposit: string
   move_in_date: string
+  /** Start year of the academic year, as a string because it is a <select>. */
+  school_year_start: string
 }
 
 const INIT: FormData = {
@@ -79,6 +82,7 @@ const INIT: FormData = {
   price: '',
   security_deposit: '',
   move_in_date: '',
+  school_year_start: '',
 }
 
 export default function NewListingWizard() {
@@ -116,6 +120,9 @@ export default function NewListingWizard() {
   }
 
   const isByRoom = form.rental_mode === 'by_room' && form.listing_type === 'standard_rental'
+  // Generated from the clock, so the dropdown ages forward without a release.
+  const yearChoices = schoolYearOptions()
+  const suggestedYear = schoolYearForDateString(form.move_in_date)
   const isSubleaseType = form.listing_type === 'sublease' || form.listing_type === 'lease_transfer'
 
   // Room helpers
@@ -210,6 +217,7 @@ export default function NewListingWizard() {
       utilities_included: utilitiesIncluded,
       rental_mode: isByRoom ? 'by_room' : 'whole_home',
       available_from: form.move_in_date || null,
+      school_year_start: form.school_year_start ? Number(form.school_year_start) : null,
     })
 
     if (error || !slug || !id) {
@@ -813,6 +821,35 @@ export default function NewListingWizard() {
                       value={form.move_in_date}
                       onChange={e => set('move_in_date', e.target.value)}
                     />
+                  </div>
+                  <div className="field-wrap">
+                    <label className="field-label">School year <span style={{ textTransform: 'none', fontWeight: 400, color: '#ddbfc3' }}>(optional)</span></label>
+                    <select
+                      className="field-input"
+                      value={form.school_year_start}
+                      onChange={e => set('school_year_start', e.target.value)}
+                    >
+                      <option value="">Don&apos;t show a school year</option>
+                      {yearChoices.map(y => (
+                        <option key={y} value={String(y)}>{schoolYearLongLabel(y)}</option>
+                      ))}
+                    </select>
+                    <div style={{ fontSize: '12px', color: '#897174', marginTop: '4px' }}>
+                      {suggestedYear != null && form.school_year_start !== String(suggestedYear) ? (
+                        <>
+                          Your move-in date falls in the {schoolYearLabel(suggestedYear)} school year.{' '}
+                          <button
+                            type="button"
+                            onClick={() => set('school_year_start', String(suggestedYear))}
+                            style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: '#8C1D40', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                          >
+                            Use {schoolYearLabel(suggestedYear)}
+                          </button>
+                        </>
+                      ) : (
+                        'Shown as a pill on your listing so students know which year they are leasing for.'
+                      )}
+                    </div>
                   </div>
                 </>
               )}

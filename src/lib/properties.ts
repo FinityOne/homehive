@@ -56,6 +56,12 @@ export type Property = {
   utilities_included: boolean
   rental_mode: 'whole_home' | 'by_room'
   available_from: string | null
+  /**
+   * Academic year this listing is leasing for, as the START year: 2027 means
+   * the 2027-2028 school year. NULL = the landlord has not said, and no pill
+   * renders. Labels come from src/lib/schoolYear.ts, never from here.
+   */
+  school_year_start: number | null
   // landlord-controlled market state (see src/lib/listingStatus.ts)
   listing_status: ListingStatus
   marketing_enabled: boolean
@@ -94,6 +100,7 @@ export type NewPropertyInput = {
   utilities_included?: boolean
   rental_mode?: 'whole_home' | 'by_room'
   available_from?: string | null
+  school_year_start?: number | null
 }
 
 const PROPERTY_SELECT = `
@@ -572,7 +579,7 @@ export async function updatePropertyOffer(
 
 export async function updatePropertyCore(
   id: string,
-  updates: Partial<Pick<Property, 'name'|'address'|'description'|'price'|'total_rooms'|'available'|'beds'|'baths'|'sqft'|'asu_distance'|'lat'|'lng'|'map_embed_url'|'asu_score'|'is_active'|'is_featured'|'security_deposit'|'utilities_included'|'rental_mode'|'available_from'>>
+  updates: Partial<Pick<Property, 'name'|'address'|'description'|'price'|'total_rooms'|'available'|'beds'|'baths'|'sqft'|'asu_distance'|'lat'|'lng'|'map_embed_url'|'asu_score'|'is_active'|'is_featured'|'security_deposit'|'utilities_included'|'rental_mode'|'available_from'|'school_year_start'>>
 ): Promise<{ error: any }> {
   const { error } = await supabase
     .from('properties')
