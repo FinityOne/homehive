@@ -29,7 +29,7 @@
  * attribution (`TILE_ATTRIBUTION`) that every map already shows.
  */
 
-import type { Geo } from './listingGeo'
+import { milesBetween, type Geo } from './listingGeo'
 
 // ─── CAMPUS ──────────────────────────────────────────────────────────────────
 
@@ -287,4 +287,74 @@ export function categoryGlyph(category: LandmarkCategory, size = 13): string {
     `<svg width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true" focusable="false">` +
     `<path d="${category.icon}" ${paint}/></svg>`
   )
+}
+
+// ─── "WHAT IS NEAR THIS ONE HOME?" ───────────────────────────────────────────
+// The browse map asks which of these listings is well placed. A listing page
+// asks the opposite question about a single address, so it wants the list
+// sorted by distance from that address and cut short, not all of Tempe.
+
+export type NearbyLandmark = Landmark & {
+  /** Straight-line miles from the home. Never presented as a walk. */
+  miles: number
+}
+
+/**
+ * The landmarks within `radius` of a point, nearest first.
+ *
+ * `limit` is a drawing decision, not a data one: past a dozen or so discs on a
+ * map the size of a listing page's, they start sitting on each other and on
+ * the home itself. Campus is exempt from neither — the campus category is
+ * ordinary here, because the boundary is drawn separately and says far more
+ * than a disc on the Memorial Union would.
+ */
+export function landmarksNear(
+  origin: Geo,
+  radius = 1,
+  limit = 14,
+  categories?: Iterable<LandmarkCategoryId>,
+): NearbyLandmark[] {
+  const allowed = categories ? new Set(categories) : null
+  return STUDENT_LANDMARKS.filter(lm => !allowed || allowed.has(lm.category))
+    .map(lm => ({ ...lm, miles: milesBetween(origin, { lat: lm.lat, lng: lm.lng }) }))
+    .filter(lm => lm.miles <= radius)
+    .sort((a, b) => a.miles - b.miles)
+    .slice(0, limit)
+}
+
+/**
+ * The closest landmark of each category, however far away it is.
+ *
+ * This is the summary a renter actually reads — "nearest grocery, nearest rail
+ * stop" — so unlike `landmarksNear` it does not cut off at a radius: "the
+ * closest pharmacy is 2.1 miles" is a real and useful answer about a place,
+ * and silence would read as "there isn't one". Categories with nothing in
+ * range at all are simply absent.
+ */
+export function nearestPerCategory(origin: Geo): NearbyLandmark[] {
+  const best = new Map<LandmarkCategoryId, NearbyLandmark>()
+  for (const lm of STUDENT_LANDMARKS) {
+    const miles = milesBetween(origin, { lat: lm.lat, lng: lm.lng })
+    const current = best.get(lm.category)
+    if (!current || miles < current.miles) best.set(lm.category, { ...lm, miles })
+  }
+  // Ordered by the category list, not by distance: a row whose order shifts
+  // from listing to listing is a row nobody learns to read.
+  return LANDMARK_CATEGORIES.map(c => best.get(c.id)).filter(
+    (lm): lm is NearbyLandmark => !!lm,
+  )
+}
+
+/**
+ * A distance as a renter should read it.
+ *
+ * Under a tenth of a mile the decimal is noise ("0.08 mi" means "across the
+ * street"), and over it one decimal place is all a straight line can honestly
+ * support. There is deliberately no walking time anywhere near this: minutes
+ * imply a route, and the only distance this file knows is a line drawn over
+ * the top of whatever is in the way.
+ */
+export function formatMiles(miles: number): string {
+  if (miles < 0.1) return 'under 0.1 mi'
+  return `${miles.toFixed(1)} mi`
 }
