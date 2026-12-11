@@ -17,6 +17,7 @@ import {
 import type { Lead } from '@/lib/leads'
 import { LISTING_STATUS_META, isPublicStatus, type ListingStatus } from '@/lib/listingStatus'
 import { useLandlordPlan } from '@/lib/useLandlordPlan'
+import { schoolYearLabel, schoolYearLongLabel, schoolYearOptionsFor, schoolYearForDateString } from '@/lib/schoolYear'
 import Link from 'next/link'
 
 const ListingStatusControl = dynamic(() => import('@/components/listings/ListingStatusControl'), { ssr: false })
@@ -210,6 +211,7 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
   const [subleaseStart, setSubleaseStart]       = useState('')
   const [subleaseEnd, setSubleaseEnd]           = useState('')
   const [availableFrom, setAvailableFrom]       = useState('')
+  const [schoolYear, setSchoolYear]             = useState('')
   const [totalRooms, setTotalRooms]             = useState('')
   const [availableRooms, setAvailableRooms]     = useState('')
   const [typeSaving, setTypeSaving]             = useState(false)
@@ -270,6 +272,7 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
       setSubleaseStart(found.sublease_start_date || '')
       setSubleaseEnd(found.sublease_end_date || '')
       setAvailableFrom(found.available_from || '')
+      setSchoolYear(found.school_year_start != null ? String(found.school_year_start) : '')
       setTotalRooms(found.total_rooms?.toString() || '')
       setAvailableRooms(found.available?.toString() || '')
       setRentalMode(found.rental_mode ?? 'whole_home')
@@ -329,6 +332,9 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
     if (!error) setProperty(p => p ? { ...p, name: basics.name, address: basics.address, description: basics.description, price: parseFloat(basics.price)||0, beds: parseInt(basics.beds)||0, baths: parseFloat(basics.baths)||0, sqft: basics.sqft, asu_distance: parseFloat(basics.asu_distance)||0, utilities_included: basics.utilities_included } : p)
   }
 
+  const schoolYearChoices = schoolYearOptionsFor(schoolYear ? Number(schoolYear) : null)
+  const suggestedSchoolYear = schoolYearForDateString(availableFrom)
+
   async function saveType() {
     if (!property) return
     setTypeSaving(true)
@@ -338,6 +344,9 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
       sublease_start_date: listingType !== 'standard_rental' ? subleaseStart || null : null,
       sublease_end_date:   listingType !== 'standard_rental' ? subleaseEnd   || null : null,
       available_from:      listingType === 'standard_rental' ? availableFrom || null : null,
+      // Not gated on listing type: a sublease or a lease transfer is just as
+      // much "for the 2027-2028 year" as a standard rental is.
+      school_year_start:   schoolYear ? Number(schoolYear) : null,
       rental_mode:         rentalMode,
     }
 
@@ -618,6 +627,16 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
                     </div>
                   </div>
                 )}
+                {property.school_year_start != null && (
+                  <div className="detail-row" style={{ marginTop: '12px' }}>
+                    <div className="detail-item">
+                      <div className="detail-label">School Year</div>
+                      <div className="detail-value" style={{ fontWeight: 600 }}>
+                        {schoolYearLongLabel(property.school_year_start)}
+                      </div>
+                    </div>
+                  </div>
+                )}
                 {(property.sublease_start_date || property.sublease_end_date) && (
                   <div className="detail-row" style={{ marginTop: '12px' }}>
                     <div className="detail-item">
@@ -891,6 +910,33 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
                   <div className="form-hint">Shown on the listing so renters know when they can move in.</div>
                 </div>
               )}
+
+              {/* School year — every listing type can name one */}
+              <div className="fg" style={{ marginTop: '8px', maxWidth: 280 }}>
+                <label className="fl">School Year</label>
+                <select className="fi" value={schoolYear} onChange={e => setSchoolYear(e.target.value)}>
+                  <option value="">Don&apos;t show a school year</option>
+                  {schoolYearChoices.map(y => (
+                    <option key={y} value={String(y)}>{schoolYearLongLabel(y)}</option>
+                  ))}
+                </select>
+                <div className="form-hint">
+                  {suggestedSchoolYear != null && schoolYear !== String(suggestedSchoolYear) ? (
+                    <>
+                      Your move-in date falls in the {schoolYearLabel(suggestedSchoolYear)} school year.{' '}
+                      <button
+                        type="button"
+                        onClick={() => setSchoolYear(String(suggestedSchoolYear))}
+                        style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: '#10b981', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                      >
+                        Use {schoolYearLabel(suggestedSchoolYear)}
+                      </button>
+                    </>
+                  ) : (
+                    'Shown as a pill on your listing so students know which year they are leasing for.'
+                  )}
+                </div>
+              </div>
 
               {/* Rental mode — only for standard rentals */}
               {listingType === 'standard_rental' && (

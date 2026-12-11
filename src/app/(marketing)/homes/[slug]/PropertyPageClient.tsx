@@ -4,6 +4,7 @@ import '@/styles/brand-tokens.css'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { usePostHog } from 'posthog-js/react'
 import { supabase } from '@/lib/supabase'
+import { schoolYearLongLabel } from '@/lib/schoolYear'
 import { Property } from '@/lib/properties'
 import type { PropertyFaq } from '@/lib/faqs'
 import type { RecommendedListing } from '@/lib/homeData'
@@ -1081,6 +1082,9 @@ export default function PropertyPageClient({
         .tags-wrap     { display: flex; flex-wrap: wrap; gap: 8px; }
         .tag-pill      { display: flex; align-items: center; gap: 6px; padding: 7px 14px; background: var(--hh-bg-alt); border: 1px solid var(--hh-border-faint); border-radius: 100px; font-size: 13px; color: var(--hh-text-2); transition: border-color 0.15s; }
         .tag-pill:hover { border-color: var(--hh-border); }
+        /* School-year pill. Reads as information, not an action, so it stays
+           off the interactive blue and wears the listing's own ink. */
+        .school-year-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 100px; font-size: 12px; font-weight: 700; letter-spacing: 0.2px; background: rgba(140,29,64,0.07); color: var(--hh-primary); border: 1px solid rgba(140,29,64,0.22); white-space: nowrap; }
 
         .pain-list    { display: flex; flex-direction: column; gap: 10px; }
         .pain-item    { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; background: var(--hh-bg-alt); border-radius: 12px; border: 1px solid var(--hh-border-faint); }
@@ -1230,6 +1234,9 @@ export default function PropertyPageClient({
               <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: listingTypeCfg.color, display: 'inline-block', flexShrink: 0 }} />
               {listingTypeCfg.label}
             </span>
+            {home.school_year_start != null && (
+              <span className="school-year-pill">🎓 {schoolYearLongLabel(home.school_year_start)}</span>
+            )}
             <span
               style={{ position: 'relative', display: 'inline-block' }}
               onMouseEnter={() => setBadgeHover(true)}
@@ -1340,18 +1347,27 @@ export default function PropertyPageClient({
               )}
             </div>
 
-            {/* AVAILABLE FROM */}
-            {home.available_from && (
+            {/* AVAILABLE FROM + SCHOOL YEAR — either one is enough to show the
+                block, so a listing that names a year but no exact date still
+                tells a student which year they are leasing for. */}
+            {(home.available_from || home.school_year_start != null) && (
               <div className="section" style={{ background: 'rgba(16,185,129,0.05)', border: '1px solid rgba(16,185,129,0.2)' }}>
                 <div className="section-label" style={{ color: '#059669' }}>Move-In Ready</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                    <span style={{ fontSize: '10px', fontWeight: 700, color: '#059669', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Available From</span>
-                    <span style={{ fontSize: '18px', fontWeight: 700, color: 'var(--hh-text)', fontFamily: "var(--hh-font-display)" }}>
-                      {new Date(home.available_from + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
-                    </span>
+                {home.available_from && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                      <span style={{ fontSize: '10px', fontWeight: 700, color: '#059669', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Available From</span>
+                      <span style={{ fontSize: '18px', fontWeight: 700, color: 'var(--hh-text)', fontFamily: "var(--hh-font-display)" }}>
+                        {new Date(home.available_from + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
+                {home.school_year_start != null && (
+                  <div style={{ marginTop: home.available_from ? '10px' : '0' }}>
+                    <span className="school-year-pill">{schoolYearLongLabel(home.school_year_start)}</span>
+                  </div>
+                )}
               </div>
             )}
 

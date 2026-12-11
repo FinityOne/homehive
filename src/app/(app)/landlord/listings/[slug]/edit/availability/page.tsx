@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
 import { getOwnerPropertyBySlug, updatePropertyCore, Property } from '@/lib/properties'
 import ListingStatusControl from '@/components/listings/ListingStatusControl'
+import { schoolYearLabel, schoolYearLongLabel, schoolYearOptionsFor, schoolYearForDateString } from '@/lib/schoolYear'
 import Link from 'next/link'
 
 export default function EditAvailabilityPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -21,6 +22,7 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
   const [totalRooms, setTotalRooms] = useState('')
   const [isFeatured, setIsFeatured] = useState(false)
   const [availableFrom, setAvailableFrom] = useState('')
+  const [schoolYear, setSchoolYear] = useState('')
 
   useEffect(() => { document.title = 'Availability — Landlord | HomeHive' }, [])
 
@@ -37,10 +39,16 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
       setTotalRooms(found.total_rooms?.toString() || '0')
       setIsFeatured(found.is_featured ?? false)
       setAvailableFrom(found.available_from ?? '')
+      setSchoolYear(found.school_year_start != null ? String(found.school_year_start) : '')
       setLoading(false)
     }
     load()
   }, [slug, router])
+
+  // The stored year is always selectable, even if it has aged out of the
+  // rolling window — otherwise opening this form would quietly repoint it.
+  const yearChoices = schoolYearOptionsFor(schoolYear ? Number(schoolYear) : null)
+  const suggestedYear = schoolYearForDateString(availableFrom)
 
   async function handleSave() {
     if (!property) return
@@ -55,6 +63,7 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
       total_rooms: parseInt(totalRooms) || 0,
       is_featured: isFeatured,
       available_from: availableFrom || null,
+      school_year_start: schoolYear ? Number(schoolYear) : null,
     })
 
     setSaving(false)
@@ -175,6 +184,38 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
           />
           <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '5px' }}>
             Shown prominently on your listing so renters know when they can move in.
+          </div>
+        </div>
+
+        <div className="section-heading">School Year</div>
+
+        <div className="form-group">
+          <label className="form-label">Leasing For <span style={{ textTransform: 'none', fontWeight: 400, color: '#94a3b8' }}>(optional)</span></label>
+          <select
+            className="form-input"
+            value={schoolYear}
+            onChange={e => setSchoolYear(e.target.value)}
+          >
+            <option value="">Don&apos;t show a school year</option>
+            {yearChoices.map(y => (
+              <option key={y} value={String(y)}>{schoolYearLongLabel(y)}</option>
+            ))}
+          </select>
+          <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '5px' }}>
+            {suggestedYear != null && schoolYear !== String(suggestedYear) ? (
+              <>
+                Your move-in date falls in the {schoolYearLabel(suggestedYear)} school year.{' '}
+                <button
+                  type="button"
+                  onClick={() => setSchoolYear(String(suggestedYear))}
+                  style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: '#10b981', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                >
+                  Use {schoolYearLabel(suggestedYear)}
+                </button>
+              </>
+            ) : (
+              'Shown as a pill on your listing so students know which year they are leasing for.'
+            )}
           </div>
         </div>
 
