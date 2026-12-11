@@ -3,10 +3,20 @@ import '@/styles/brand-tokens.css'
 /**
  * The listing page's shape before its content is there.
  *
- * One component, two jobs: it is the `loading.tsx` for the route (so a cache
- * miss paints a page frame immediately instead of a white screen) and the
- * Suspense fallback for the client component that reads `useSearchParams`.
- * Both used to be nothing at all.
+ * The Suspense fallback for the client component that reads `useSearchParams`.
+ *
+ * This is deliberately NOT also the route's `loading.tsx`, and that is not an
+ * oversight. A `loading.tsx` here makes Next begin streaming the response
+ * before the page body has run, which commits a `200` to the wire — and then
+ * the page's own `notFound()` can only swap the *markup*, never the status. A
+ * slug with no live listing behind it answered `200` with 404 markup: a soft
+ * 404, which search engines index as a real page. Measured both ways: with a
+ * `loading.tsx` a dead slug is `200`, without one it is `404`.
+ *
+ * Nothing is lost by dropping it. The route is prerendered per live listing and
+ * prefetched on hover or when a map popup opens, so by the time anyone clicks,
+ * the page is already there — the loading frame was for a wait that no longer
+ * happens. See scripts/verify-listing-speed.mjs.
  */
 export default function ListingSkeleton() {
   const bar = {
