@@ -37,6 +37,7 @@ import type { SocialProof } from '@/lib/listingPulse'
 import {
   type Beat,
   type Panel,
+  type Stat,
   availabilityLine,
   beatProgress,
   type QuickLink,
@@ -404,9 +405,23 @@ export default function ImmersiveListing({
         // leaves past the viewer. The per-beat offsets alternate so the flight
         // never looks like a slideshow on rails.
         const drift = beat.side === 'right' ? -1 : 1
+        const wide = wideRef.current
         // Step aside for the facts card rather than letting it cover the
-        // photo's edge — only where the two share a row.
-        const makeRoom = beat.panel && wideRef.current ? drift * 118 : 0
+        // photo's edge — only where the two share a row. Moved out with the
+        // card: the panel is 420px wide now, not 360.
+        const makeRoom = beat.panel && wide ? drift * 140 : 0
+        // On a phone the photo IS the stage: it fills the screen edge to edge
+        // rather than floating as a card, which is the only way to give the
+        // facts sheet room for type a reader can actually read at arm's
+        // length. That means the flight has to stay inside the frame — a
+        // narrower scale window, a shorter rise, and no rotation, which would
+        // swing the corners off the picture and show the space behind it. The
+        // element is oversized by exactly this much travel in the phone CSS.
+        const driftX = wide ? 26 : 12
+        const riseY = wide ? 90 : 46
+        const zoomFrom = wide ? 0.78 : 1
+        const zoomTo = wide ? 1.26 : 1.14
+        const spin = wide ? 2.6 : 0
         // Out of focus exactly when it is faint, whichever end it is at — and
         // squared, so a photo is sharp for almost all of its beat. A linear
         // falloff left both photos visibly soft through every crossing, which
@@ -414,8 +429,8 @@ export default function ImmersiveListing({
         const soft = 1 - vis
         const blur = soft * soft * 11
         photoEl.style.transform =
-          `translate3d(${makeRoom + drift * lerp(26, -26, pp)}px, ${lerp(90, -90, pp)}px, 0)` +
-          ` scale(${lerp(0.78, 1.26, pp)}) rotate(${drift * lerp(2.6, -2.6, pp)}deg)`
+          `translate3d(${makeRoom + drift * lerp(driftX, -driftX, pp)}px, ${lerp(riseY, -riseY, pp)}px, 0)` +
+          ` scale(${lerp(zoomFrom, zoomTo, pp)}) rotate(${drift * lerp(spin, -spin, pp)}deg)`
         photoEl.style.filter = blur > 0.3 ? `blur(${blur}px)` : 'none'
       }
 
@@ -652,7 +667,13 @@ export default function ImmersiveListing({
                   {script.openingLines.map(line => (
                     <div className="imm-opening-line" key={line}>{line}</div>
                   ))}
-                  <div className="imm-opening-price">{priceLabel}</div>
+                  {home.price > 0 && (
+                    <div className="imm-opening-price">
+                      <strong>{`$${home.price.toLocaleString()}`}</strong>
+                      <span>{home.rental_mode === 'by_room' ? '/mo · per room' : '/mo'}</span>
+                    </div>
+                  )}
+                  <OpeningStats stats={script.openingStats} />
                   {socialProof && <div className="imm-opening-proof">👀 {socialProof.text}</div>}
                 </div>
               </div>
@@ -688,9 +709,18 @@ export default function ImmersiveListing({
               </div>
             ))}
 
-            {/* The one action, bottom-right and out of the concierge
-                launcher's corner. */}
+            {/* On a wide screen: the one action, bottom-right and out of the
+                concierge launcher's corner. On a phone it becomes the page's
+                action bar — the rent on the left, the action on the right,
+                both on screen the whole way down — because the rent has left
+                the chrome bar up top to make room for the jump chips. */}
             <div className="imm-hud">
+              {home.price > 0 && (
+                <div className="imm-hud-price">
+                  <strong>{`$${home.price.toLocaleString()}`}</strong>
+                  <span>{home.rental_mode === 'by_room' ? '/mo · room' : '/mo'}</span>
+                </div>
+              )}
               <button className="imm-hud-cta" onClick={toOutro}>Check availability →</button>
             </div>
 
@@ -769,11 +799,41 @@ export default function ImmersiveListing({
   )
 }
 
+/**
+ * The numerals under the home's name: beds, baths and the hop to campus. They
+ * are the fastest read on the card, so they are set large and the words under
+ * them small — the reverse of a sentence. Renders nothing when the row carries
+ * none of them.
+ */
+function OpeningStats({ stats }: { stats: Stat[] }) {
+  if (!stats.length) return null
+  return (
+    <div className="imm-opening-stats">
+      {stats.map(s => (
+        <div className="imm-stat" key={s.label}>
+          <strong>{s.value}</strong>
+          <span>{s.label}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 // ── Panels ───────────────────────────────────────────────────────────────────
 function PanelBody({ panel }: { panel: Panel }) {
+  // The one figure the card is about, set above the rows at display size.
+  // Panels that have no single hero number (prose, amenities, FAQ) carry none,
+  // and nothing is rendered in its place.
+  const headline = 'headline' in panel ? panel.headline : undefined
   return (
     <>
       <div className="imm-panel-title">{panel.title}</div>
+      {headline && (
+        <div className="imm-headline">
+          <strong className="imm-headline-value">{headline.value}</strong>
+          <span className="imm-headline-label">{headline.label}</span>
+        </div>
+      )}
       {panel.kind === 'facts' && (
         <dl className="imm-facts">
           {panel.facts.map(f => (
@@ -879,6 +939,13 @@ function StaticRead({
         {script.openingLines.map(line => (
           <div className="imm-opening-line" key={line}>{line}</div>
         ))}
+        {home.price > 0 && (
+          <div className="imm-opening-price">
+            <strong>{`$${home.price.toLocaleString()}`}</strong>
+            <span>{home.rental_mode === 'by_room' ? '/mo · per room' : '/mo'}</span>
+          </div>
+        )}
+        <OpeningStats stats={script.openingStats} />
       </header>
       {/* The descent cannot be shown without motion, but the place it arrives
           at can: the same pin, as a still map. It renders nothing when the
@@ -925,13 +992,45 @@ const CSS = `
   --imm-maroon: #4A0F22;
   --imm-cream: #FFF7F2;
   --imm-gold: #FFC627;
+
+  /* ── Type scale ──────────────────────────────────────────────────
+     One scale for the whole view, so the phone override below is a single
+     block rather than thirty font-size declarations. Two rules hold it
+     together:
+
+       • **A figure is sized, not coloured.** Rents, totals and counts are
+         cream at display size; gold is kept for the section labels and the
+         one action, so a price cannot be mistaken for a button.
+       • **The phone numbers are LARGER than the desktop ones, not smaller.**
+         This page is read one-handed, at arm's length, while moving. A 13px
+         table of facts is a table nobody reads. */
+  --imm-t-headline: 38px;  /* the one figure a card is about */
+  --imm-t-title: 12px;     /* the gold section label above it */
+  --imm-t-label: 15px;     /* what a row is */
+  --imm-t-value: 19px;     /* what it says */
+  --imm-t-body: 16.5px;    /* prose, amenities, answers */
+  --imm-t-small: 13px;     /* notes and asides */
+
   background: var(--imm-ink);
   color: var(--imm-cream);
   font-family: var(--hh-font-ui);
 }
-/* Two rows on a phone: the chips need a line of their own, or they are
-   squeezed to one chip between the price and the buttons. */
-@media (max-width: 860px) { .imm { --imm-nav: 58px; --imm-chrome: 94px; } }
+/* A phone reads bigger, and the chrome shrinks to one row to pay for it: the
+   rent moves down to the action bar under the reader's thumb, which frees the
+   whole top strip for the jump chips. The 40px of header that buys back is
+   40px of picture. */
+@media (max-width: 860px) {
+  .imm {
+    --imm-nav: 58px;
+    --imm-chrome: 58px;
+    --imm-t-headline: 44px;
+    --imm-t-title: 13px;
+    --imm-t-label: 16px;
+    --imm-t-value: 21px;
+    --imm-t-body: 17.5px;
+    --imm-t-small: 13.5px;
+  }
+}
 
 /* ── Chrome ─────────────────────────────────────────────────────────── */
 .imm-chrome {
@@ -947,16 +1046,16 @@ const CSS = `
 .imm-chrome-left  { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 0 0 auto; }
 .imm-chrome-right { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
 .imm-chrome-price {
-  font-family: var(--hh-font-display); font-size: 18px; color: #fff;
+  font-family: var(--hh-font-display); font-size: 21px; color: #fff;
   letter-spacing: -0.02em; white-space: nowrap;
 }
 .imm-chrome-count {
-  font-size: 12px; color: rgba(255,247,242,0.6); font-variant-numeric: tabular-nums;
+  font-size: 13px; color: rgba(255,247,242,0.65); font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .imm-save { position: relative; width: 44px; height: 44px; flex-shrink: 0; }
 .imm-back {
-  font-size: 13px; font-weight: 500; color: rgba(255,247,242,0.78);
+  font-size: 14px; font-weight: 500; color: rgba(255,247,242,0.78);
   white-space: nowrap;
   text-decoration: none; padding: 7px 13px; border-radius: 100px;
   background: rgba(255,247,242,0.08); border: 1px solid rgba(255,247,242,0.14);
@@ -964,7 +1063,7 @@ const CSS = `
 }
 .imm-back:hover { color: #fff; background: rgba(255,247,242,0.14); }
 .imm-toggle {
-  font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
   color: var(--imm-ink); background: var(--imm-cream); border: none;
   padding: 8px 15px; border-radius: 100px; white-space: nowrap;
 }
@@ -983,10 +1082,10 @@ const CSS = `
 .imm-jump::-webkit-scrollbar { display: none; }
 .imm-jump-chip {
   flex: 0 0 auto;
-  font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
   color: rgba(255,247,242,0.86); background: rgba(255,247,242,0.1);
   border: 1px solid rgba(255,247,242,0.16);
-  padding: 7px 13px; border-radius: 100px; white-space: nowrap;
+  padding: 8px 15px; border-radius: 100px; white-space: nowrap;
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 .imm-jump-chip:hover { background: var(--imm-gold); color: var(--imm-ink); border-color: var(--imm-gold); }
@@ -1132,22 +1231,47 @@ const CSS = `
   will-change: transform, opacity;
 }
 .imm-opening-eyebrow {
-  display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em;
+  display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: 0.1em;
   text-transform: uppercase; color: var(--imm-gold);
-  border: 1px solid rgba(255,198,39,0.4); border-radius: 100px; padding: 4px 11px;
-  background: rgba(255,198,39,0.1); margin-bottom: 10px;
+  border: 1px solid rgba(255,198,39,0.4); border-radius: 100px; padding: 5px 12px;
+  background: rgba(255,198,39,0.1); margin-bottom: 12px;
 }
 .imm-opening-name {
   font-family: var(--hh-font-display); font-weight: 400;
-  font-size: clamp(24px, 3.4vw, 36px); line-height: 1.1; letter-spacing: -0.025em;
+  font-size: clamp(30px, 3.6vw, 42px); line-height: 1.06; letter-spacing: -0.03em;
   color: #fff; margin-bottom: 8px;
 }
-.imm-opening-line { font-size: 14px; color: rgba(255,247,242,0.72); line-height: 1.6; }
+.imm-opening-line { font-size: 15.5px; color: rgba(255,247,242,0.74); line-height: 1.55; }
+/* The rent, as the biggest thing on the opening card. Cream, not gold: the
+   gold on this page is the button. */
 .imm-opening-price {
-  font-family: var(--hh-font-display); font-size: 22px; color: var(--imm-gold);
-  margin-top: 8px; letter-spacing: -0.02em;
+  display: flex; align-items: baseline; justify-content: center; gap: 4px;
+  margin-top: 12px;
 }
-.imm-opening-proof { font-size: 12.5px; color: rgba(255,247,242,0.6); margin-top: 10px; }
+.imm-opening-price strong {
+  font-family: var(--hh-font-display); font-weight: 400;
+  font-size: var(--imm-t-headline); line-height: 1; letter-spacing: -0.035em; color: #fff;
+}
+.imm-opening-price span { font-size: 15px; font-weight: 600; color: rgba(255,247,242,0.68); }
+/* Beds, baths, distance: the check a reader makes before reading a word, so
+   the numeral is large and the word under it is not. */
+.imm-opening-stats {
+  display: flex; justify-content: center; gap: 10px;
+  margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,247,242,0.14);
+}
+.imm-stat {
+  flex: 1 1 0; min-width: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+}
+.imm-stat strong {
+  font-family: var(--hh-font-display); font-weight: 400; font-size: 24px;
+  line-height: 1.1; letter-spacing: -0.02em; color: #fff;
+}
+.imm-stat span {
+  font-size: 12.5px; font-weight: 600; letter-spacing: 0.02em;
+  color: rgba(255,247,242,0.62); white-space: nowrap;
+}
+.imm-opening-proof { font-size: 13.5px; color: rgba(255,247,242,0.62); margin-top: 12px; }
 
 /* ── Beats ──────────────────────────────────────────────────────────── */
 .imm-beat { position: absolute; inset: 0; pointer-events: none; }
@@ -1164,7 +1288,7 @@ const CSS = `
 
 .imm-panel {
   position: absolute; top: 50%; translate: 0 -50%;
-  width: min(360px, calc(100vw - 44px));
+  width: min(420px, calc(100vw - 44px));
   max-height: 74vh; overflow-y: auto; overscroll-behavior: contain;
   /* Opaque enough to read against a bright photo: these cards sit over the
      listing's own pictures, and a lighter glass left the text fighting a
@@ -1172,72 +1296,112 @@ const CSS = `
   background: rgba(26,8,13,0.9);
   border: 1px solid rgba(255,247,242,0.16);
   backdrop-filter: blur(18px);
-  border-radius: 18px; padding: 22px 22px 24px;
+  border-radius: 20px; padding: 20px 22px 22px;
   box-shadow: 0 30px 90px rgba(0,0,0,0.5);
 }
 .imm-panel-right { right: 4vw; }
 .imm-panel-left  { left: 4vw; }
 .imm-panel-title {
-  font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--imm-gold); margin-bottom: 14px;
+  font-size: var(--imm-t-title); font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--imm-gold); margin-bottom: 12px;
 }
+/* The headline: the figure the card is about, legible at a glance, with what
+   it means in small type beside it. */
+.imm-headline {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px;
+  margin-bottom: 16px;
+}
+.imm-headline-value {
+  font-family: var(--hh-font-display); font-weight: 400;
+  font-size: var(--imm-t-headline); line-height: 1; letter-spacing: -0.035em; color: #fff;
+}
+.imm-headline-label { font-size: 14px; font-weight: 600; color: rgba(255,247,242,0.66); }
 .imm-facts { display: flex; flex-direction: column; gap: 1px; }
 .imm-fact {
   display: flex; align-items: baseline; justify-content: space-between; gap: 14px;
-  padding: 9px 0; border-bottom: 1px solid rgba(255,247,242,0.1);
+  padding: 11px 0; border-bottom: 1px solid rgba(255,247,242,0.1);
 }
 .imm-fact:last-child { border-bottom: none; }
-.imm-fact dt { font-size: 13px; color: rgba(255,247,242,0.62); }
-.imm-fact dd { font-size: 14px; font-weight: 600; color: #fff; text-align: right; }
+.imm-fact dt { font-size: var(--imm-t-label); color: rgba(255,247,242,0.66); }
+.imm-fact dd {
+  font-size: var(--imm-t-value); font-weight: 600; color: #fff; text-align: right;
+  letter-spacing: -0.015em;
+}
 .imm-fact dd.good { color: #6EE7A8; }
-.imm-prose { font-size: 14px; line-height: 1.75; color: rgba(255,247,242,0.9); white-space: pre-wrap; }
-.imm-list { list-style: none; display: flex; flex-direction: column; gap: 10px; }
-.imm-list li { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.6; color: rgba(255,247,242,0.86); }
-.imm-list-icon { flex-shrink: 0; width: 18px; text-align: center; }
+.imm-prose { font-size: var(--imm-t-body); line-height: 1.6; color: rgba(255,247,242,0.92); white-space: pre-wrap; }
+.imm-list { list-style: none; display: flex; flex-direction: column; gap: 12px; }
+.imm-list li {
+  display: flex; gap: 11px; align-items: flex-start;
+  font-size: var(--imm-t-body); line-height: 1.4; color: rgba(255,247,242,0.9);
+}
+.imm-list-icon { flex-shrink: 0; width: 20px; text-align: center; font-size: 17px; }
 .imm-rooms { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+/* Two lines per room on purpose: at this size the name and its state no longer
+   fit on one line beside the price, and "Open" belongs under the name it
+   describes rather than squeezed against the figure. */
 .imm-rooms li {
-  display: grid; grid-template-columns: 8px 1fr auto auto; align-items: center; gap: 9px;
-  padding: 10px 0; border-bottom: 1px solid rgba(255,247,242,0.1);
+  display: grid; grid-template-columns: 8px 1fr auto;
+  grid-template-areas: 'dot name price' 'dot state price';
+  align-items: center; gap: 0 10px;
+  padding: 11px 0; border-bottom: 1px solid rgba(255,247,242,0.1);
 }
 .imm-rooms li:last-child { border-bottom: none; }
-.imm-room-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,247,242,0.3); }
+.imm-room-dot { grid-area: dot; width: 8px; height: 8px; border-radius: 50%; background: rgba(255,247,242,0.3); }
 .imm-room-dot.open { background: #6EE7A8; }
-.imm-room-name { font-size: 13.5px; color: rgba(255,247,242,0.9); }
-.imm-room-price { font-size: 13.5px; font-weight: 600; color: #fff; }
-.imm-room-state { font-size: 11px; color: rgba(255,247,242,0.55); min-width: 42px; text-align: right; }
+.imm-room-name { grid-area: name; font-size: var(--imm-t-label); font-weight: 600; color: #fff; }
+.imm-room-price {
+  grid-area: price; font-size: var(--imm-t-value); font-weight: 600; color: #fff;
+  letter-spacing: -0.015em;
+}
+.imm-room-state { grid-area: state; font-size: 12.5px; color: rgba(255,247,242,0.58); }
 .imm-total {
   display: flex; align-items: baseline; justify-content: space-between; gap: 14px;
-  margin-top: 12px; padding-top: 12px; border-top: 1.5px solid rgba(255,198,39,0.5);
-  font-size: 14px; color: rgba(255,247,242,0.82);
+  margin-top: 14px; padding-top: 14px; border-top: 1.5px solid rgba(255,198,39,0.5);
+  font-size: var(--imm-t-label); color: rgba(255,247,242,0.82);
 }
-.imm-total strong { font-family: var(--hh-font-display); font-size: 22px; color: var(--imm-gold); font-weight: 400; }
-.imm-note { font-size: 11.5px; line-height: 1.6; color: rgba(255,247,242,0.55); margin-top: 12px; }
-.imm-faq-more { display: inline-block; color: var(--imm-gold); text-decoration: none; font-weight: 600; font-size: 12.5px; }
+.imm-total strong {
+  font-family: var(--hh-font-display); font-size: 28px; color: #fff; font-weight: 400;
+  letter-spacing: -0.03em;
+}
+.imm-note { font-size: var(--imm-t-small); line-height: 1.55; color: rgba(255,247,242,0.58); margin-top: 14px; }
+.imm-faq-more { display: inline-block; color: var(--imm-gold); text-decoration: none; font-weight: 600; font-size: 14px; }
 .imm-nearby { list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .imm-nearby li {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 0; border-bottom: 1px solid rgba(255,247,242,0.1); font-size: 13.5px;
-  color: rgba(255,247,242,0.86);
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 11px 0; border-bottom: 1px solid rgba(255,247,242,0.1);
+  font-size: var(--imm-t-label); color: rgba(255,247,242,0.88);
 }
 .imm-nearby li:last-child { border-bottom: none; }
-.imm-nearby strong { color: var(--imm-gold); font-weight: 600; font-size: 12.5px; }
-.imm-faq { list-style: none; display: flex; flex-direction: column; gap: 14px; }
-.imm-faq-q { font-size: 13.5px; font-weight: 600; color: #fff; margin-bottom: 5px; }
-.imm-faq-a { font-size: 13px; line-height: 1.65; color: rgba(255,247,242,0.74); white-space: pre-wrap; }
+.imm-nearby strong {
+  color: #fff; font-weight: 600; font-size: var(--imm-t-value);
+  letter-spacing: -0.015em; white-space: nowrap;
+}
+.imm-faq { list-style: none; display: flex; flex-direction: column; gap: 16px; }
+.imm-faq-q { font-size: var(--imm-t-label); font-weight: 600; color: #fff; margin-bottom: 5px; line-height: 1.35; }
+.imm-faq-a { font-size: var(--imm-t-body); line-height: 1.5; color: rgba(255,247,242,0.76); white-space: pre-wrap; }
 
 /* ── HUD ────────────────────────────────────────────────────────────── */
 .imm-hud {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 20;
-  display: flex; align-items: center; justify-content: flex-end;
+  display: flex; align-items: center; justify-content: flex-end; gap: 14px;
   padding: 16px 20px 20px;
   background: linear-gradient(to top, rgba(20,5,7,0.78), rgba(20,5,7,0));
   pointer-events: none;
 }
+/* On a wide screen the rent is already up in the chrome bar, so the action
+   stands alone down here. The phone block below turns this row into the
+   page's action bar and brings the rent down with it. */
+.imm-hud-price { display: none; align-items: baseline; gap: 3px; }
+.imm-hud-price strong {
+  font-family: var(--hh-font-display); font-weight: 400; font-size: 27px;
+  line-height: 1; letter-spacing: -0.03em; color: #fff;
+}
+.imm-hud-price span { font-size: 13px; font-weight: 600; color: rgba(255,247,242,0.66); }
 .imm-hud-cta {
   pointer-events: auto;
-  font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+  font-family: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
   color: var(--imm-ink); background: var(--imm-gold); border: none;
-  padding: 12px 20px; border-radius: 100px; white-space: nowrap;
+  padding: 13px 22px; border-radius: 100px; white-space: nowrap;
   box-shadow: 0 6px 24px rgba(255,198,39,0.34);
 }
 .imm-hud-cta:hover { filter: brightness(1.06); }
@@ -1266,10 +1430,10 @@ const CSS = `
 .imm-gallery-inner { max-width: 1120px; margin: 0 auto; }
 .imm-gallery-head { margin-bottom: 22px; }
 .imm-gallery-title {
-  font-family: var(--hh-font-display); font-weight: 400; font-size: clamp(22px, 3vw, 31px);
-  line-height: 1.12; letter-spacing: -0.02em; color: var(--imm-cream); margin: 0 0 7px;
+  font-family: var(--hh-font-display); font-weight: 400; font-size: clamp(26px, 3vw, 34px);
+  line-height: 1.1; letter-spacing: -0.025em; color: var(--imm-cream); margin: 0 0 7px;
 }
-.imm-gallery-sub { font-size: 13.5px; color: rgba(255,247,242,0.62); margin: 0; }
+.imm-gallery-sub { font-size: 15.5px; color: rgba(255,247,242,0.66); margin: 0; }
 .imm-gallery-grid {
   display: grid; gap: 12px;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
@@ -1328,7 +1492,8 @@ const CSS = `
 
 /* ── Reduced motion ─────────────────────────────────────────────────── */
 .imm-static { max-width: 900px; margin: 0 auto; padding: 8px 20px 60px; }
-.imm-static-head { padding: 24px 0 24px; text-align: center; }
+.imm-static-head { padding: 24px 0 28px; text-align: center; }
+.imm-static-head .imm-opening-stats { max-width: 360px; margin-inline: auto; }
 .imm-static-map { margin-bottom: 36px; }
 .imm-static-beat { display: flex; flex-direction: column; gap: 16px; margin-bottom: 40px; }
 .imm-static-beat img { width: 100%; border-radius: 18px; display: block; background: #1C0A0F; }
@@ -1339,39 +1504,79 @@ const CSS = `
 
 /* ── Phone ──────────────────────────────────────────────────────────── */
 @media (max-width: 860px) {
-  /* On a phone the bar has room for the price, the heart and the way out —
-     nothing else fits without wrapping into two lines. */
-  .imm-chrome {
-    padding: 8px 14px; gap: 8px;
-    flex-wrap: wrap; align-content: center;
-  }
-  .imm-chrome-left { gap: 10px; order: 1; flex: 1 1 auto; }
-  .imm-chrome-right { order: 2; }
-  .imm-jump { order: 3; flex: 1 0 100%; justify-content: flex-start; }
-  .imm-back, .imm-chrome-count { display: none; }
-  .imm-jump-chip { font-size: 12px; padding: 6px 11px; }
-  .imm-chrome-price { font-size: 16px; }
-  .imm-toggle { font-size: 12px; padding: 7px 12px; }
-  .imm-save { width: 38px; height: 38px; }
+  /* One row of chrome, and the rent is not in it: the chips take the width,
+     the heart and the way out hold the right edge, and the rent moves down to
+     the action bar under the reader's thumb. */
+  .imm-chrome { padding: 0 12px; gap: 8px; flex-wrap: nowrap; }
+  .imm-chrome-left { display: none; }
+  .imm-chrome-right { order: 2; gap: 8px; }
+  .imm-jump { order: 1; flex: 1 1 auto; justify-content: flex-start; }
+  .imm-toggle { font-size: 13px; padding: 9px 14px; }
+  .imm-save { width: 40px; height: 40px; }
 
-  .imm-photo { width: calc(100vw - 28px); height: 50vh; top: 40%; }
-  /* The facts become a sheet under the photo. It clears both the action
-     button and the concierge launcher, which own the bottom-right corner. */
-  .imm-panel {
-    top: auto; bottom: 148px; translate: none;
-    left: 14px; right: 14px; width: auto; max-height: 30vh;
+  /* The photo IS the screen. A 62vw card floating in the middle of a 390px
+     phone left the picture small and the facts beside it smaller still;
+     full-bleed, the picture is the whole stage and the facts get a sheet of
+     their own. The element is oversized by exactly the travel the flight uses
+     on a narrow screen — 12px sideways, 46px up and down, no rotation (see the
+     frame loop) — so an edge never comes into frame, and square-cornered so
+     the corners cannot either. */
+  .imm-photo {
+    top: 50%; left: 50%;
+    width: calc(100% + 30px); height: calc(100% + 100px);
+    border-radius: 0; box-shadow: none;
   }
-  .imm-panel-right, .imm-panel-left { left: 16px; right: 16px; }
+  /* The facts sheet sits at the TOP on a phone. The bottom of the screen is
+     spoken for — the action bar, and the concierge launcher above it — and a
+     sheet wedged between them had room for about four lines of small type. Up
+     here it gets half the screen, which is what pays for type this size. */
+  .imm-panel {
+    top: 8px; bottom: auto; translate: none;
+    left: 12px; right: 12px; width: auto;
+    max-height: min(48vh, 420px);
+    padding: 18px 18px 20px;
+  }
+  .imm-panel-right, .imm-panel-left { left: 12px; right: 12px; }
   .imm-rail { display: none; }
-  /* Above the concierge launcher, which owns the bottom-right of every page.
-     On a 390px screen there is no horizontal room to dodge it, only vertical. */
-  .imm-opening { bottom: 178px; padding: 13px 15px 14px; }
+  /* Clear of the action bar and of the concierge launcher above it. On a
+     390px screen there is no horizontal room to dodge the launcher, only
+     vertical. */
+  .imm-opening { bottom: 172px; padding: 16px 16px 18px; }
   .imm-opening-proof { display: none; }
   .imm-hint { display: none; }
   .imm-gallery { padding: 36px 16px 42px; }
   .imm-gallery-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
   .imm-gallery-mark { opacity: 1; }
   .imm-outro-inner { grid-template-columns: 1fr; }
-  .imm-hud-cta { padding: 11px 16px; font-size: 13px; }
+
+  /* The action bar: the rent and the one action, always on screen, both sized
+     for a thumb rather than a cursor. */
+  .imm-hud {
+    justify-content: space-between; gap: 12px;
+    padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(to top, rgba(20,5,7,0.96) 58%, rgba(20,5,7,0));
+  }
+  .imm-hud-price { display: flex; }
+  .imm-hud-cta { flex: 0 1 auto; padding: 15px 20px; font-size: 16px; }
+}
+
+/* A phone on its side. There is no 172px at the bottom to give away when the
+   whole screen is 390px tall, so the opening card tucks in just above the
+   action bar and lets the concierge launcher overlap it — a card pushed off
+   the top of the screen is the worse failure. */
+@media (max-width: 860px) and (max-height: 560px) {
+  .imm-opening { bottom: 86px; padding: 12px 14px 13px; }
+  .imm-opening-stats { margin-top: 10px; padding-top: 10px; }
+  .imm-opening-name { font-size: 26px; }
+  .imm-panel { max-height: 62vh; }
+}
+
+/* Narrow phones: the rent and a full "Check availability →" stop fitting on
+   one line, and the button is the thing that must not shrink. */
+@media (max-width: 380px) {
+  .imm-hud-price strong { font-size: 23px; }
+  .imm-hud-cta { padding: 14px 16px; font-size: 15px; }
+  .imm-stat strong { font-size: 21px; }
+  .imm-stat span { font-size: 11.5px; }
 }
 `
