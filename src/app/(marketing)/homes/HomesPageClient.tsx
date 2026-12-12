@@ -12,11 +12,21 @@ import BrowseMap from '@/components/listing/BrowseMap'
 import { schoolYearLabel } from '@/lib/schoolYear'
 
 // ─── FILTER STATE ────────────────────────────────────────────────────────────
+type ListingKind = keyof typeof TYPE_CONFIG
+
 type Filters = {
   maxPrice: number
   minBeds: number
   maxDistance: number   // miles from ASU
   search: string
+  /**
+   * Listing type, or 'all'. The page already *groups* results by type; this
+   * is what lets something link straight to one of those groups — the home
+   * page's "Subleases" tile arrives as `?type=sublease`. Without it the only
+   * way in was `?q=sublease`, and `search` matches name and address only, so
+   * that link could never match anything.
+   */
+  type: ListingKind | 'all'
 }
 
 const DEFAULT_FILTERS: Filters = {
@@ -24,6 +34,7 @@ const DEFAULT_FILTERS: Filters = {
   minBeds: 1,
   maxDistance: 5,
   search: '',
+  type: 'all',
 }
 
 function useInitialFilters(): Filters {
@@ -34,7 +45,14 @@ function useInitialFilters(): Filters {
     // Distance is linkable too, so "walk to campus" style links can be shared.
     maxDistance: sp.get('distance_max') ? Number(sp.get('distance_max')) : DEFAULT_FILTERS.maxDistance,
     search: sp.get('q') || DEFAULT_FILTERS.search,
+    // Validated against TYPE_CONFIG rather than cast: ?type=anything would
+    // otherwise filter every listing out and look like an empty database.
+    type: isListingKind(sp.get('type')) ? sp.get('type') as ListingKind : DEFAULT_FILTERS.type,
   }
+}
+
+function isListingKind(v: string | null): v is ListingKind {
+  return !!v && Object.prototype.hasOwnProperty.call(TYPE_CONFIG, v)
 }
 
 // ─── LISTING TYPE CONFIG ─────────────────────────────────────────────────────
@@ -162,7 +180,8 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
   const activeFilterCount =
     (filters.maxPrice < 2000 ? 1 : 0) +
     (filters.minBeds > 1 ? 1 : 0) +
-    (filters.maxDistance < 5 ? 1 : 0)
+    (filters.maxDistance < 5 ? 1 : 0) +
+    (filters.type !== 'all' ? 1 : 0)
   const [mapVisible, setMapVisible] = useState(true)
   const [filtersOpen, setFiltersOpen] = useState(false)
   // Phones open with the list, not the map: the map costs 300px of the first
@@ -191,6 +210,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
         if (h.price > filters.maxPrice) return false
         if (h.beds < filters.minBeds) return false
         if (h.asu_distance > filters.maxDistance) return false
+        if (filters.type !== 'all' && h.listing_type !== filters.type) return false
         if (filters.search) {
           const q = filters.search.toLowerCase()
           if (!h.name.toLowerCase().includes(q) && !h.address.toLowerCase().includes(q)) return false
@@ -532,6 +552,24 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
               </select>
             </div>
 
+            {/* Listing type */}
+            <div className={`filter-pill ${filters.type !== 'all' ? 'active' : ''}`}>
+              <label>Type</label>
+              <select
+                value={filters.type}
+                onChange={e => {
+                  const v = e.target.value as Filters['type']
+                  setFilters(f => ({ ...f, type: v }))
+                  ph?.capture('homes_filter_changed', { filter: 'listing_type', value: v })
+                }}
+              >
+                <option value="all">All</option>
+                <option value="standard_rental">For rent</option>
+                <option value="sublease">Sublease</option>
+                <option value="lease_transfer">Lease transfer</option>
+              </select>
+            </div>
+
             {/* Distance */}
             <div className={`filter-pill ${filters.maxDistance < 5 ? 'active' : ''}`}>
               <label>To ASU</label>
@@ -548,7 +586,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
 
             {/* Available only */}
             <button
-              className={`filter-pill ${filters.maxPrice < 2000 || filters.minBeds > 1 || filters.maxDistance < 5 ? 'active' : ''}`}
+              className={`filter-pill ${activeFilterCount > 0 ? 'active' : ''}`}
               onClick={() => { setFilters(DEFAULT_FILTERS); ph?.capture('homes_filter_reset') }}
               style={{ cursor: 'pointer', border: '1.5px solid var(--hh-border-faint)' }}
             >

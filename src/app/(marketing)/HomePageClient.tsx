@@ -3,7 +3,7 @@
 import '@/styles/brand-tokens.css'
 import { Suspense, useState, useEffect } from 'react'
 import Link from 'next/link'
-import { useSearchParams } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { getProperties, type Property } from '@/lib/properties'
 import { PLANS, formatMonthly } from '@/lib/landlordPlans'
 import { FREE_PROPERTY_LIMIT } from '@/lib/landlordAccess'
@@ -131,21 +131,159 @@ function ListingCard({ h }: { h: Property }) {
 
 // ─── HERO CONTENT ────────────────────────────────────────────────────────────
 // The hero holds exactly three things the eye can land on: the headline, the
-// one honey CTA, and the photo. The promises that used to be a four-item tick
-// list are compressed into the CTA's note — a single quiet line, not a block
-// of text competing with the home. If a claim needs a row of its own it goes
-// in TrustSection, not here.
+// search box, and the photo — stacked down the centre, which is the gesture a
+// renter already knows from Redfin, Zillow and Apartments.com. The promises
+// that used to be a four-item tick list are compressed into one quiet line
+// under the box. If a claim needs a row of its own it goes in TrustSection,
+// not here.
 
 // Shortcuts, not calls to action — and they sit *under* the photo, so the
 // first screen stays at three things. If one of these ever earns a fill, the
 // hero no longer has a single CTA.
 const LEAD_SHORTCUTS = [
-  { href: '/homes?price_max=700', label: 'Under $700' },
-  { href: '/homes?q=furnished',   label: 'Furnished'  },
-  { href: '/homes?q=sublease',    label: 'Subleases'  },
-  { href: '/homes?q=female',      label: 'Female-only' },
-  { href: '/roommates',           label: 'Find roommates' },
+  { href: '/homes?distance_max=0.5&price_max=800', label: 'Walk to campus under $800' },
+  { href: '/homes?beds=2&price_max=1000',          label: '2 beds under $1,000'       },
+  { href: '/homes?type=lease_transfer',            label: 'Lease transfers'           },
+  { href: '/roommates',                            label: 'Find roommates'            },
 ]
+
+// ─── HERO SEARCH ─────────────────────────────────────────────────
+// The familiar rental-site gesture: one box across the middle of the photo —
+// say where and what you can pay, press Search. It pushes to /homes with the
+// filters already in the URL. `q`, `beds` and `price_max` are exactly the
+// params `useInitialFilters` in HomesPageClient reads on mount, so the browse
+// page opens already narrowed; keep those three names in step with it.
+//
+// This button is the page's ONE honey element. The hero used to spend it on
+// "Browse N verified homes" — a filled Search *and* a filled Browse are two
+// answers to "what do I click", so browsing everything became the quiet link
+// underneath.
+
+/** `beds` on the browse page is a *minimum*, so these read as "N+". */
+const BED_OPTIONS = [
+  { value: '',  label: 'Any beds' },
+  { value: '1', label: '1+ bed'   },
+  { value: '2', label: '2+ beds'  },
+  { value: '3', label: '3+ beds'  },
+  { value: '4', label: '4+ beds'  },
+]
+
+/** Ceilings, inside the browse page's own price domain (its slider caps at 2000). */
+const PRICE_OPTIONS = [
+  { value: '',     label: 'Any price'    },
+  { value: '600',  label: 'Up to $600'   },
+  { value: '800',  label: 'Up to $800'   },
+  { value: '1000', label: 'Up to $1,000' },
+  { value: '1200', label: 'Up to $1,200' },
+  { value: '1500', label: 'Up to $1,500' },
+  { value: '2000', label: 'Up to $2,000' },
+]
+
+function HeroSearch({ homeCount, loading }: { homeCount: number; loading: boolean }) {
+  const router = useRouter()
+  const [q, setQ]               = useState('')
+  const [beds, setBeds]         = useState('')
+  const [maxPrice, setMaxPrice] = useState('')
+
+  const target = () => {
+    const params = new URLSearchParams()
+    const term = q.trim()
+    if (term) params.set('q', term)
+    if (beds) params.set('beds', beds)
+    if (maxPrice) params.set('price_max', maxPrice)
+    const qs = params.toString()
+    return qs ? `/homes?${qs}` : '/homes'
+  }
+
+  return (
+    <form
+      className="hs-form"
+      role="search"
+      aria-label="Search homes near ASU"
+      onSubmit={e => { e.preventDefault(); router.push(target()) }}
+    >
+      <div className="hs-bar">
+        <div className="hs-field hs-field--q">
+          <svg className="hs-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+            <circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+            <path d="M12.8 12.8 L17 17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+          <input
+            id="hs-q"
+            className="hs-input"
+            type="search"
+            value={q}
+            onChange={e => setQ(e.target.value)}
+            placeholder="Neighborhood, street, or ZIP near ASU"
+            aria-label="Where do you want to live?"
+            enterKeyHint="search"
+            autoComplete="off"
+          />
+        </div>
+
+        <div className="hs-field hs-field--sel">
+          <label className="hs-sr" htmlFor="hs-beds">Bedrooms</label>
+          <select id="hs-beds" className="hs-select" value={beds} onChange={e => setBeds(e.target.value)}>
+            {BED_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          <span className="hs-caret" aria-hidden="true">▾</span>
+        </div>
+
+        <div className="hs-field hs-field--sel">
+          <label className="hs-sr" htmlFor="hs-price">Max rent</label>
+          <select id="hs-price" className="hs-select" value={maxPrice} onChange={e => setMaxPrice(e.target.value)}>
+            {PRICE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          <span className="hs-caret" aria-hidden="true">▾</span>
+        </div>
+
+        <button type="submit" className="hs-submit">
+          <span>Search</span>
+          <span className="lead-cta-arrow" aria-hidden="true">→</span>
+        </button>
+      </div>
+
+      <div className="hs-foot">
+        <Link href="/homes" className="hs-browse">
+          {loading || homeCount === 0 ? 'Browse every home' : `Browse all ${homeCount} homes`}
+          <span className="lead-cta-arrow" aria-hidden="true">→</span>
+        </Link>
+        <span className="hs-note">ID-verified hosts · no broker fees · free for students</span>
+      </div>
+    </form>
+  )
+}
+
+// ─── BROWSE BY ────────────────────────────────────────────────────
+// The other half of the search gesture: a renter who does not want to type
+// picks the shape of the place instead. Every tile is a real /homes query, so
+// nothing behind them is a dead end — and none of them is filled, which keeps
+// Search the only honey thing above the fold.
+const BROWSE_TILES = [
+  { href: '/homes?distance_max=0.5', icon: '🚶', label: 'Walk to campus', note: 'Under half a mile' },
+  { href: '/homes?price_max=700',    icon: '💸', label: 'Under $700',     note: 'Budget rooms'       },
+  { href: '/homes?beds=1',           icon: '🛏',  label: '1+ bedroom',     note: 'Studios & singles'  },
+  { href: '/homes?beds=2',           icon: '👫', label: '2+ bedrooms',    note: 'Split the rent'     },
+  { href: '/homes?beds=3',           icon: '🏡', label: '3+ bedrooms',    note: 'Houses for groups'  },
+  { href: '/homes?type=sublease',    icon: '📄', label: 'Subleases',      note: 'Semester takeovers' },
+]
+
+function BrowseByBand() {
+  return (
+    <section className="bb-band" aria-labelledby="bb-title">
+      <h2 className="bb-title" id="bb-title">Or start from what matters most</h2>
+      <div className="bb-grid">
+        {BROWSE_TILES.map(t => (
+          <Link key={t.href} href={t.href} className="bb-tile">
+            <span className="bb-icon" aria-hidden="true">{t.icon}</span>
+            <span className="bb-label">{t.label}</span>
+            <span className="bb-note">{t.note}</span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  )
+}
 
 // ─── HERO FEATURE ────────────────────────────────────────────────────────────
 // 80% of this page's traffic is a student looking for a room, so the hero
@@ -656,7 +794,6 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
         .lead-h1 em { font-style: italic; color: var(--hh-primary); }
 
         /* ── THE one call to action ── */
-        .lead-cta-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
         .lead-cta { display: inline-flex; align-items: center; gap: 10px; background: var(--hh-accent); color: var(--hh-ink-900);
           font-family: var(--hh-font-ui); font-size: 16px; font-weight: 700; letter-spacing: -0.01em;
           padding: 16px 28px; border-radius: 100px; border: none; text-decoration: none; white-space: nowrap;
@@ -666,7 +803,6 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
         .lead-cta:focus-visible { outline: none; box-shadow: var(--hh-ring-accent), var(--hh-shadow-cta); }
         .lead-cta-arrow { display: inline-block; transition: transform 0.16s; }
         .lead-cta:hover .lead-cta-arrow { transform: translateX(3px); }
-        .lead-cta-note { font-size: 13px; color: var(--hh-text-muted); }
 
         /* Secondary action — outline teal, never honey. */
         .lead-cta--ghost { background: transparent; color: var(--hh-primary); border: 1.5px solid var(--hh-border);
@@ -708,12 +844,22 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
         .hh-shot-scrim { position: absolute; inset: 0;
           background:
             linear-gradient(to top, rgba(28,8,16,0.88) 0%, rgba(28,8,16,0.44) 42%, rgba(28,8,16,0.30) 68%, rgba(28,8,16,0.52) 100%),
-            linear-gradient(to right, rgba(28,8,16,0.42) 0%, rgba(28,8,16,0.10) 60%, rgba(28,8,16,0) 100%); }
+            /* A pool under the middle of the band, where the headline and the
+               search box now sit. The left-to-right wash this replaced was
+               there for copy pinned to the left edge — centred text over it
+               read bright on one side and dim on the other. */
+            radial-gradient(ellipse 78% 62% at 50% 46%, rgba(28,8,16,0.52) 0%, rgba(28,8,16,0.16) 68%, rgba(28,8,16,0) 100%); }
 
         /* The 1200px column, re-established inside a full-bleed section. */
         .hh-shot-inner { position: relative; z-index: 2; width: 100%; max-width: 1200px; margin: 0 auto;
           padding: 92px 24px 26px; display: flex; flex-direction: column; justify-content: flex-end; gap: 34px; }
-        .hh-shot-head { max-width: 680px; }
+        /* The pitch and the search box are CENTRED, and the flex:1 below is
+           what centres them against the photograph rather than against their
+           own text: the head claims the band's free height, the featured
+           listing bar keeps the foot, and nothing needs an auto margin that
+           would fight the column's gap. */
+        .hh-shot-head { flex: 1; width: 100%; max-width: 840px; margin: 0 auto;
+          display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 
         /* Glass pills, top of the photo */
         .hh-shot-chips { position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
@@ -743,7 +889,86 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
            must not break is the other direction — gold text never goes on a
            LIGHT band, where it is 1.6:1. */
         .lead-h1--onshot em { color: var(--hh-accent); }
-        .lead-cta-note--onshot { color: rgba(255,255,255,0.86); }
+
+        /* ── HERO SEARCH ──────────────────────────────────────────
+           One white pill on the photograph: where, how many beds, how much,
+           Search. The pill is white and the button is the honey — that pairing
+           is the whole rule here, because gold is 1.6:1 on white and could
+           never be the field's own text.
+
+           Deliberately NOT a native GET form to /homes: a full document load
+           would throw away the prerendered browse page. The submit handler
+           pushes the same URL through the router instead, which is why the
+           param names have to match HomesPageClient's. */
+        .hs-form { width: 100%; max-width: 780px; margin: 0 auto; }
+        /* Visible labels would double the pill's height; the selects still
+           need names, so they get them off-screen. */
+        .hs-sr { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden;
+          clip-path: inset(50%); white-space: nowrap; border: 0; }
+        .hs-bar { display: flex; align-items: stretch; background: #fff; border-radius: 100px; padding: 6px;
+          text-align: left; box-shadow: 0 20px 48px -18px rgba(28,8,16,0.6), 0 2px 6px rgba(28,8,16,0.16);
+          transition: box-shadow 0.16s; }
+        .hs-bar:focus-within { box-shadow: var(--hh-ring-accent), 0 20px 48px -18px rgba(28,8,16,0.6); }
+        .hs-field { position: relative; display: flex; align-items: center; min-width: 0; }
+        .hs-field--q { flex: 1 1 auto; gap: 10px; padding-left: 18px; }
+        .hs-field--sel { flex: 0 0 auto; border-left: 1px solid var(--hh-border-faint); }
+        .hs-icon { width: 18px; height: 18px; flex-shrink: 0; color: var(--hh-text-muted); }
+        .hs-input { flex: 1; min-width: 0; border: none; outline: none; background: transparent;
+          font-family: var(--hh-font-ui); font-size: 15.5px; color: var(--hh-text); padding: 15px 8px 15px 0; }
+        .hs-input::placeholder { color: var(--hh-text-placeholder); }
+        /* Safari draws its own clear button inside the pill; ours is a pill, not a field. */
+        .hs-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+        .hs-select { appearance: none; -webkit-appearance: none; border: none; outline: none; background: transparent;
+          font-family: var(--hh-font-ui); font-size: 14px; font-weight: 600; color: var(--hh-text-2);
+          padding: 15px 28px 15px 16px; cursor: pointer; }
+        .hs-caret { position: absolute; right: 12px; font-size: 10px; color: var(--hh-text-muted); pointer-events: none; }
+        .hs-submit { flex-shrink: 0; margin-left: 6px; display: inline-flex; align-items: center; gap: 8px;
+          background: var(--hh-accent); color: var(--hh-ink-900); border: none; border-radius: 100px; cursor: pointer;
+          font-family: var(--hh-font-ui); font-size: 15px; font-weight: 700; letter-spacing: -0.01em; padding: 0 30px;
+          box-shadow: var(--hh-shadow-cta); transition: background 0.16s, transform 0.16s, color 0.16s; }
+        .hs-submit:hover { background: var(--hh-accent-strong); color: #fff; transform: translateY(-1px); }
+        .hs-submit:active { transform: translateY(0); }
+        .hs-submit:focus-visible { outline: none; box-shadow: var(--hh-ring-accent); }
+        .hs-submit:hover .lead-cta-arrow { transform: translateX(3px); }
+
+        /* Under the pill: the escape hatch for "just show me everything", and
+           the promises. Both quiet — the pill is the action. */
+        .hs-foot { display: flex; flex-direction: column; align-items: center; gap: 9px; margin-top: 18px; }
+        .hs-browse { display: inline-flex; align-items: center; gap: 7px; color: #fff; font-size: 14px; font-weight: 600;
+          text-decoration: none; padding-bottom: 2px; border-bottom: 1px solid rgba(255,255,255,0.4);
+          transition: border-color 0.15s; }
+        .hs-browse:hover { border-bottom-color: #fff; }
+        .hs-browse:hover .lead-cta-arrow { transform: translateX(3px); }
+        .hs-browse:focus-visible { outline: none; box-shadow: var(--hh-ring-accent); border-radius: 6px; }
+        .hs-note { font-size: 13px; color: rgba(255,255,255,0.84); }
+
+        /* ── BROWSE BY ────────────────────────────────────────────
+           White tiles on cream, outlined on hover — never filled. They are a
+           second way into the same search, so if one ever takes a gold fill
+           the page has two competing primary actions again. */
+        .bb-band { margin-top: 32px; }
+        .bb-title { font-family: var(--hh-font-display); font-size: clamp(19px, 2.1vw, 25px); font-weight: 350;
+          letter-spacing: -0.02em; color: var(--hh-text); text-align: center; margin-bottom: 18px; }
+        .bb-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+        .bb-tile { display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center;
+          text-decoration: none; background: #fff; border: 1px solid var(--hh-border-faint); border-radius: 14px;
+          padding: 18px 12px 16px; box-shadow: var(--hh-shadow-sm);
+          transition: transform 0.16s, border-color 0.16s, box-shadow 0.16s; }
+        .bb-tile:hover { transform: translateY(-2px); border-color: var(--hh-primary); box-shadow: var(--hh-shadow-md); }
+        .bb-tile:focus-visible { outline: none; box-shadow: var(--hh-ring-accent); border-color: var(--hh-accent); }
+        .bb-icon { font-size: 20px; line-height: 1; margin-bottom: 5px; }
+        .bb-label { font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; color: var(--hh-text); }
+        .bb-tile:hover .bb-label { color: var(--hh-primary); }
+        .bb-note { font-size: 11.5px; color: var(--hh-text-muted); }
+
+        /* ── LISTINGS HEADER ──────────────────────────────────────
+           The grid used to start with no heading at all, so a row of cards
+           under a search box read as "some homes" rather than as results with
+           an order to them. The subtitle states the order out loud. */
+        .grid-head { text-align: center; margin: 4px 0 24px; }
+        .grid-title { font-family: var(--hh-font-display); font-size: clamp(24px, 3vw, 34px); font-weight: 350;
+          line-height: 1.1; letter-spacing: -0.03em; color: var(--hh-text); }
+        .grid-sub { font-size: 13.5px; color: var(--hh-text-muted); margin-top: 8px; }
 
         /* ── The featured listing, along the foot ─────────────────────────
            White glass, never gold: the honey CTA above it has to stay the
@@ -914,6 +1139,20 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           .hh-shot { min-height: min(72vh, 600px); }
           .hh-shot-inner { gap: 26px; padding-top: 84px; }
           .hh-live-figures { gap: 26px; }
+          .bb-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        }
+
+        /* The pill breaks before the fields get too narrow to read: the query
+           takes its own row, the two selects share the next one, and Search
+           becomes a full-width target. */
+        @media (max-width: 780px) {
+          .hs-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; border-radius: 22px; padding: 6px 14px 14px; }
+          .hs-field--q { grid-column: 1 / -1; padding-left: 2px; border-bottom: 1px solid var(--hh-border-faint); }
+          .hs-field--sel { border-left: none; }
+          .hs-field--sel + .hs-field--sel { border-left: 1px solid var(--hh-border-faint); }
+          .hs-select { width: 100%; padding-left: 12px; }
+          .hs-field--sel:first-of-type .hs-select { padding-left: 2px; }
+          .hs-submit { grid-column: 1 / -1; width: 100%; justify-content: center; margin: 10px 0 0; padding: 15px 24px; }
         }
 
         @media (max-width: 900px) {
@@ -932,9 +1171,7 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           .wrap { padding: 0 16px; }
           /* One CTA, full width — the easiest thing on the screen to hit. */
           .lead-band { padding: 30px 0 22px; }
-          .lead-cta-row { gap: 12px; }
           .lead-cta { width: 100%; justify-content: center; font-size: 15px; padding: 15px 22px; }
-          .lead-cta-note { width: 100%; text-align: center; }
 
           /* The hero keeps its full-bleed photo on a phone — it is the whole
              point of it — but the gutters come in to match .wrap and the
@@ -947,7 +1184,6 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
             background:
               linear-gradient(to top, rgba(28,8,16,0.90) 0%, rgba(28,8,16,0.60) 46%, rgba(28,8,16,0.46) 72%, rgba(28,8,16,0.60) 100%); }
           .lead-h1--onshot { font-size: 34px; margin-bottom: 20px; }
-          .lead-cta-note--onshot { text-align: center; }
 
           /* Button under the facts, full width — a 13px pill pushed to the
              far end of a wrapped row is a thumb-sized miss on a phone. */
@@ -958,7 +1194,11 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           .hh-live-figures { gap: 18px; width: 100%; }
           .hh-live-num { font-size: 22px; }
           .hh-live-label { font-size: 11.5px; }
-          .lead-jump { flex-direction: column; align-items: flex-start; gap: 10px; }
+          .lead-jump { flex-direction: column; align-items: center; gap: 10px; }
+          .bb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+          .bb-band { margin-top: 26px; }
+          .hs-foot { margin-top: 14px; gap: 7px; }
+          .hs-note { font-size: 12.5px; }
           .trust-right { grid-template-columns: 1fr; }
           .trust-section { padding: 28px 24px; }
           /* This was a space-between row at every width, so on a phone the
@@ -1019,13 +1259,7 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
               <em>found in minutes.</em>
             </h1>
 
-            <div className="lead-cta-row">
-              <Link href="/homes" className="lead-cta">
-                <span>{loading || properties.length === 0 ? 'Browse verified homes' : `Browse ${properties.length} verified homes`}</span>
-                <span className="lead-cta-arrow" aria-hidden="true">→</span>
-              </Link>
-              <span className="lead-cta-note lead-cta-note--onshot">ID-verified hosts · no broker fees · free for students</span>
-            </div>
+            <HeroSearch homeCount={properties.length} loading={loading} />
           </div>
 
           {/* The home this photograph actually is, named at its foot. */}
@@ -1039,13 +1273,15 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           {/* Below the photo: navigation, then the busy bar. */}
           <div className="lead-inner">
             <div className="lead-jump">
-              <span className="lead-jump-label">Popular right now</span>
+              <span className="lead-jump-label">Popular searches</span>
               <div className="lead-chips">
                 {LEAD_SHORTCUTS.map(c => (
                   <Link key={c.href} href={c.href} className="lead-chip">{c.label}</Link>
                 ))}
               </div>
             </div>
+
+            {!loading && properties.length > 0 && <BrowseByBand />}
 
             <LiveActivityStrip
               visitCount={visitCount}
@@ -1071,6 +1307,12 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           </>
         ) : (
           <>
+            <div className="grid-head">
+              <h2 className="grid-title">Homes for rent near ASU</h2>
+              <p className="grid-sub">
+                {properties.length} verified {properties.length === 1 ? 'listing' : 'listings'} in Tempe · editor&rsquo;s picks first, then closest to campus
+              </p>
+            </div>
             <div className="lc-grid">
               {gridHomes.map(h => <ListingCard key={h.slug} h={h} />)}
             </div>
