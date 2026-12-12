@@ -59,6 +59,7 @@
     "verify:campus-map": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-campus-map.mjs",
     "verify:listing-speed": "node --no-warnings scripts/verify-listing-speed.mjs",
     "verify:school-year": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-school-year.mjs",
+    "verify:welcome": "EMAIL_UNSUBSCRIBE_SECRET=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-landlord-welcome.mjs",
     "verify:promo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-promo.mjs"
   },
   "dependencies": {
