@@ -29,6 +29,10 @@
  *    order a renter asks the questions. The photos that the flight does not
  *    need are not dropped — they become the gallery at the end, where a reader
  *    who wants to look at the place can click through and zoom in.
+ *  - **A headline is a promoted row, never an extra figure.** The rent leads
+ *    the basics and pricing cards instead of also sitting in their lists, so a
+ *    reader is never shown the same number twice or a number the row does not
+ *    carry.
  *  - **Nothing is invented.** Every number in a panel is a field of the
  *    property row. A field that is absent produces no panel line at all —
  *    never a `0`, never a `—`, never a guess. An empty section is dropped
@@ -64,12 +68,22 @@ export const APPROACH_ROUTE_END = 0.52
 
 export type Fact = { label: string; value: string; good?: boolean }
 
+/**
+ * The one figure a panel is *about*, set apart from the rows beneath it.
+ *
+ * A reader scrolling a phone reads one thing per card before deciding whether
+ * to read the rest, and on a listing that thing is almost always the rent. A
+ * headline is never a new fact — it is a row promoted out of the list and
+ * rendered large, so the same number is stated once, not twice.
+ */
+export type Headline = { value: string; label: string }
+
 export type Panel =
-  | { kind: 'facts'; title: string; facts: Fact[] }
+  | { kind: 'facts'; title: string; headline?: Headline; facts: Fact[] }
   | { kind: 'prose'; title: string; body: string }
   | { kind: 'list'; title: string; items: string[]; icons?: string[] }
-  | { kind: 'rooms'; title: string; rooms: { id: string; name: string; price: number; available: boolean }[] }
-  | { kind: 'pricing'; title: string; rows: Fact[]; total: Fact | null; note: string }
+  | { kind: 'rooms'; title: string; headline?: Headline; rooms: { id: string; name: string; price: number; available: boolean }[] }
+  | { kind: 'pricing'; title: string; headline?: Headline; rows: Fact[]; total: Fact | null; note: string }
   | { kind: 'nearby'; title: string; items: { place: string; travel_time: string }[] }
   | { kind: 'faq'; title: string; items: { question: string; answer: string }[]; moreHref: string | null }
 
@@ -121,9 +135,18 @@ export type ImmersiveScript = {
   stageVh: number
   /** Every photo on the listing — the flight and the gallery together. */
   photoCount: number
-  /** One line for the opening card — address and, when known, the ASU hop. */
+  /** The opening card's prose: the address, when the row carries one. */
   openingLines: string[]
+  /**
+   * The three figures the opening card states as numerals rather than prose:
+   * what a reader checks before they read a word. Each one is a field of the
+   * row, and a field the row does not carry produces no tile.
+   */
+  openingStats: Stat[]
 }
+
+/** A numeral and what it counts, for the opening card's strip. */
+export type Stat = { value: string; label: string }
 
 // ── Availability, in words ───────────────────────────────────────────────────
 // Mirrors the conventional page's badge so the two views cannot disagree about
@@ -151,14 +174,16 @@ function basicsPanel(home: Property): Panel | null {
   if (home.baths) facts.push({ label: 'Bathrooms', value: String(home.baths) })
   if (home.sqft?.trim()) facts.push({ label: 'Square feet', value: home.sqft.trim() })
   if (home.asu_distance != null) facts.push({ label: 'To ASU Tempe', value: `${home.asu_distance} mi` })
-  if (home.price) {
-    facts.push({
-      label: home.rental_mode === 'by_room' ? 'From, per room' : 'Monthly rent',
-      value: `${money(home.price)}/mo`,
-    })
-  }
   facts.push({ label: 'Availability', value: availabilityLine(home) })
-  return facts.length ? { kind: 'facts', title: 'The basics', facts } : null
+  // The rent leads the card instead of sitting in the list — it is the figure
+  // the whole page is about. A row is never *also* kept for it.
+  const headline: Headline | undefined = home.price
+    ? {
+        value: `${money(home.price)}/mo`,
+        label: home.rental_mode === 'by_room' ? 'per room' : 'per month',
+      }
+    : undefined
+  return facts.length ? { kind: 'facts', title: 'The basics', headline, facts } : null
 }
 
 function descriptionPanel(home: Property): Panel | null {
@@ -186,17 +211,26 @@ function roomsPanel(home: Property): Panel | null {
     price: r.price,
     available: r.is_available,
   }))
-  return rooms.length ? { kind: 'rooms', title: 'Pick your room', rooms } : null
+  // The cheapest room a renter can actually take. A home with every room
+  // filled gets no headline rather than a price nobody can have.
+  const open = rooms.filter(r => r.available)
+  const headline: Headline | undefined = open.length
+    ? {
+        value: `${money(Math.min(...open.map(r => r.price)))}/mo`,
+        label: open.length === 1 ? 'the last open room' : `${open.length} rooms open, from`,
+      }
+    : undefined
+  return rooms.length ? { kind: 'rooms', title: 'Pick your room', headline, rooms } : null
 }
 
 function pricingPanel(home: Property): Panel | null {
   const rows: Fact[] = []
-  if (home.price) {
-    rows.push({
-      label: home.rental_mode === 'by_room' ? 'Rent, one room' : 'Monthly rent',
-      value: `${money(home.price)}/mo`,
-    })
-  }
+  const headline: Headline | undefined = home.price
+    ? {
+        value: `${money(home.price)}/mo`,
+        label: home.rental_mode === 'by_room' ? 'Rent, one room' : 'Monthly rent',
+      }
+    : undefined
   rows.push({
     label: 'Utilities',
     value: home.utilities_included ? 'Included' : 'Not included',
@@ -225,6 +259,7 @@ function pricingPanel(home: Property): Panel | null {
   return {
     kind: 'pricing',
     title: 'What it really costs',
+    headline,
     rows,
     total,
     note: 'The price you see is the price you pay. No hidden charges at signing.',
@@ -358,10 +393,23 @@ export function buildImmersiveScript(
     }
   }
 
-  const openingLines = [
-    home.address,
-    home.asu_distance != null ? `${home.asu_distance} mi from ASU Tempe` : null,
-  ].filter((s): s is string => !!s && s.trim() !== '')
+  // Three at most: a fourth wraps on a phone, and the strip stops being
+  // glanceable the moment it becomes a list. Distance to campus outranks floor
+  // area — it is the first thing a student checks.
+  const openingStats: Stat[] = [
+    home.beds ? { value: String(home.beds), label: home.beds === 1 ? 'bed' : 'beds' } : null,
+    home.baths ? { value: String(home.baths), label: home.baths === 1 ? 'bath' : 'baths' } : null,
+    home.asu_distance != null
+      ? { value: `${home.asu_distance}`, label: 'mi to ASU' }
+      : home.sqft?.trim()
+        ? { value: home.sqft.trim(), label: 'sq ft' }
+        : null,
+  ].filter((s): s is Stat => s !== null)
+
+  // The address, and nothing else: the hop to campus is stated as a numeral in
+  // the strip above, and a card that says "1.1 mi from ASU Tempe" under a tile
+  // reading "1.1 mi to ASU" is a card that says it twice.
+  const openingLines = [home.address].filter((l): l is string => !!l && l.trim() !== '')
 
   return {
     approach,
@@ -370,6 +418,7 @@ export function buildImmersiveScript(
     stageVh: Math.round(units * BEAT_VH),
     photoCount: photos.length,
     openingLines,
+    openingStats,
   }
 }
 
