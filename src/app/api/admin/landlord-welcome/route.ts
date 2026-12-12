@@ -65,7 +65,7 @@ import {
   offerEndsLabel,
 } from '@/lib/landlordIntroOffer'
 import { ensureIntroPromotionCode } from '@/lib/landlordIntroOfferServer'
-import { renderWelcomeEmail, WELCOME_CATEGORY } from '@/lib/landlordWelcomeEmail'
+import { renderWelcomeEmail, WELCOME_CATEGORY, SENDER } from '@/lib/landlordWelcomeEmail'
 import { unsubscribeUrl } from '@/lib/unsubscribeToken'
 
 const supabaseAdmin = createClient(
@@ -336,7 +336,7 @@ export async function GET(req: NextRequest) {
         html,
         // Replies come to a person. The letter invites one, and inviting a
         // reply to a no-reply address is the fastest way to undo its tone.
-        replyTo: 'landlord@homehive.live',
+        replyTo: SENDER.replyTo,
         headers: {
           'List-Unsubscribe': `<${unsub}>`,
           'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',

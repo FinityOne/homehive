@@ -12,7 +12,7 @@ import {
   introPriceCents, introSavingsCents, introPriceLabel, listPriceLabel,
   offerIsOpen, offerDaysLeft, offerEndsLabel, offerUrgency,
 } from '../src/lib/landlordIntroOffer.ts'
-import { renderWelcomeEmail, WELCOME_CATEGORY, welcomeTierFor } from '../src/lib/landlordWelcomeEmail.ts'
+import { renderWelcomeEmail, WELCOME_CATEGORY, welcomeTierFor, SENDER } from '../src/lib/landlordWelcomeEmail.ts'
 import { PLANS, PLAN_ORDER, formatUsd } from '../src/lib/landlordPlans.ts'
 import { looksUndeliverable, firstNameOf } from '../src/lib/emailDeliverability.ts'
 
@@ -203,6 +203,17 @@ check('the letter is long, but not so long Gmail clips it silently', () => {
   // including, fatally, the unsubscribe footer.
   assert.ok(html.length < 102_000, `${html.length} bytes risks Gmail clipping`)
   assert.ok(html.length > 8_000, 'this is meant to be the long one')
+})
+
+check('the first-person voice is signed by a person, with a live reply address', () => {
+  const { html } = render()
+  // The letter offers to look at their photos and says a reply comes to a
+  // person. Signing that as a department retracts the offer in one line.
+  assert.ok(html.includes(`— ${SENDER.name}`), 'the letter is not signed by name')
+  assert.ok(!/—\s*The HomeHive team/.test(html), 'signed by a department')
+  assert.ok(html.includes(SENDER.replyTo), 'the reply address is missing from the sign-off')
+  // The copy wraps across source lines, so whitespace is matched loosely.
+  assert.ok(/comes to me,\s+not to a\s+ticket queue/.test(html), 'the reply promise went missing')
 })
 
 // ─── THE AUDIENCE GUARDS ─────────────────────────────────────────────────────

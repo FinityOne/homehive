@@ -68,6 +68,23 @@ import { unsubscribeUrl } from '@/lib/unsubscribeToken'
 /** The opt-out bucket. Shares `email_opt_outs` with the rest of our marketing. */
 export const WELCOME_CATEGORY = 'landlord_welcome'
 
+/**
+ * Who the letter is from.
+ *
+ * A person, not a department, and that is load-bearing rather than decorative.
+ * The whole letter is written in the first person — it offers to look at their
+ * photos, it says a reply "comes to me, not to a ticket queue" — and signing
+ * that "The HomeHive team" undoes it in one line: the reader is being asked to
+ * trust a specific human's judgement about their house, and a committee cannot
+ * give them that. The address here is the one Resend sets as `replyTo`, so the
+ * promise that a reply reaches somebody is literally true.
+ */
+export const SENDER = {
+  name: 'Heran',
+  org: 'HomeHive',
+  replyTo: 'landlord@homehive.live',
+} as const
+
 export type WelcomeEmailOpts = {
   to: string
   firstName: string
@@ -366,9 +383,10 @@ export function renderWelcomeEmail(opts: WelcomeEmailOpts): { subject: string; h
 
     ${P(`Welcome aboard, and thank you for taking a chance on something this new.`)}
 
-    <p style="font-size:14px;color:#4a4a4a;line-height:1.7;margin:0 0 4px;">— The HomeHive team</p>
+    <p style="font-size:14px;color:#4a4a4a;line-height:1.7;margin:0 0 4px;">— ${esc(SENDER.name)}</p>
     <p style="font-size:12.5px;color:#9b9b9b;margin:0 0 20px;">
-      <a href="mailto:landlord@homehive.live" style="color:#8C1D40;">landlord@homehive.live</a>
+      ${esc(SENDER.org)}<br />
+      <a href="mailto:${esc(SENDER.replyTo)}" style="color:#8C1D40;">${esc(SENDER.replyTo)}</a>
     </p>
 
     <div style="background:#faf9f6;border-left:3px solid #8C1D40;padding:13px 17px;font-size:13px;color:#4a4a4a;line-height:1.7;border-radius:0 8px 8px 0;">
