@@ -77,10 +77,14 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
         // Promotion sits right after Listings, and before everything paid,
         // because it is the next thing to do once a listing is live and it is
         // free — a landlord on no plan should meet an open door here rather
-        // than four locks in a row. `exact` so the sibling below keeps its own
-        // highlight instead of both lighting up.
+        // than four locks in a row. `exact` so a deeper promote page keeps the
+        // highlight on this one item rather than lighting up two.
+        //
+        // Share links used to sit here as a sibling. It is a child of this
+        // page in every sense — Promote mints the links and links to the list
+        // of them — and a nav entry for a page you reach by doing the thing
+        // above it costs a slot and teaches nothing.
         { href: '/landlord/promote',           label: 'Promote',          icon: 'megaphone',   exact: true, primary: true },
-        { href: '/landlord/promote/links',     label: 'Share links',      icon: 'link',        short: 'Links' },
         { href: '/landlord/performance',       label: 'Performance',      icon: 'eye',         primary: true },
         { href: '/landlord/leads',             label: 'Leads',            icon: 'target',      primary: true },
         { href: '/landlord/comments',          label: 'Comments',         icon: 'message' },
@@ -90,17 +94,44 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
       ],
     },
     {
-      // Everyone already in place, through to move-out. Leases is the hub —
-      // each one owns its own tenants, rent ledger, documents and move-out.
+      // The people, and the money they owe. Leases is the hub — each one owns
+      // its own tenants, rent ledger and documents.
+      //
+      // Maintenance, Move-out and the turn board used to live here too, which
+      // was the group's real problem: four of its seven items were about a
+      // resident and three were about a building with nobody in it. A landlord
+      // looking for "who still owes me" was scanning past make-ready work to
+      // find it. The building now has its own group below.
       label: 'Residents',
       items: [
-        { href: '/landlord/leases',      label: 'Leases',      icon: 'fileText',       primary: true },
-        { href: '/landlord/renewals',    label: 'Renewals',    icon: 'refresh',        primary: true },
-        { href: '/landlord/tenants',     label: 'Tenants',     icon: 'userCheck' },
-        { href: '/landlord/financials',  label: 'Financials',  icon: 'creditCard',     primary: true },
-        { href: '/landlord/reminders',   label: 'Reminders',   icon: 'bell' },
+        { href: '/landlord/leases',     label: 'Leases',     icon: 'fileText',   primary: true },
+        { href: '/landlord/renewals',   label: 'Renewals',   icon: 'refresh',    primary: true },
+        // Next to Renewals because the two are the same kind of event seen from
+        // opposite ends: one tenant staying on, one needing out early. A
+        // landlord dealing with either is changing who is on a signed lease.
+        { href: '/landlord/takeovers',  label: 'Sublets',    icon: 'swap' },
+        { href: '/landlord/tenants',    label: 'Tenants',    icon: 'userCheck' },
+        { href: '/landlord/financials', label: 'Financials', icon: 'creditCard', primary: true },
+        // Was also 'bell', which Activity owns — two items with one glyph in a
+        // sidebar that collapses to icons only is two items a landlord cannot
+        // tell apart. Reminders sends things, so it carries the send glyph; the
+        // bell stays with the inbox that wears the unread badge.
+        { href: '/landlord/reminders',  label: 'Reminders',  icon: 'send' },
+      ],
+    },
+    {
+      // The asset itself, between and around tenancies. None of these are about
+      // a resident: they are about a building that has to be licensed, kept up,
+      // emptied and handed over.
+      label: 'Property',
+      items: [
         { href: '/landlord/maintenance', label: 'Maintenance', icon: 'wrench' },
+        // Sits between Maintenance and Move-out because that is literally where
+        // a turn sits: it is the window a move-out opens and the make-ready work
+        // that has to fit inside it.
+        { href: '/landlord/turns',       label: 'Turn Board',  icon: 'key', short: 'Turns' },
         { href: '/landlord/inspections', label: 'Move-out',    icon: 'clipboardCheck' },
+        { href: '/landlord/compliance',  label: 'Compliance',  icon: 'shield' },
       ],
     },
     {
