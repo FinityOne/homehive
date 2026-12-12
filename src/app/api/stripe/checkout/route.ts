@@ -10,6 +10,8 @@ import {
   syncSubscription,
 } from '@/lib/landlordPlanServer'
 import { PLANS, isPlanTier, formatPropertyLimit, smallestTierFor } from '@/lib/landlordPlans'
+import { INTRO_OFFER, offerIsOpen } from '@/lib/landlordIntroOffer'
+import { ensureIntroPromotionCode } from '@/lib/landlordIntroOfferServer'
 
 /**
  * Start — or change — a landlord's subscription.
@@ -23,7 +25,7 @@ import { PLANS, isPlanTier, formatPropertyLimit, smallestTierFor } from '@/lib/l
  *                          entry, no second subscription to cancel later.
  */
 export async function POST(req: Request) {
-  const { plan } = (await req.json().catch(() => ({}))) as { plan?: string }
+  const { plan, promo } = (await req.json().catch(() => ({}))) as { plan?: string; promo?: string }
 
   if (!isPlanTier(plan)) {
     return Response.json({ error: 'Pick a valid plan.' }, { status: 400 })
@@ -96,12 +98,34 @@ export async function POST(req: Request) {
   // ── New subscription: hand off to Checkout ─────────────────────────────────
   const customerId = await ensureCustomer(stripe, db, user)
 
+  // ── The introductory offer, applied rather than typed ─────────────────────
+  //
+  // A landlord who arrived from the welcome email has already been told the
+  // code, and making them re-enter it is a step at which some of them simply
+  // leave. `promo` carries it through from `/landlord/subscribe?offer=…`.
+  //
+  // Only our own offer is honoured here, and only while it is open — this is
+  // not a general "apply any code the client sends" hook. Anything else falls
+  // through to `allow_promotion_codes`, which is Stripe's own box and validates
+  // properly. The two are mutually exclusive in one session, hence the branch.
+  let discounts: Stripe.Checkout.SessionCreateParams.Discount[] | undefined
+  if (promo && promo.trim().toUpperCase() === INTRO_OFFER.code && offerIsOpen()) {
+    try {
+      const { promotionCodeId } = await ensureIntroPromotionCode(stripe, { createIfMissing: false })
+      if (promotionCodeId) discounts = [{ promotion_code: promotionCodeId }]
+    } catch (err) {
+      // Never block a sale over a discount: fall back to the code box, where
+      // they can still type it, rather than failing checkout outright.
+      console.warn('[stripe] could not pre-apply the intro offer', err)
+    }
+  }
+
   const session = await stripe.checkout.sessions.create({
     mode: 'subscription',
     customer: customerId,
     line_items: [{ price: priceId, quantity: 1 }],
     client_reference_id: user.id,
-    allow_promotion_codes: true,
+    ...(discounts ? { discounts } : { allow_promotion_codes: true }),
     // On the subscription, not just the session: the webhook reads it on every
     // later renewal, cancellation and card failure.
     subscription_data: { metadata: { landlordId: user.id, plan } },

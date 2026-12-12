@@ -6,6 +6,8 @@ import { supabase } from '@/lib/supabase'
 import PlanPicker from '@/components/billing/PlanPicker'
 import { EMPTY_STATS, formatCount, formatFloor, type PlatformStats } from '@/lib/platformStats'
 import { PLANS, isPlanTier } from '@/lib/landlordPlans'
+import { INTRO_OFFER } from '@/lib/landlordIntroOffer'
+import { useIntroOffer } from '@/lib/useIntroOffer'
 
 /**
  * The paywall a landlord lands on after signing up — and the only page on the
@@ -93,6 +95,13 @@ function SubscribeInner() {
   // charges a card, and nothing picked before an account existed should.
   const pickedParam = params.get('plan')
   const picked = isPlanTier(pickedParam) ? pickedParam : null
+  // Arrived from the welcome email, which quoted them a code. Acknowledging it
+  // by name closes the loop: the alternative is a landlord landing on a page
+  // that says nothing about the offer they were just promised and wondering
+  // whether they have to find the code themselves.
+  const offer = useIntroOffer()
+  const fromOffer =
+    !!offer && (params.get('offer') ?? '').trim().toUpperCase() === INTRO_OFFER.code
 
   const [state, setState] = useState<PlanState | null>(null)
   const [stats, setStats] = useState<PlatformStats>(EMPTY_STATS)
@@ -182,6 +191,17 @@ function SubscribeInner() {
           the renters who can sign a lease near campus.
         </p>
       </div>
+
+      {fromOffer && (
+        <div style={{
+          background: '#1a1a1a', borderRadius: 10, padding: '13px 18px',
+          fontSize: 13.5, color: '#fff', marginBottom: 20, textAlign: 'center', lineHeight: 1.65,
+        }}>
+          Your <strong style={{ color: '#FFC627' }}>{offer!.code}</strong> code is applied —{' '}
+          {offer!.percentOff}% off your first {offer!.months} months on whichever plan you
+          pick. Nothing to type at the checkout. Offer ends {offer!.endsLabel}.
+        </div>
+      )}
 
       {canceled && (
         <div style={{
