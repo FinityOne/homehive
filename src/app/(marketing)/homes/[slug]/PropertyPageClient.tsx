@@ -404,12 +404,18 @@ export default function PropertyPageClient({
     }
 
     const onAction = (e: Event) => {
-      const action = (e as CustomEvent<{ action?: string }>).detail?.action
+      const detail = (e as CustomEvent<{ action?: string; index?: number }>).detail
+      const action = detail?.action
       if (!home) return
 
       if (action === 'photos') {
+        // The chat shows the same photos it would open, so a tap there names
+        // which one — clamped, because the index crossed a window event.
         const images = home.images.filter(Boolean)
-        if (images.length) openRoomLightbox(images, 0, home.name)
+        if (!images.length) return
+        const asked = Number(detail?.index ?? 0)
+        const index = Number.isInteger(asked) && asked >= 0 && asked < images.length ? asked : 0
+        openRoomLightbox(images, index, home.name)
         return
       }
 
