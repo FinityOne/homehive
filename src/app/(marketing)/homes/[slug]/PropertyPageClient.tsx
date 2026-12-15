@@ -22,6 +22,7 @@ import { trackListingEvent } from '@/lib/listingEvents'
 import { isMappable } from '@/lib/listingGeo'
 import ListingMap from '@/components/listing/ListingMap'
 import ImmersiveListing from '@/components/listing/ImmersiveListing'
+import { QUICK_ACTION_EVENT } from '@/lib/honeyQuickActions'
 
 /**
  * Which read of the listing the page opens in. The immersive scroll is the
@@ -387,6 +388,57 @@ export default function PropertyPageClient({
       ph?.capture('inquiry_form_opened_mobile', { property_slug: slug, property_name: home.name })
     }
   }, [mobileFormOpen]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * The Honey launcher's quick actions, answered by the page they are about.
+   *
+   * The launcher lives in the root layout and cannot reach into this tree, so
+   * it dispatches an intent and this is where the intent becomes behaviour —
+   * which has to be decided here anyway, because what "show me the photos"
+   * means depends on the read the student is in. Nothing is navigated: every
+   * one of these keeps them on the listing they were already reading.
+   */
+  useEffect(() => {
+    const scrollTo = (id: string) => {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+
+    const onAction = (e: Event) => {
+      const action = (e as CustomEvent<{ action?: string }>).detail?.action
+      if (!home) return
+
+      if (action === 'photos') {
+        const images = home.images.filter(Boolean)
+        if (images.length) openRoomLightbox(images, 0, home.name)
+        return
+      }
+
+      if (action === 'tour') {
+        // The inquiry form *is* the tour request — one lead, one funnel. On a
+        // phone in the classic read the form lives in the drawer, so opening
+        // it is the only thing scrolling would not achieve.
+        if (view === 'immersive') { scrollTo('imm-outro'); return }
+        if (window.matchMedia('(max-width: 968px)').matches) { setMobileFormOpen(true); return }
+        scrollTo('inquiry')
+        return
+      }
+
+      if (action === 'pricing') {
+        // The pricing table is part of the classic read. Asking for prices
+        // from the immersive flight switches to the read that has them rather
+        // than scrolling to something that is not on the page.
+        if (view === 'immersive') {
+          chooseView('classic')
+          requestAnimationFrame(() => requestAnimationFrame(() => scrollTo('pricing')))
+          return
+        }
+        scrollTo('pricing')
+      }
+    }
+
+    window.addEventListener(QUICK_ACTION_EVENT, onAction)
+    return () => window.removeEventListener(QUICK_ACTION_EVENT, onAction)
+  }, [home, view, chooseView, openRoomLightbox])
 
   // ── Loading / not-found guards ────────────────────────────────────────────
   if (home === undefined) {
@@ -1507,8 +1559,8 @@ export default function PropertyPageClient({
               </div>
             )}
 
-            {/* PRICING */}
-            <div className="section">
+            {/* PRICING — id is the target of Honey's "Prices / Availability". */}
+            <div className="section" id="pricing">
               <div className="section-label">Transparent Pricing</div>
 
               {home.rental_mode === 'by_room' && home.rooms.length > 0 ? (

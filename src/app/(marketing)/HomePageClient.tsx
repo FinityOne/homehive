@@ -15,6 +15,7 @@ import {
   COUNT_UP_RUNWAY,
 } from '@/lib/heroActivity'
 import SaveButton from '@/components/SaveButton'
+import { QUICK_ACTION_EVENT } from '@/lib/honeyQuickActions'
 
 // ─── TRUST SECTION ────────────────────────────────────────────────────────────
 const TRUST_ITEMS = [
@@ -735,6 +736,19 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
     }
   }, [hasInitial])
 
+  // Honey's "View Photos" from the launcher, which cannot reach into this
+  // tree from the root layout. One listener, one intent: with no listing
+  // chosen there is nothing to open full screen, so the honest answer is to
+  // put the homes that are already on this page in front of them.
+  useEffect(() => {
+    const onAction = (e: Event) => {
+      if ((e as CustomEvent<{ action?: string }>).detail?.action !== 'photos') return
+      document.getElementById('listings')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    window.addEventListener(QUICK_ACTION_EVENT, onAction)
+    return () => window.removeEventListener(QUICK_ACTION_EVENT, onAction)
+  }, [])
+
   // The hero already shows one home at full size; repeating it as the first
   // card below reads as a bug, so it comes out of the grid.
   const heroHome = pickHeroHome(properties)
@@ -1291,7 +1305,11 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           </div>
         </div>
 
-        {/* ── LISTINGS GRID — the whole point of the page ── */}
+        {/* ── LISTINGS GRID — the whole point of the page ──
+             The id is Honey's "View Photos" target: with no listing chosen
+             yet, the honest answer to "show me photos" is the homes already
+             on this page, not a route that promises something else. */}
+        <div id="listings" style={{ scrollMarginTop: 90 }} />
         {loading ? (
           <SkeletonRow />
         ) : properties.length === 0 ? (

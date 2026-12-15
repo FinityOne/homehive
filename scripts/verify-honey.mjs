@@ -26,6 +26,9 @@ import {
   PARKING_NEEDS, FURNISHED_PREFS, LAUNDRY_PREFS, MUST_HAVE_CHIPS,
 } from '../src/lib/housingRequests.ts'
 import { findMatches } from '../src/lib/housingMatch.ts'
+import {
+  quickActionContext, quickActionsFor, listingSlug, normalizePhone, formatPhone,
+} from '../src/lib/honeyQuickActions.ts'
 
 let checks = 0
 const check = (name, fn) => { fn(); checks++; console.log(`  ✓ ${name}`) }
@@ -369,6 +372,77 @@ check('every link Honey offers is a route this app serves', () => {
       }
     }
   }
+})
+
+// ── THE QUICK MENU (home page and a listing) ─────────────────────────────────
+
+check('the quick menu is offered on the two pages it was written for', () => {
+  assert.equal(quickActionContext('/'), 'home')
+  assert.equal(quickActionContext('/homes/casa-del-rio'), 'listing')
+  // Browse is a list, not a place; the FAQ page has neither the gallery nor
+  // the pricing table, so its page actions would have nobody listening.
+  for (const path of ['/homes', '/homes/casa-del-rio/faq', '/looking', '/blog/x']) {
+    assert.equal(quickActionContext(path), null, `${path} should get the journey card`)
+  }
+  assert.equal(listingSlug('/homes/casa-del-rio'), 'casa-del-rio')
+  assert.equal(listingSlug('/homes'), null)
+})
+
+check('both menus offer the same four things, text first', () => {
+  for (const context of ['home', 'listing']) {
+    const actions = quickActionsFor(context)
+    assert.deepEqual(
+      actions.map(a => a.id), ['text', 'tour', 'photos', 'pricing'],
+      `${context}: the menu is the four actions, in the order they were designed`,
+    )
+    assert.equal(actions[0].kind, 'text', `${context}: Text me must open the phone field`)
+    for (const a of actions) {
+      assert.ok(a.label && a.hint && a.glyph, `${context}/${a.id}: a pill needs all three`)
+    }
+  }
+})
+
+check('every quick action goes somewhere real and quotes no figures', () => {
+  const appDir = new URL('../src/app/', import.meta.url)
+  const served = path => {
+    const clean = path.split('?')[0].split('#')[0].replace(/^\/+|\/+$/g, '')
+    if (clean === '') return true
+    if (clean === HONEY_PATH.slice(1)) return true
+    for (const group of ['', '(marketing)/', '(app)/', '(auth)/', '(groups)/']) {
+      if (existsSync(new URL(`${group}${clean}/page.tsx`, appDir))) return true
+    }
+    return false
+  }
+
+  for (const context of ['home', 'listing']) {
+    for (const a of quickActionsFor(context)) {
+      if (a.kind === 'link') {
+        assert.ok(a.href.startsWith('/'), `${a.id}: "${a.href}" is not an internal route`)
+        assert.ok(served(a.href), `${a.id}: "${a.href}" has no page`)
+      }
+      if (a.kind === 'page') {
+        assert.ok(
+          ['tour', 'photos', 'pricing'].includes(a.action),
+          `${a.id}: "${a.action}" is not an action any page listens for`,
+        )
+      }
+      for (const text of [a.label, a.hint]) {
+        assert.doesNotMatch(text, /\$\s?\d/, `"${text}" quotes a price`)
+        assert.doesNotMatch(text, /\d\s?%/, `"${text}" states a percentage`)
+      }
+    }
+  }
+})
+
+check('a phone number is accepted only when it can actually be texted', () => {
+  assert.equal(normalizePhone('(480) 555-0123'), '+14805550123')
+  assert.equal(normalizePhone('480.555.0123'), '+14805550123')
+  assert.equal(normalizePhone('+1 480 555 0123'), '+14805550123')
+  // Too short, too long, and a country code we cannot text from here.
+  for (const bad of ['', '555-0123', '4805550', '+44 20 7123 4567', 'call me']) {
+    assert.equal(normalizePhone(bad), null, `"${bad}" should be refused`)
+  }
+  assert.equal(formatPhone('+14805550123'), '(480) 555-0123')
 })
 
 check('the host journey never promises a free listing it cannot deliver', () => {
