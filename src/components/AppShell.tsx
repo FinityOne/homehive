@@ -5,7 +5,7 @@ import { supabase } from '@/lib/supabase'
 import { loadCurrentProfile } from '@/lib/currentProfile'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { usePostHog } from 'posthog-js/react'
+import { useAnalytics } from '@/lib/analytics'
 import Icon, { type IconName } from '@/components/NavIcons'
 import { useLandlordPlan } from '@/lib/useLandlordPlan'
 import { navItemLocked } from '@/lib/landlordAccess'
@@ -354,7 +354,7 @@ const PSW_LABEL = { tenant: 'Tenant',  landlord: 'Landlord', admin: 'Admin' }
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const router   = useRouter()
-  const ph       = usePostHog()
+  const ph       = useAnalytics()
 
   const [user, setUser] = useState<{
     email: string; fullName: string; role: string; avatarUrl: string | null

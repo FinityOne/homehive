@@ -1,17 +1,53 @@
 'use client'
 
 import { useEffect, useState, useRef, useCallback } from 'react'
-import * as d3 from 'd3'
-import FinancialsTab from './FinancialsTab'
-import LandlordBooksTab from './LandlordBooksTab'
+import dynamic from 'next/dynamic'
 import {
   PLANS, PLAN_ORDER, PLAN_CHART_COLORS, RETIRED_PLAN_TYPES,
-  planShortName, planPriceLabel, planPriceCents,
+  planPriceLabel, planPriceCents,
   formatMonthly, formatPropertyLimit,
   type PlanTier,
 } from '@/lib/landlordPlans'
+import {
+  fmtMonth, planColor, planLabel,
+  type MonthlyRevenue, type PlanTypeBreakdown,
+} from './paymentsShared'
 import { FREE_PROPERTY_LIMIT } from '@/lib/landlordAccess'
 import PageSkeleton from '@/components/loading/PageSkeleton'
+
+// -- What this page does NOT load up front -----------------------------------
+//
+// Three of the five tabs are whole screens of their own, and two of them --
+// Financials and Revenue -- are larger than everything else here put together,
+// d3 included. Loading all five to show one meant the operator waited on four
+// screens they had not asked for, every time. Each now arrives as its own
+// chunk, when it is opened.
+//
+// `ssr: false` throughout: every one of these measures a DOM node it owns.
+function tabFallback(label: string) {
+  const TabPlaceholder = () => <PageSkeleton variant="stats" label={label} rows={6} />
+  TabPlaceholder.displayName = `TabPlaceholder(${label})`
+  return TabPlaceholder
+}
+/** Reserves the chart's height while its chunk lands, so tiles do not jump. */
+function chartFallback(h: number) {
+  const ChartPlaceholder = () => <div style={{ height: h }} />
+  ChartPlaceholder.displayName = `ChartPlaceholder(${h})`
+  return ChartPlaceholder
+}
+
+const FinancialsTab = dynamic(() => import('./FinancialsTab'), {
+  ssr: false, loading: tabFallback('revenue'),
+})
+const LandlordBooksTab = dynamic(() => import('./LandlordBooksTab'), {
+  ssr: false, loading: tabFallback('landlord books'),
+})
+const RevenueChart = dynamic(() => import('./PaymentsCharts').then(m => m.RevenueChart), {
+  ssr: false, loading: chartFallback(200),
+})
+const PlanDonut = dynamic(() => import('./PaymentsCharts').then(m => m.PlanDonut), {
+  ssr: false, loading: chartFallback(140),
+})
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 type Stats = {
@@ -39,8 +75,6 @@ type Plan = {
   profile: { full_name: string | null; email: string; role: string } | null
 }
 
-type MonthlyRevenue = { month: string; revenue: number; newSubs: number }
-type PlanTypeBreakdown = { plan_type: string; active: number; total: number }
 type UnlockTypeBreakdown = { type: string; count: number }
 type AuditEntry = {
   id: string; created_at: string; action: string
@@ -66,12 +100,6 @@ type PaymentsData = {
 // IDs and `STRIPE_PRICE_*` env vars, none of which the app reads any more. So
 // the one screen whose job is to answer "what do we charge?" answered with a
 // price list we stopped selling a year ago.
-
-/** Every tier we sell, plus the retired types, labelled the same way everywhere. */
-const planLabel = (planType: string) =>
-  planType === 'free' ? 'Free' : planShortName(planType)
-
-const planColor = (planType: string) => PLAN_CHART_COLORS[planType] ?? '#8e8e93'
 
 /** Why each retired plan existed, so an old row on a landlord still explains itself. */
 const RETIRED_NOTES: Record<string, string> = {
@@ -123,11 +151,6 @@ function fmtDate(d: string | null) {
   return new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-function fmtMonth(m: string) {
-  const [y, mo] = m.split('-')
-  return new Date(+y, +mo - 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })
-}
-
 function timeAgo(d: string | null) {
   if (!d) return '—'
   const diff = Date.now() - new Date(d).getTime()
@@ -149,99 +172,6 @@ function planStatus(plan: Plan) {
   if (plan.status === 'active') return { label: 'Active', color: '#0f7a43', bg: 'rgba(15,122,67,0.12)', border: 'rgba(15,122,67,0.3)' }
   if (plan.status === 'past_due') return { label: 'Past Due', color: '#b25000', bg: 'rgba(178,80,0,0.12)', border: 'rgba(178,80,0,0.3)' }
   return { label: 'Cancelled', color: '#8e8e93', bg: 'rgba(142,142,147,0.1)', border: 'rgba(142,142,147,0.2)' }
-}
-
-// ─── D3: REVENUE CHART ───────────────────────────────────────────────────────
-function RevenueChart({ data }: { data: MonthlyRevenue[] }) {
-  const svgRef = useRef<SVGSVGElement>(null)
-  const containerRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!svgRef.current || !containerRef.current || data.length === 0) return
-    const draw = () => {
-      const svg = d3.select(svgRef.current!); svg.selectAll('*').remove()
-      const W0 = containerRef.current!.clientWidth || 600
-      const height = 200, margin = { top: 16, right: 16, bottom: 36, left: 52 }
-      const W = W0 - margin.left - margin.right, H = height - margin.top - margin.bottom
-      const g = svg.attr('width', W0).attr('height', height).append('g').attr('transform', `translate(${margin.left},${margin.top})`)
-      const x = d3.scaleBand().domain(data.map(d => d.month)).range([0, W]).padding(0.28)
-      const maxY = Math.max(d3.max(data, d => d.revenue) ?? 1, 1)
-      const y = d3.scaleLinear().domain([0, maxY]).nice().range([H, 0])
-
-      // Grid lines
-      g.append('g').call(d3.axisLeft(y).ticks(5).tickSize(-W).tickFormat(() => ''))
-        .call(gg => { gg.select('.domain').remove(); gg.selectAll('line').attr('stroke', '#e5e5ea').attr('stroke-dasharray', '3,3') })
-
-      // Bars
-      g.selectAll('.bar').data(data).join('rect').attr('class', 'bar')
-        .attr('x', d => x(d.month) ?? 0).attr('y', d => y(d.revenue))
-        .attr('width', x.bandwidth()).attr('height', d => Math.max(0, H - y(d.revenue)))
-        .attr('fill', d => d.revenue > 0 ? '#146b7d' : '#eceeef').attr('rx', 3).attr('opacity', 0.85)
-
-      // X axis
-      g.append('g').attr('transform', `translate(0,${H})`).call(
-        d3.axisBottom(x)
-          .tickValues(data.filter((_, i) => i % 2 === 0 || i === data.length - 1).map(d => d.month))
-          .tickFormat(d => fmtMonth(d as string))
-      ).call(gg => {
-        gg.select('.domain').attr('stroke', '#e5e5ea')
-        gg.selectAll('line').attr('stroke', '#e5e5ea')
-        gg.selectAll('text').attr('fill', '#8e8e93').style('font-size', '10px').style('font-family', 'DM Sans, sans-serif')
-      })
-
-      // Y axis
-      g.append('g').call(d3.axisLeft(y).ticks(5).tickFormat(v => `$${+v >= 1000 ? `${(+v / 1000).toFixed(1)}k` : v}`))
-        .call(gg => {
-          gg.select('.domain').remove(); gg.selectAll('line').remove()
-          gg.selectAll('text').attr('fill', '#8e8e93').style('font-size', '10px').style('font-family', 'DM Sans, sans-serif')
-        })
-    }
-    draw()
-    const ro = new ResizeObserver(draw); ro.observe(containerRef.current!); return () => ro.disconnect()
-  }, [data])
-
-  return <div ref={containerRef}><svg ref={svgRef} style={{ display: 'block' }} /></div>
-}
-
-// ─── D3: PLAN DONUT ──────────────────────────────────────────────────────────
-function PlanDonut({ data }: { data: PlanTypeBreakdown[] }) {
-  const svgRef = useRef<SVGSVGElement>(null)
-  const active = data.filter(d => d.active > 0)
-  const total = active.reduce((s, d) => s + d.active, 0)
-
-  useEffect(() => {
-    if (!svgRef.current) return
-    const svg = d3.select(svgRef.current); svg.selectAll('*').remove()
-    if (total === 0) return
-    const size = 140, r = size / 2 - 6, innerR = r * 0.54
-    svg.attr('width', size).attr('height', size)
-    const g = svg.append('g').attr('transform', `translate(${size / 2},${size / 2})`)
-    const pie = d3.pie<PlanTypeBreakdown>().value(d => d.active).sort(null)
-    const arc = d3.arc<d3.PieArcDatum<PlanTypeBreakdown>>().innerRadius(innerR).outerRadius(r)
-    g.selectAll('path').data(pie(active)).join('path')
-      .attr('d', arc).attr('fill', d => planColor(d.data.plan_type))
-      .attr('stroke', '#ffffff').attr('stroke-width', 2)
-    g.append('text').attr('text-anchor', 'middle').attr('dy', '-0.15em')
-      .style('font-family', 'DM Sans, sans-serif').style('font-size', '22px').style('font-weight', '700').style('fill', '#1d1d1f').text(total)
-    g.append('text').attr('text-anchor', 'middle').attr('dy', '1.2em')
-      .style('font-family', 'DM Sans, sans-serif').style('font-size', '9px').style('fill', '#8e8e93').style('text-transform', 'uppercase').style('letter-spacing', '0.6px').text('active plans')
-  }, [active, total])
-
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
-      <svg ref={svgRef} style={{ display: 'block', flexShrink: 0 }} />
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {data.map(d => (
-          <div key={d.plan_type} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: planColor(d.plan_type), flexShrink: 0 }} />
-            <span style={{ fontSize: 12, color: '#6e6e73', fontFamily: 'DM Sans, sans-serif', minWidth: 70 }}>{planLabel(d.plan_type)}</span>
-            <span style={{ fontSize: 13, fontWeight: 700, color: '#1d1d1f', fontFamily: 'DM Sans, sans-serif' }}>{d.active}</span>
-            {d.total !== d.active && <span style={{ fontSize: 10, color: '#a1a1a6', fontFamily: 'DM Sans, sans-serif' }}>/ {d.total}</span>}
-          </div>
-        ))}
-      </div>
-    </div>
-  )
 }
 
 // ─── KPI CARD ────────────────────────────────────────────────────────────────

@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { usePostHog } from 'posthog-js/react'
+import { useAnalytics } from '@/lib/analytics'
 import { DEFAULT_CODE_LENGTH, normalizeCodeLength, sanitizeCode } from '@/lib/authCode'
 
 const RESEND_COOLDOWN = 30
@@ -14,7 +14,7 @@ type Step = 'pick' | 'form'
 // ─── ROLE PICKER ─────────────────────────────────────────────────────────────
 
 function RolePicker({ onPick }: { onPick: (role: Role) => void }) {
-  const ph = usePostHog()
+  const ph = useAnalytics()
 
   const handlePick = (role: Role) => {
     ph?.capture('signup_role_selected', { role })
@@ -143,7 +143,7 @@ function RolePicker({ onPick }: { onPick: (role: Role) => void }) {
 
 function SignupForm({ initialRole, onBack, next = '', prefillEmail = '' }: { initialRole: Role; onBack: () => void; next?: string; prefillEmail?: string }) {
   const router = useRouter()
-  const ph = usePostHog()
+  const ph = useAnalytics()
 
   const [role, setRole] = useState<Role>(initialRole)
   const [stage, setStage] = useState<'form' | 'code'>('form')

@@ -5,7 +5,7 @@ import PostHogProvider from '@/components/PostHogProvider'
 // Mounted at the root, not in the marketing layout, so the way back to Honey
 // exists on every page of the site. It hides itself on the signed-in portals
 // and on /honey — see HIDDEN_PREFIXES in the component.
-import HoneyBubble from '@/components/HoneyBubble'
+import HoneyBubbleGate from '@/components/HoneyBubbleGate'
 // The waiting state of the whole product. Both are mounted at the root rather
 // than per portal: the stylesheet has to be in the first paint of every route
 // (a `loading.tsx` can render before any page component exists), and the bar
@@ -154,7 +154,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
         />
         <PostHogProvider>{children}</PostHogProvider>
-        <HoneyBubble />
+        <HoneyBubbleGate />
 
         {/* Meta Pixel */}
         <Script id="meta-pixel" strategy="afterInteractive">{`

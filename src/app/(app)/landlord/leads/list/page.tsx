@@ -5,7 +5,7 @@ import { supabase, getCurrentUser } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
 import { getLeadsForSlugs, updateLeadStatus } from '@/lib/leads'
 import type { Lead } from '@/lib/leads'
-import { usePostHog } from 'posthog-js/react'
+import { useAnalytics } from '@/lib/analytics'
 import PhoneInput, { formatPhoneDisplay } from '@/components/ui/PhoneInput'
 import Link from 'next/link'
 
@@ -122,7 +122,7 @@ function urgencyOf(lead: Lead): 'urgent' | 'hot' | 'warm' | 'normal' {
 
 export default function LeadsListPage() {
   const router = useRouter()
-  const ph = usePostHog()
+  const ph = useAnalytics()
   const [userId, setUserId] = useState<string | null>(null)
   const [leads, setLeads] = useState<Lead[]>([])
   const [properties, setProperties] = useState<Property[]>([])

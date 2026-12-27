@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, use } from 'react'
-import { usePostHog } from 'posthog-js/react'
+import { useAnalytics } from '@/lib/analytics'
 
 type Step = 1 | 2 | 3
 
@@ -48,7 +48,7 @@ const GENDER_OPTIONS = ['Man', 'Woman', 'Non-binary', 'Prefer not to say']
 
 export default function PreScreenPage({ params }: { params: Promise<{ leadId: string }> }) {
   const { leadId } = use(params)
-  const ph = usePostHog()
+  const ph = useAnalytics()
 
   const [leadInfo, setLeadInfo] = useState<LeadInfo | null>(null)
   const [loading, setLoading] = useState(true)

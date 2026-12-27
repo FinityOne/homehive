@@ -2,7 +2,7 @@
 
 import '@/styles/brand-tokens.css'
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { usePostHog } from 'posthog-js/react'
+import { useAnalytics } from '@/lib/analytics'
 import { supabase } from '@/lib/supabase'
 import { schoolYearLongLabel } from '@/lib/schoolYear'
 import { Property } from '@/lib/properties'
@@ -244,7 +244,7 @@ export default function PropertyPageClient({
     return () => window.removeEventListener('keydown', handler)
   }, [roomLightbox, roomLbPrev, roomLbNext, closeRoomLightbox, zoom.scale, clampPan])
 
-  const ph = usePostHog()
+  const ph = useAnalytics()
 
   const guestName   = resolvedSearch?.name || ''
   const customMsg   = resolvedSearch?.msg  || ''

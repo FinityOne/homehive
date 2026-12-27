@@ -1,42 +1,48 @@
 'use client'
 
-import posthog from 'posthog-js'
-import { PostHogProvider as PHProvider, usePostHog } from 'posthog-js/react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { useEffect, Suspense } from 'react'
+import { analytics, scheduleAnalytics } from '@/lib/analytics'
 
-// const isProd = process.env.NODE_ENV === 'production'
-
-if (typeof window !== 'undefined') {
-  posthog.init(process.env.NEXT_PUBLIC_POSTHOG_KEY!, {
-    api_host: '/ingest',
-    ui_host: 'https://us.posthog.com',
-    capture_pageview: false, // we handle this manually below for SPA routing
-    capture_pageleave: true,
-  })
-}
-
+/**
+ * Starts analytics and reports route changes — without putting the SDK in the
+ * first load.
+ *
+ * This used to `import posthog from 'posthog-js'` at module scope and init it
+ * as a side effect of being imported, which made a 240 KB analytics SDK part
+ * of the first JavaScript every page of the site needed. It now hands that off
+ * to `@/lib/analytics`, which fetches posthog-js on idle and replays whatever
+ * was captured in the meantime.
+ *
+ * There is no longer a context provider in the tree: `useAnalytics()` returns
+ * a module singleton, so nothing here renders anything, and nothing a page
+ * draws is waiting on it.
+ */
 function PageViewTracker() {
   const pathname = usePathname()
   const searchParams = useSearchParams()
-  const ph = usePostHog()
 
   useEffect(() => {
-    // if (!isProd) return
-    const url = pathname + (searchParams.toString() ? `?${searchParams.toString()}` : '')
-    ph?.capture('$pageview', { $current_url: window.location.origin + url })
-  }, [pathname, searchParams, ph])
+    const qs = searchParams.toString()
+    const url = pathname + (qs ? `?${qs}` : '')
+    analytics.capture('$pageview', { $current_url: window.location.origin + url })
+  }, [pathname, searchParams])
 
   return null
 }
 
 export default function PostHogProvider({ children }: { children: React.ReactNode }) {
+  // Kicked off once, from the root. Every `capture` before it lands is queued.
+  useEffect(() => scheduleAnalytics(), [])
+
   return (
-    <PHProvider client={posthog}>
+    <>
+      {/* Suspense because useSearchParams opts its subtree into client
+          rendering, and that must not reach the page below. */}
       <Suspense fallback={null}>
         <PageViewTracker />
       </Suspense>
       {children}
-    </PHProvider>
+    </>
   )
 }
