@@ -121,6 +121,8 @@ export default function AdminPropertiesPage() {
   const [ageFilter, setAgeFilter] = useState<AgeKey>('all')
   const [sortKey, setSortKey] = useState<SortKey>('newest')
   const [page, setPage] = useState(1)
+  /** What the last feature toggle did — including whether it emailed anyone. */
+  const [featureNote, setFeatureNote] = useState<string | null>(null)
   const PAGE_SIZE = 25
 
   // One timestamp for the whole table, taken when the rows arrive rather than
@@ -171,9 +173,34 @@ export default function AdminPropertiesPage() {
   const newest = listings.reduce<string | null>(
     (acc, l) => (!acc || l.created_at > acc ? l.created_at : acc), null)
 
+  /**
+   * Feature / unfeature a listing.
+   *
+   * Goes through the API rather than writing `is_featured` from the browser,
+   * because featuring is no longer decoration: it is what puts a listing on
+   * the home page, and it emails the landlord. Both of those belong on the
+   * server behind the admin gate.
+   *
+   * The row is updated optimistically and rolled back if the call fails, so a
+   * star cannot sit lit over a listing that was never featured.
+   */
   const toggleFeatured = async (id: string, current: boolean) => {
-    const { error } = await supabase.from('properties').update({ is_featured: !current }).eq('id', id)
-    if (!error) setListings(prev => prev.map(l => l.id === id ? { ...l, is_featured: !current } : l))
+    const next = !current
+    setListings(prev => prev.map(l => l.id === id ? { ...l, is_featured: next } : l))
+    try {
+      const res = await fetch(`/api/admin/properties/${id}/feature`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ featured: next }),
+      })
+      if (!res.ok) throw new Error(String(res.status))
+      const body = await res.json().catch(() => ({})) as { emailed?: boolean }
+      if (next) setFeatureNote(body.emailed ? 'Featured — the landlord has been emailed.' : 'Featured. No email sent (already announced, or no owner email on file).')
+      else setFeatureNote('Removed from the home page. No email sent.')
+    } catch {
+      setListings(prev => prev.map(l => l.id === id ? { ...l, is_featured: current } : l))
+      setFeatureNote('Could not change featured status — nothing was saved.')
+    }
   }
 
   const filtered = listings.filter(l => {
@@ -344,6 +371,23 @@ export default function AdminPropertiesPage() {
           </Link>
         </div>
 
+        {/* The star is now a publishing control — say what it just did,
+            including whether a landlord was emailed, so an admin curating the
+            home page is never guessing. */}
+        {featureNote && (
+          <div
+            role="status"
+            style={{ margin: '0 0 12px', padding: '10px 14px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', fontSize: '13px', color: '#166534', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}
+          >
+            <span>{featureNote}</span>
+            <button
+              onClick={() => setFeatureNote(null)}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#166534', fontSize: '15px', lineHeight: 1 }}
+              aria-label="Dismiss"
+            >×</button>
+          </div>
+        )}
+
         <div className="p-table-wrap">
           <table className="p-table">
             <thead>
@@ -372,7 +416,9 @@ export default function AdminPropertiesPage() {
                         {l.is_test && <span className="test-pill">TEST</span>}
                         <span
                           className="featured-star"
-                          title={l.is_featured ? 'Click to unfeature' : 'Click to feature'}
+                          title={l.is_featured
+                            ? 'Featured — on the home page. Click to remove it (no email sent).'
+                            : 'Click to feature: puts it on the home page and emails the landlord.'}
                           onClick={e => { e.stopPropagation(); toggleFeatured(l.id, l.is_featured ?? false) }}
                         >
                           {l.is_featured ? '⭐' : '☆'}

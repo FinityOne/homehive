@@ -32,7 +32,7 @@ const supabaseAdmin = createClient(
 /** Categories a link may unsubscribe from. Transactional mail is not on this list and never will be. */
 const ALLOWED = new Set([
   'landlord_activation', 'lead_followup', 'maintenance_digest', 'landlord_share_kit',
-  'housing_request_followup', 'weekly_roundup',
+  'housing_request_followup', 'weekly_roundup', 'featured_listing',
 ])
 
 const LABELS: Record<string, string> = {
@@ -42,6 +42,7 @@ const LABELS: Record<string, string> = {
   landlord_share_kit: 'share kits with links and copy for your listings',
   housing_request_followup: 'emails about places that match what you’re looking for',
   weekly_roundup: 'the weekly roundup of what’s new near campus',
+  featured_listing: 'news about your listings being featured on the home page',
 }
 
 type Outcome = 'done' | 'invalid' | 'error'

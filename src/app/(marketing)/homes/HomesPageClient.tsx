@@ -117,8 +117,17 @@ function HomeCard({ home, onHover, featured = false, rank, observe }: {
         {/* Save to shortlist */}
         <SaveButton slug={home.slug} />
 
+        {/* Featured tag. Read off `home.is_featured`, NOT the `featured`
+            layout prop above it — that prop only says this card is being
+            drawn double-width in the featured row, and the tag has to mean
+            the same thing here as it does on the home page. */}
+        {home.is_featured && <div className="hc2-feat-badge">⭐ Featured</div>}
+
         {/* Type badge */}
-        <div className="hc2-type-badge" style={{ background: tc.bg, color: tc.color, border: `1px solid ${tc.border}` }}>
+        <div
+          className="hc2-type-badge"
+          style={{ background: tc.bg, color: tc.color, border: `1px solid ${tc.border}`, ...(home.is_featured ? { top: '38px' } : {}) }}
+        >
           {isRented ? 'Rented' : tc.label}
         </div>
 
@@ -372,6 +381,12 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
 
         /* ── OVERLAYS ── */
         .hc2-type-badge { position: absolute; top: 10px; left: 10px; font-size: 10px; font-weight: 700; padding: 4px 10px; border-radius: 100px; backdrop-filter: blur(8px); letter-spacing: 0.3px; text-transform: uppercase; }
+        /* Maroon, matching the tag on the home page so the two surfaces say
+           the same word in the same colour. Not honey: gold belongs to the one
+           call to action on a page, not to a label repeated down a grid. */
+        .hc2-feat-badge { position: absolute; top: 10px; left: 10px; z-index: 2; font-size: 10px; font-weight: 800;
+          padding: 4px 10px; border-radius: 100px; letter-spacing: 0.3px; text-transform: uppercase;
+          background: rgba(108,0,42,0.92); backdrop-filter: blur(8px); color: #fff; }
         .hc2-price { position: absolute; bottom: 11px; left: 13px; color: #fff; font-family: var(--hh-font-display); font-size: 20px; font-weight: 380; letter-spacing: -0.3px; line-height: 1.2; text-shadow: 0 1px 6px rgba(0,0,0,0.3); }
         .hc2-price span { font-family: var(--hh-font-ui); font-size: 11px; font-weight: 400; opacity: 0.82; }
         .hc2-arrow {

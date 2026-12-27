@@ -59,6 +59,11 @@ export type EmailType =
   // claim token that hands it back to them. It is also the one place that
   // says, in a subject line, that the listing is not live yet.
   | 'listing_draft_saved'
+  // An admin featured this listing — it is now on the home page. About the
+  // reader's own property and caused by somebody acting on it, so it is sent
+  // on the toggle; the one-off backfill announcement still checks
+  // `email_opt_outs` before quietly mailing a whole audience at once.
+  | 'listing_featured'
 
 /**
  * Record an email we sent.
