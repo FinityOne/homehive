@@ -32,6 +32,17 @@ export const MAP_INK_MUTED = '#6E5B59'
 export const MAP_MAROON = '#8C1D40'
 export const MAP_MAROON_DEEP = '#5E1230'
 export const MAP_GOLD = '#FFC627'
+/**
+ * The brighter gold a featured pin wears.
+ *
+ * The brand gold is a tone for accents on cream; against a pale basemap, under
+ * a drop shadow, it reads as dull mustard and a featured listing looked like a
+ * cheaper version of the maroon pins around it. This is the same hue lifted far
+ * enough to be the first thing the eye lands on. It is only ever a *fill* —
+ * the text on top of it stays maroon ink, because gold lettering on gold is the
+ * 1.6:1 contrast trap this palette is full of.
+ */
+export const MAP_GOLD_BRIGHT = '#FFD84D'
 
 /**
  * How hard the **raster fallback** is pushed into the background.
