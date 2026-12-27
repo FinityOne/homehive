@@ -1,7 +1,7 @@
 'use client'
 
 import '@/styles/brand-tokens.css'
-import { Suspense, useState, useEffect } from 'react'
+import { Suspense, useState, useEffect, useCallback, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { getProperties, type Property } from '@/lib/properties'
@@ -16,6 +16,7 @@ import {
 } from '@/lib/heroActivity'
 import SaveButton from '@/components/SaveButton'
 import { QUICK_ACTION_EVENT } from '@/lib/honeyQuickActions'
+import { featuredHomes, heroSlides, moveInLabel } from '@/lib/featuredHomes'
 
 // ─── TRUST SECTION ────────────────────────────────────────────────────────────
 const TRUST_ITEMS = [
@@ -98,8 +99,12 @@ function SkeletonRow() {
 
 // ─── BUDGET POPOVER ───────────────────────────────────────────────────────────
 // ─── LISTING CARD ───────────────────────────────────────────────────────────
-function ListingCard({ h }: { h: Property }) {
+function ListingCard({ h, today }: { h: Property; today: string }) {
   const img = h.images?.[0]
+  // The shelf is ordered by move-in date, so each card says what its place in
+  // that order is based on. `today` is passed down rather than read from the
+  // clock here so every card on a render agrees on what "now" is.
+  const moveIn = moveInLabel(h, today)
   const dist = typeof h.asu_distance === 'number'
     ? (h.asu_distance <= 0.4 ? 'Walk to ASU' : `${h.asu_distance} mi to ASU`)
     : null
@@ -110,7 +115,12 @@ function ListingCard({ h }: { h: Property }) {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {img ? <img src={img} alt={h.name} loading="lazy" /> : <div className="lc-media-ph">🏠</div>}
         <SaveButton slug={h.slug} />
-        {typeLabel && <span className="lc-type">{typeLabel}</span>}
+        {/* The Featured tag goes where the type badge used to sit alone: a
+            featured home keeps its type label, the tag sits above it. Drawn
+            from `is_featured` on the row rather than from the card's position
+            in a list, so it means the same thing on every surface. */}
+        {h.is_featured && <span className="lc-feat">⭐ Featured</span>}
+        {typeLabel && <span className={`lc-type${h.is_featured ? ' lc-type--under' : ''}`}>{typeLabel}</span>}
         {dist && <span className="lc-badge">📍 {dist}</span>}
       </div>
       <div className="lc-body">
@@ -125,6 +135,7 @@ function ListingCard({ h }: { h: Property }) {
       </div>
       <div className="lc-foot">
         <div className="lc-price"><strong>${h.price?.toLocaleString()}</strong> <span>/mo</span></div>
+        {moveIn && <span className="lc-movein">{moveIn}</span>}
       </div>
     </a>
   )
@@ -305,11 +316,19 @@ function BrowseByBand() {
  */
 const HERO_SLUG = 'delrio-house'
 
-export function pickHeroHome(list: Property[]): Property | null {
-  return list.find(p => p.slug === HERO_SLUG)
-    ?? list.find(p => p.is_featured)
-    ?? list[0]
-    ?? null
+/**
+ * The homes the hero rotates through: the featured shelf, soonest move-in
+ * first, with the listing we have full photography for brought to the front
+ * *if it is on the shelf*.
+ *
+ * The hero no longer falls back to `list[0]` when nothing is featured. It used
+ * to, and that would now be a lie by omission: the page below it says these
+ * are the featured homes, so a hero showing an unfeatured listing would
+ * contradict it. An empty shelf gives an empty hero, which is the signal an
+ * admin needs that nothing is featured.
+ */
+export function pickHeroSlides(list: Property[]): Property[] {
+  return heroSlides(list, HERO_SLUG)
 }
 
 /**
@@ -413,7 +432,7 @@ function BrowsingNow() {
  *      raw `<img>` because these photos are served from an R2 bucket that is
  *      not in next.config's `remotePatterns` — next/image would reject it.
  */
-function HeroShotBackdrop({ home }: { home: Property }) {
+function HeroShotBackdrop({ home, eager = true }: { home: Property; eager?: boolean }) {
   const img = home.images?.[0]
   const perRoom = home.rental_mode === 'by_room'
   // Only meaningful when the home is let by the room — a whole-home listing is
@@ -427,7 +446,11 @@ function HeroShotBackdrop({ home }: { home: Property }) {
         <img
           src={img}
           alt={`${home.name} — ${home.beds}-bedroom student home near ASU in Tempe, AZ`}
-          fetchPriority="high"
+          /* Only the first slide is the LCP element. The rest of the slider
+             loads lazily and at normal priority, so adding featured homes to
+             the rotation cannot make the first screen slower. */
+          fetchPriority={eager ? 'high' : 'auto'}
+          loading={eager ? 'eager' : 'lazy'}
           decoding="async"
         />
       ) : (
@@ -491,6 +514,118 @@ function HeroShotListing({ home }: { home: Property }) {
         <span className="lead-cta-arrow" aria-hidden="true">→</span>
       </span>
     </Link>
+  )
+}
+
+// ─── HERO SLIDER ─────────────────────────────────────────────────────────────
+/**
+ * The hero rotates through the featured homes instead of showing one.
+ *
+ * Built as a crossfade over stacked layers rather than a horizontal track:
+ * the hero is a full-bleed photograph with copy written on it, and a
+ * translating track would drag that copy across the screen with it. Every
+ * slide is in the DOM from the first paint, so the HTML a crawler or a
+ * JS-disabled visitor sees still names every featured home.
+ *
+ * Three things it deliberately does:
+ *   • Stops rotating the moment anyone touches it — a photo that slides away
+ *     mid-read is worse than no rotation at all. Clicking a dot or an arrow is
+ *     a decision, and the slider does not then override it.
+ *   • Honours `prefers-reduced-motion` by not auto-advancing at all. The dots
+ *     and arrows still work, so the content is never unreachable.
+ *   • Pauses while the tab is hidden, so a background tab does not burn
+ *     through the whole shelf and land on an arbitrary home.
+ */
+const HERO_ROTATE_MS = 6500
+
+function HeroSlider({ homes, children }: { homes: Property[]; children: React.ReactNode }) {
+  const [index, setIndex] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const count = homes.length
+
+  const go = useCallback((next: number) => {
+    setPaused(true)
+    setIndex(((next % count) + count) % count)
+  }, [count])
+
+  useEffect(() => {
+    if (count < 2 || paused) return
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+
+    let timer = window.setTimeout(function tick() {
+      // A hidden tab does not advance: coming back to the page should show the
+      // home you left, not the end of the rotation.
+      if (!document.hidden) setIndex(i => (i + 1) % count)
+      timer = window.setTimeout(tick, HERO_ROTATE_MS)
+    }, HERO_ROTATE_MS)
+
+    return () => window.clearTimeout(timer)
+  }, [count, paused])
+
+  // The shelf can change under us (client-side refetch fallback). Clamp rather
+  // than leaving the index pointing past the end, which would blank the hero.
+  useEffect(() => { setIndex(i => (i < count ? i : 0)) }, [count])
+
+  const current = homes[Math.min(index, count - 1)]
+
+  return (
+    <section
+      className="hh-shot"
+      aria-roledescription="carousel"
+      aria-label="Featured homes near ASU"
+      onMouseEnter={() => setPaused(true)}
+      onFocusCapture={() => setPaused(true)}
+    >
+      {homes.map((home, i) => (
+        <div
+          key={home.slug}
+          className={`hh-slide${i === index ? ' is-current' : ''}`}
+          aria-hidden={i === index ? undefined : true}
+          // Inert when off-screen, so a tab press cannot land on a link inside
+          // a photo nobody can see.
+          {...(i === index ? {} : { inert: '' as unknown as boolean })}
+        >
+          <HeroShotBackdrop home={home} eager={i === 0} />
+        </div>
+      ))}
+
+      <div className="hh-shot-inner">
+        {children}
+
+        {/* The home this photograph actually is, named at its foot. */}
+        {current && <HeroShotListing home={current} />}
+
+        {count > 1 && (
+          <div className="hh-slider-nav">
+            <button
+              type="button"
+              className="hh-slider-arrow"
+              onClick={() => go(index - 1)}
+              aria-label="Previous featured home"
+            >‹</button>
+            <div className="hh-slider-dots" role="tablist" aria-label="Featured homes">
+              {homes.map((home, i) => (
+                <button
+                  key={home.slug}
+                  type="button"
+                  role="tab"
+                  aria-selected={i === index}
+                  aria-label={home.name}
+                  className={`hh-slider-dot${i === index ? ' is-current' : ''}`}
+                  onClick={() => go(i)}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              className="hh-slider-arrow"
+              onClick={() => go(index + 1)}
+              aria-label="Next featured home"
+            >›</button>
+          </div>
+        )}
+      </div>
+    </section>
   )
 }
 
@@ -749,15 +884,42 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
     return () => window.removeEventListener(QUICK_ACTION_EVENT, onAction)
   }, [])
 
-  // The hero already shows one home at full size; repeating it as the first
-  // card below reads as a bug, so it comes out of the grid.
-  const heroHome = pickHeroHome(properties)
+  // The home page is a curated shelf now, not a catalogue: only featured
+  // listings appear on it, soonest move-in first. Everything live is still one
+  // click away at /homes, and `properties.length` below still counts all of it
+  // — the CTA would be lying if it counted only the shelf.
+  const shelf = useMemo(() => featuredHomes(properties), [properties])
+  const slides = useMemo(() => pickHeroSlides(properties), [properties])
 
-  // Listings-first: surface featured, then closest/best-scored homes immediately.
-  const gridHomes = properties
-    .filter(p => p.slug !== heroHome?.slug)
-    .sort((a, b) => (b.is_featured ? 1 : 0) - (a.is_featured ? 1 : 0) || (b.asu_score || 0) - (a.asu_score || 0))
-    .slice(0, 12)
+  // One "today" per render, in Phoenix — the day boundary every date in this
+  // product is decided on. Computed once so every card on the page agrees.
+  const today = useMemo(
+    () => new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Phoenix', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(new Date()),
+    [],
+  )
+
+  /* The pitch and the single action, as one short block. Short on purpose:
+     every line here is a line of photograph it covers. Lifted out of the hero
+     markup so the slider and the empty state render the identical head rather
+     than two copies that can drift apart. */
+  const heroHead = (
+    <div className="hh-shot-head">
+      <div className="lead-live lead-live--onshot">
+        <span className="lead-live-dot" aria-hidden="true" />
+        {loading
+          ? 'Verified homes for ASU students · Tempe'
+          : `${properties.length} verified ${properties.length === 1 ? 'home' : 'homes'} live for ASU students`}
+      </div>
+      <h1 className="lead-h1 lead-h1--onshot">
+        Housing near ASU,<br />
+        <em>found in minutes.</em>
+      </h1>
+
+      <HeroSearch homeCount={properties.length} loading={loading} />
+    </div>
+  )
 
   return (
     <>
@@ -863,6 +1025,36 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
                there for copy pinned to the left edge — centred text over it
                read bright on one side and dim on the other. */
             radial-gradient(ellipse 78% 62% at 50% 46%, rgba(28,8,16,0.52) 0%, rgba(28,8,16,0.16) 68%, rgba(28,8,16,0) 100%); }
+
+        /* ── HERO SLIDER ──
+           Stacked layers that crossfade, not a translating track: the hero's
+           copy is written ON the photograph, and sliding the photo sideways
+           would drag the headline across the screen with it. Only opacity is
+           animated, which is the one property that composites without a
+           repaint of the whole band.
+
+           Every slide is in the DOM from first paint — the off-screen ones are
+           just transparent — so the markup a crawler or a JS-disabled visitor
+           reads still names every featured home. */
+        .hh-slide { position: absolute; inset: 0; z-index: 0; opacity: 0; transition: opacity 0.8s ease;
+          pointer-events: none; }
+        .hh-slide.is-current { opacity: 1; pointer-events: auto; }
+        @media (prefers-reduced-motion: reduce) { .hh-slide { transition: none; } }
+
+        /* Dots and arrows: white glass, never a fill. The band still has
+           exactly one honey element and it is not in here. */
+        .hh-slider-nav { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: -6px; }
+        .hh-slider-arrow { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+          border-radius: 50%; border: 1px solid rgba(255,255,255,0.4); background: rgba(255,255,255,0.14);
+          backdrop-filter: blur(8px); color: #fff; font-size: 19px; line-height: 1; cursor: pointer; padding: 0 0 2px;
+          transition: background 0.15s, border-color 0.15s; }
+        .hh-slider-arrow:hover { background: rgba(255,255,255,0.28); border-color: rgba(255,255,255,0.7); }
+        .hh-slider-arrow:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+        .hh-slider-dots { display: flex; align-items: center; gap: 7px; }
+        .hh-slider-dot { width: 7px; height: 7px; padding: 0; border-radius: 50%; border: none; cursor: pointer;
+          background: rgba(255,255,255,0.42); transition: background 0.15s, width 0.15s; }
+        .hh-slider-dot.is-current { background: #fff; width: 20px; border-radius: 100px; }
+        .hh-slider-dot:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 
         /* The 1200px column, re-established inside a full-bleed section. */
         .hh-shot-inner { position: relative; z-index: 2; width: 100%; max-width: 1200px; margin: 0 auto;
@@ -1059,10 +1251,24 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
         .lc-meta { font-size: 13px; color: var(--hh-text-muted); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         /* margin-top:auto is what holds the price line to the bottom of the
            card rather than to the bottom of the text above it. */
-        .lc-foot { margin-top: auto; padding: 11px 15px 13px; border-top: 1px solid var(--hh-border-faint); }
+        .lc-foot { margin-top: auto; padding: 11px 15px 13px; border-top: 1px solid var(--hh-border-faint);
+          display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
         .lc-price { font-size: 14px; color: var(--hh-text); }
         .lc-price strong { font-size: 17px; font-weight: 700; }
         .lc-price span { color: var(--hh-text-muted); font-size: 13px; }
+        /* Why the shelf is in the order it is in. Quiet — it is a fact about
+           the card, not a thing to click. */
+        .lc-movein { font-size: 11.5px; font-weight: 600; color: var(--hh-text-muted); white-space: nowrap; }
+
+        /* ── FEATURED TAG ──
+           Maroon, not honey: gold is reserved for the single call to action on
+           any surface, and a tag that wears the CTA's colour on every card
+           turns the whole grid into a row of buttons. The type badge steps
+           down to make room for it rather than the two overlapping. */
+        .lc-feat { position: absolute; top: 12px; left: 12px; display: inline-flex; align-items: center; gap: 4px;
+          background: rgba(108,0,42,0.92); backdrop-filter: blur(8px); color: #fff; font-size: 10px; font-weight: 800;
+          text-transform: uppercase; letter-spacing: 0.06em; padding: 4px 9px; border-radius: 6px; z-index: 2; }
+        .lc-type--under { top: 40px; }
         @media (max-width: 600px) {
           .lc-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 12px; }
           .lc-card { border-radius: 14px; }
@@ -1251,35 +1457,19 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
            escaping it with negative margins or `100vw` — that trick measures
            the viewport *including* the scrollbar and is exactly what once let
            this page scroll sideways on a phone. See `.lead-band`. */}
-      <section className="hh-shot">
-        {heroHome
-          ? <HeroShotBackdrop home={heroHome} />
-          /* No listing to show: the band keeps its shape and its gradient
-             rather than collapsing the headline onto bare cream. */
-          : <div className="hh-shot-bg"><div className="hh-shot-ph" aria-hidden="true">🏠</div><div className="hh-shot-scrim" aria-hidden="true" /></div>}
-
-        <div className="hh-shot-inner">
-          {/* The pitch and the single action, as one short block. Short on
-              purpose: every line here is a line of photograph it covers. */}
-          <div className="hh-shot-head">
-            <div className="lead-live lead-live--onshot">
-              <span className="lead-live-dot" aria-hidden="true" />
-              {loading
-                ? 'Verified homes for ASU students · Tempe'
-                : `${properties.length} verified ${properties.length === 1 ? 'home' : 'homes'} live for ASU students`}
-            </div>
-            <h1 className="lead-h1 lead-h1--onshot">
-              Housing near ASU,<br />
-              <em>found in minutes.</em>
-            </h1>
-
-            <HeroSearch homeCount={properties.length} loading={loading} />
-          </div>
-
-          {/* The home this photograph actually is, named at its foot. */}
-          {heroHome && <HeroShotListing home={heroHome} />}
-        </div>
-      </section>
+      {slides.length > 0 ? (
+        <HeroSlider homes={slides}>{heroHead}</HeroSlider>
+      ) : (
+        /* Nothing featured: the band keeps its shape and its gradient rather
+           than collapsing the headline onto bare cream. It deliberately does
+           NOT fall back to an unfeatured listing — the page below says these
+           are the featured homes, and a hero contradicting it is worse than
+           an empty one. */
+        <section className="hh-shot">
+          <div className="hh-shot-bg"><div className="hh-shot-ph" aria-hidden="true">🏠</div><div className="hh-shot-scrim" aria-hidden="true" /></div>
+          <div className="hh-shot-inner">{heroHead}</div>
+        </section>
+      )}
 
       <div className="wrap">
 
@@ -1325,15 +1515,31 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           </>
         ) : (
           <>
+            {/* The shelf. Only featured homes reach this grid — the whole
+                catalogue lives at /homes, and the CTA under it still counts
+                every live listing, not just the featured ones, because a
+                visitor clicking "see all" is being told how many there are. */}
             <div className="grid-head">
-              <h2 className="grid-title">Homes for rent near ASU</h2>
+              <h2 className="grid-title">Featured homes near ASU</h2>
               <p className="grid-sub">
-                {properties.length} verified {properties.length === 1 ? 'listing' : 'listings'} in Tempe · editor&rsquo;s picks first, then closest to campus
+                {shelf.length > 0
+                  ? <>Hand-picked by HomeHive · soonest move-in first</>
+                  : <>Nothing featured right now — browse every verified listing in Tempe</>}
               </p>
             </div>
-            <div className="lc-grid">
-              {gridHomes.map(h => <ListingCard key={h.slug} h={h} />)}
-            </div>
+            {shelf.length > 0 ? (
+              <div className="lc-grid">
+                {shelf.map(h => <ListingCard key={h.slug} h={h} today={today} />)}
+              </div>
+            ) : (
+              <div style={{ textAlign: 'center', padding: '48px 20px', border: '1px dashed var(--hh-border-faint)', borderRadius: 16 }}>
+                <div style={{ fontSize: '28px', marginBottom: '10px' }}>⭐</div>
+                <div style={{ fontFamily: 'var(--hh-font-display)', fontSize: '20px', fontWeight: 300, color: 'var(--hh-text)', marginBottom: '6px' }}>No featured homes yet</div>
+                <div style={{ fontSize: '14px', color: 'var(--hh-text-muted)' }}>
+                  {properties.length} verified {properties.length === 1 ? 'listing is' : 'listings are'} live in Tempe right now.
+                </div>
+              </div>
+            )}
             <div style={{ textAlign: 'center', marginTop: 28 }}>
               <Link href="/homes" className="lead-cta lead-cta--ghost">
                 <span>See all {properties.length} homes</span>
