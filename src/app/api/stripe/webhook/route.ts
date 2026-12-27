@@ -3,6 +3,7 @@ import { stripeSecretKey, stripeWebhookSecret } from '@/lib/stripeEnv'
 import { createClient } from '@supabase/supabase-js'
 import { settleRentPayment, revertRentPayment } from '@/lib/rentSettlement'
 import { syncSubscription } from '@/lib/landlordPlanServer'
+import { notifyAdminsOfPlanPayment } from '@/lib/landlordPlanNotify'
 import { NextRequest } from 'next/server'
 
 function getStripe() { return new Stripe(stripeSecretKey()) }
@@ -71,6 +72,15 @@ export async function POST(req: NextRequest) {
         if (!landlordId || !plan || !subId) break
         const sub = await stripe.subscriptions.retrieve(subId)
         await syncSubscription(supabaseAdmin, landlordId, plan, sub)
+        // Tell the admins someone paid. Claimed, so the success redirect
+        // confirming the same session does not mail a second copy.
+        await notifyAdminsOfPlanPayment(supabaseAdmin, {
+          landlordId,
+          planType: plan,
+          stripeSubscriptionId: sub.id,
+          amountCents: session.amount_total,
+          source: 'webhook',
+        })
         break
       }
 
@@ -86,6 +96,20 @@ export async function POST(req: NextRequest) {
           .from('landlord_plans').select('plan_type').eq('landlord_id', landlordId).maybeSingle()
         const plan = sub.metadata?.plan ?? current?.plan_type ?? 'starter'
         await syncSubscription(supabaseAdmin, landlordId, plan, sub)
+        // A tier change bought through the Stripe portal never passes through
+        // checkout, so this is the only place it can be announced. The claim is
+        // keyed on (subscription, plan): a renewal or a card update re-enters
+        // here with the same tier and mails nothing, while a move to a new tier
+        // is a new plan paid for and earns its notice. No amount is quoted — a
+        // proration is not a figure this event carries.
+        if ((sub.status === 'active' || sub.status === 'trialing') && plan !== current?.plan_type) {
+          await notifyAdminsOfPlanPayment(supabaseAdmin, {
+            landlordId,
+            planType: plan,
+            stripeSubscriptionId: sub.id,
+            source: 'webhook',
+          })
+        }
         break
       }
 
