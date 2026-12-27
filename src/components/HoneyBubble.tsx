@@ -70,33 +70,11 @@ import {
   type HoneyListing,
   type PageActionId,
 } from '@/lib/honeyQuickActions'
+import { hidden, lifted } from './honeyBubbleRoutes'
 
-/**
- * The signed-in portals — the `(app)` route group — plus Honey's own page.
- * Everything else on the site gets the launcher.
- */
-const HIDDEN_PREFIXES = [
-  HONEY_PATH,
-  '/admin',
-  '/dashboard',
-  '/landlord',
-  '/profile',
-  '/groups',
-] as const
-
-/** Public routes that already own the bottom of the screen. */
-const LIFTED_PREFIXES = ['/looking', '/list-your-place', '/homes/'] as const
-
-const matches = (pathname: string, prefixes: readonly string[]) =>
-  prefixes.some(p => pathname === p || pathname.startsWith(p.endsWith('/') ? p : `${p}/`))
-
-function hidden(pathname: string): boolean {
-  return matches(pathname, HIDDEN_PREFIXES)
-}
-
-function lifted(pathname: string): boolean {
-  return matches(pathname, LIFTED_PREFIXES)
-}
+// Which routes get a launcher now lives in `honeyBubbleRoutes.ts`, so the gate
+// that decides whether to load this file at all can read the list without
+// importing this file. `HoneyBubbleGate` is what the root layout mounts.
 
 const DISMISS_KEY = 'hh.honey.dismissed'
 const PEEKED_KEY = 'hh.honey.peeked'

@@ -5,7 +5,7 @@ import { useState, useMemo, useEffect, useRef, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { getProperties, Property } from '@/lib/properties'
-import { usePostHog } from 'posthog-js/react'
+import { useAnalytics } from '@/lib/analytics'
 import SaveButton from '@/components/SaveButton'
 import { createImpressionTracker, trackListingEvent } from '@/lib/listingEvents'
 import BrowseMap from '@/components/listing/BrowseMap'
@@ -178,7 +178,7 @@ function SectionHeading({ label, count }: { label: string; count: number }) {
 
 // ─── MAIN PAGE ───────────────────────────────────────────────────────────────
 function HomesPageInner({ initialProperties }: { initialProperties?: Property[] }) {
-  const ph = usePostHog()
+  const ph = useAnalytics()
   const initialFilters = useInitialFilters()
   const hasInitial = !!(initialProperties && initialProperties.length > 0)
   const [properties, setProperties] = useState<Property[]>(initialProperties ?? [])
