@@ -11,6 +11,7 @@ import {
   PropertyRoom,
 } from '@/lib/properties'
 import Link from 'next/link'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 export default function EditMediaPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = use(params)
@@ -174,9 +175,11 @@ export default function EditMediaPage({ params }: { params: Promise<{ slug: stri
 
   if (loading) {
     return (
-      <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Inter', sans-serif", fontSize: '14px', color: '#897174' }}>
-        Loading…
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="cards" label="this listing’s photos" rows={6} />
     )
   }
 

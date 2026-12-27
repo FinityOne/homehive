@@ -11,6 +11,7 @@ import {
   Property,
 } from '@/lib/properties'
 import Link from 'next/link'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 type NearbyRow = { place: string; travel_time: string }
 
@@ -119,9 +120,11 @@ export default function EditDetailsPage({ params }: { params: Promise<{ slug: st
 
   if (loading) {
     return (
-      <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'DM Sans', sans-serif", fontSize: '14px', color: '#9b9b9b' }}>
-        Loading...
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="form" label="this listing" rows={6} />
     )
   }
 

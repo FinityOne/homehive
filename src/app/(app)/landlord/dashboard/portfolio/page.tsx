@@ -23,6 +23,7 @@ import {
   fmtFull, fmtCurrency, daysUntil,
 } from '../overview'
 import { formatLeaseDate } from '@/lib/leases'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 function PortfolioBreakdown() {
   const { loading, properties, leads, leases, plans } = usePortfolio()
@@ -32,9 +33,11 @@ function PortfolioBreakdown() {
 
   if (loading) {
     return (
-      <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: '#94a3b8' }}>
-        Loading...
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="stats" label="your portfolio" />
     )
   }
 

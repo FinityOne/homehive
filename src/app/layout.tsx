@@ -6,6 +6,12 @@ import PostHogProvider from '@/components/PostHogProvider'
 // exists on every page of the site. It hides itself on the signed-in portals
 // and on /honey — see HIDDEN_PREFIXES in the component.
 import HoneyBubble from '@/components/HoneyBubble'
+// The waiting state of the whole product. Both are mounted at the root rather
+// than per portal: the stylesheet has to be in the first paint of every route
+// (a `loading.tsx` can render before any page component exists), and the bar
+// has to be listening for the click that *leaves* the current portal.
+import LoadingStyles from '@/components/loading/LoadingStyles'
+import RouteProgress from '@/components/loading/RouteProgress'
 
 // Paints mobile browser chrome in the logo's maroon so the app frame matches
 // the mark. Next already emits the width=device-width viewport tag itself —
@@ -137,6 +143,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body style={{ margin: 0, background: '#FFF7F2' }}>
+        <LoadingStyles />
+        <RouteProgress />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }}

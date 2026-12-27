@@ -19,6 +19,7 @@ import DashStyles from '../styles'
 import ScopePills, { useScope } from '../ScopePills'
 import ListingPulse from '../ListingPulse'
 import { usePortfolio } from '../overview'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 function TrafficReport() {
   const { loading, properties } = usePortfolio()
@@ -28,9 +29,11 @@ function TrafficReport() {
 
   if (loading) {
     return (
-      <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: '#94a3b8' }}>
-        Loading...
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="stats" label="your traffic pulse" />
     )
   }
 

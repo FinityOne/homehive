@@ -12,6 +12,7 @@ import { navItemLocked } from '@/lib/landlordAccess'
 import ActivityBell from '@/components/activity/ActivityBell'
 import { useLandlordActivity, prefetchActivity } from '@/lib/useLandlordActivity'
 import { BADGE_CAP } from '@/lib/landlordActivity'
+import NavPending from '@/components/loading/NavPending'
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 function getInitials(email: string, fullName?: string): string {
@@ -743,6 +744,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         .sb-nav-item.active::before { content: none; }
         .sb-nav-icon { display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
         .sb-nav-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+        /* The pending dot is taken out of the row's flow entirely. In the flex
+           run it would cost every row 5px plus a 12px gap of permanent dead
+           space to hold a mark that is invisible almost always — and squeezing
+           the label to make room for a loading hint is the wrong trade. The
+           row is already position:relative, so it parks on the right edge
+           and costs nothing, railed or not. */
+        .sb-nav-item .hh-link-hint {
+          position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
+        }
         .sb-nav-badge {
           margin-left: auto; color: #fff; font-size: 11px; font-weight: 700;
           padding: 2px 8px; border-radius: 10px; flex-shrink: 0;
@@ -1038,7 +1048,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                                 </span>
                               ) : locked ? (
                                 <span className="sb-nav-lock" aria-hidden="true">🔒</span>
-                              ) : null}
+                              ) : (
+                                /* Names the row that is loading. The top bar
+                                   says a navigation is happening; this says
+                                   which one, so nobody clicks a second row
+                                   thinking the first did nothing. Fixed size
+                                   and only visible past 120ms, so a prefetched
+                                   route never shows it and the row never
+                                   reflows. */
+                                <NavPending />
+                              )}
                               <span className="sb-tip" aria-hidden="true">
                                 {locked ? `${item.label} — with a plan` : item.label}
                               </span>

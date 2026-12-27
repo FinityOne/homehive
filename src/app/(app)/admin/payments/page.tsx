@@ -11,6 +11,7 @@ import {
   type PlanTier,
 } from '@/lib/landlordPlans'
 import { FREE_PROPERTY_LIMIT } from '@/lib/landlordAccess'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 type Stats = {
@@ -437,13 +438,10 @@ export default function AdminPaymentsPage() {
     </>
   )
 
-  if (loading) return (
-    <div style={{ padding: 40, fontFamily: 'DM Sans, sans-serif', color: '#8e8e93', textAlign: 'center' }}>
-      <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
-      <div style={{ width: 24, height: 24, border: '2px solid #e5e5ea', borderTopColor: '#146b7d', borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto 12px' }} />
-      Loading payment data…
-    </div>
-  )
+  // The page's own wait, once its chunk is warm and only the query is
+  // outstanding — the same scaffolding the route fallback shows, so the two
+  // halves of one wait do not look like two different screens.
+  if (loading) return <PageSkeleton variant="stats" label="payment data" rows={6} />
 
   if (!data) return <div style={{ padding: 40, color: '#8e8e93', fontFamily: 'DM Sans, sans-serif' }}>Failed to load payment data.</div>
 

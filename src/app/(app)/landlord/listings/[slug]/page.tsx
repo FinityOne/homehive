@@ -19,6 +19,7 @@ import { LISTING_STATUS_META, isPublicStatus, type ListingStatus } from '@/lib/l
 import { useLandlordPlan } from '@/lib/useLandlordPlan'
 import { schoolYearLabel, schoolYearLongLabel, schoolYearOptionsFor, schoolYearForDateString } from '@/lib/schoolYear'
 import Link from 'next/link'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 const ListingStatusControl = dynamic(() => import('@/components/listings/ListingStatusControl'), { ssr: false })
 const LeadsTable = dynamic(() => import('@/components/leads/LeadsTable'), { ssr: false })
@@ -425,11 +426,10 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
   }
 
   // ── Render ────────────────────────────────────────────────────────────────
-  if (loading) return (
-    <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'DM Sans',sans-serif", fontSize: '14px', color: '#9b9b9b' }}>
-      Loading…
-    </div>
-  )
+  // The page's own wait, once its chunk is warm and only the query is
+  // outstanding — the same scaffolding the route fallback shows, so the two
+  // halves of one wait do not look like two different screens.
+  if (loading) return <PageSkeleton variant="detail" label="this listing" />
   if (!property) return null
 
   const { items: compItems, pct } = getCompleteness(property)

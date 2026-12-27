@@ -15,6 +15,7 @@ import {
 } from '@/lib/inspections'
 import Link from 'next/link'
 import AmendmentsTab from '@/components/leases/AmendmentsTab'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 const STATUS_META: Record<LeaseStatus, { label: string; color: string; bg: string; border: string }> = {
   upcoming: { label: 'Upcoming', color: '#3b82f6', bg: 'rgba(59,130,246,0.08)',  border: 'rgba(59,130,246,0.25)' },
@@ -191,9 +192,11 @@ export default function LeaseHubPage({
 
   if (loading) {
     return (
-      <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'DM Sans', sans-serif", fontSize: '14px', color: '#9b9b9b' }}>
-        Loading…
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="detail" label="this lease" />
     )
   }
   if (!lease) return null

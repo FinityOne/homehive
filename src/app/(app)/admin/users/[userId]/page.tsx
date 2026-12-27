@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { getCurrentUser } from '@/lib/supabase'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 import {
   PLAN_ORDER, PLANS, planDisplayName, planPriceLabel, planShortName,
   planPriceCents, planMonthlyCents, propertyLimitFor,
@@ -223,11 +224,10 @@ export default function AdminUserDetailPage() {
     setTimeout(() => setOverrideMsg(null), 5000)
   }
 
-  if (loading) return (
-    <div style={{ padding: '48px 28px', fontFamily: "'DM Sans', sans-serif", color: '#9b9b9b', fontSize: '14px' }}>
-      Loading…
-    </div>
-  )
+  // The page's own wait, once its chunk is warm and only the query is
+  // outstanding — the same scaffolding the route fallback shows, so the two
+  // halves of one wait do not look like two different screens.
+  if (loading) return <PageSkeleton variant="detail" label="this user" />
   if (error || !data) return (
     <div style={{ padding: '48px 28px', fontFamily: "'DM Sans', sans-serif", color: '#dc2626' }}>
       {error ?? 'User not found'}
