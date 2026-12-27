@@ -48,6 +48,7 @@ import Link from 'next/link'
 import { getCurrentUser } from '@/lib/supabase'
 import { getPropertiesByOwner, type Property } from '@/lib/properties'
 import { getLeasesForOwner, type Lease } from '@/lib/leases'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 import {
   getComplianceItems, createComplianceItem, updateComplianceItem,
   deleteComplianceItem, setRenewalFiled,
@@ -173,7 +174,10 @@ export default function CompliancePage() {
     await load()
   }
 
-  if (loading) return <div className="cp-loading">Loading…</div>
+  // The page's own wait, once its chunk is warm and only the query is
+  // outstanding — the same scaffolding the route fallback shows, so the two
+  // halves of one wait do not look like two different screens.
+  if (loading) return <PageSkeleton variant="table" label="compliance documents" rows={5} />
 
   return (
     <>

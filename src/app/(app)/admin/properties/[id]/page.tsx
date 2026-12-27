@@ -9,6 +9,7 @@ import { getPropertyByIdForAdmin, updatePropertyAdminStatus } from '@/lib/proper
 import type { Property, AdminStatus } from '@/lib/properties'
 import { getAllLeads } from '@/lib/leads'
 import type { Lead } from '@/lib/leads'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 const STATUS_CFG: Record<AdminStatus, { label: string; color: string; bg: string; border: string; dot: string }> = {
   active:   { label: 'Active',   color: '#166534', bg: '#f0fdf4', border: '#bbf7d0', dot: '#16a34a' },
@@ -101,9 +102,11 @@ export default function AdminPropertyDetailPage({ params }: { params: Promise<{ 
 
   if (loading) {
     return (
-      <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'DM Sans', sans-serif", fontSize: '14px', color: '#9b9b9b' }}>
-        Loading...
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="detail" label="this property" />
     )
   }
 

@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
 import { getOwnerPropertyBySlug, Property } from '@/lib/properties'
 import Link from 'next/link'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 const TAG_ICONS: Record<string, string> = {
   wifi: '⚡', internet: '⚡',
@@ -55,9 +56,11 @@ export default function ListingPreviewPage({ params }: { params: Promise<{ slug:
 
   if (loading) {
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'DM Sans', sans-serif", fontSize: '14px', color: '#9b9b9b' }}>
-        Loading preview…
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="detail" label="the preview" />
     )
   }
 

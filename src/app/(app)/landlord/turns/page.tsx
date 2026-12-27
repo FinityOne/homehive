@@ -61,6 +61,7 @@ import { getCurrentUser } from '@/lib/supabase'
 import { getPropertiesByOwner, type Property } from '@/lib/properties'
 import { getLeasesForOwner, type Lease } from '@/lib/leases'
 import { getWorkItems, type WorkItem } from '@/lib/maintenance'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 import {
   buildTurnBoard, turnsByWeek, peakWeek, describeGap, turnTitle,
   fmtDay, fmtWeek, fmtMoney, STATE_META, RENT_BASIS_NOTE,
@@ -156,8 +157,11 @@ export default function TurnsPage() {
   const weeks = useMemo(() => turnsByWeek(handovers), [handovers])
   const peak = useMemo(() => peakWeek(weeks), [weeks])
 
+  // The page's own wait, once its chunk is warm and only the query is
+  // outstanding — the same scaffolding the route fallback shows, so the two
+  // halves of one wait do not look like two different screens.
   if (loading) {
-    return <div className="tb-loading">Loading…</div>
+    return <PageSkeleton variant="table" label="the turn board" rows={5} />
   }
 
   const totals = board?.totals

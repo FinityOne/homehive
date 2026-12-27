@@ -6,6 +6,7 @@ import { loadCurrentProfile } from '@/lib/currentProfile'
 import { useLandlordPlan, prefetchLandlordPlan } from '@/lib/useLandlordPlan'
 import { isFreeLandlordPath, lockedFeature, FREE_LANDLORD_HOME } from '@/lib/landlordAccess'
 import PlanLockedScreen from '@/components/billing/PlanLockedScreen'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 /**
  * The paywall on the landlord portal.
@@ -88,15 +89,15 @@ export default function LandlordLayout({ children }: { children: React.ReactNode
       (auth === 'landlord' && plan === undefined)
     )
 
+  // The gate runs *above* this segment's `loading.tsx`, so the fallback Next
+  // would otherwise show never gets a chance — whatever this returns is the
+  // first thing a landlord sees after login, on every paid page. It used to be
+  // the word "Loading…" centred in 80px of whitespace, which is the state this
+  // whole system exists to delete: it held no space, so the portal snapped into
+  // place underneath it, and it looked identical whether the answer took 80ms
+  // or four seconds. The skeleton has the overview's shape instead.
   if (waiting) {
-    return (
-      <div style={{
-        padding: '80px 24px', textAlign: 'center',
-        fontFamily: "'DM Sans', sans-serif", color: '#9b9b9b', fontSize: 14,
-      }}>
-        Loading…
-      </div>
-    )
+    return <PageSkeleton variant="stats" label="your portal" />
   }
 
   // `plan === null` means the lookup failed — never lock someone out on a blip.

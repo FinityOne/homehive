@@ -13,6 +13,7 @@ import {
   UNLIMITED_PROPERTIES,
 } from '@/lib/landlordPlans'
 import Link from 'next/link'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 /**
  * Plan and billing.
@@ -94,9 +95,11 @@ export default function BillingPage() {
 
   if (loading) {
     return (
-      <div style={{ padding: '40px 24px', fontFamily: "'DM Sans', sans-serif", color: '#9b9b9b' }}>
-        Loading billing…
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="detail" label="your billing" />
     )
   }
 

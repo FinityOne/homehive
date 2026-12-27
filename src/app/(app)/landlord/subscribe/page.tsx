@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase'
 import PlanPicker from '@/components/billing/PlanPicker'
 import { EMPTY_STATS, formatCount, formatFloor, type PlatformStats } from '@/lib/platformStats'
 import { PLANS, isPlanTier } from '@/lib/landlordPlans'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 /**
  * The paywall a landlord lands on after signing up — and the only page on the
@@ -136,9 +137,11 @@ function SubscribeInner() {
 
   if (loading) {
     return (
-      <div style={{ padding: '80px 24px', textAlign: 'center', color: '#9b9b9b', fontFamily: "'DM Sans', sans-serif" }}>
-        Loading…
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="cards" label="the plans" rows={3} />
     )
   }
 

@@ -46,6 +46,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { getCurrentUser } from '@/lib/supabase'
 import { getLeasesForOwner, type Lease } from '@/lib/leases'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 import {
   getTakeovers, createTakeover, updateTakeover, deleteTakeover,
   liableOn, takeoverState, takeoverBlockers, rentGap, sortTakeovers,
@@ -135,7 +136,10 @@ export default function TakeoversPage() {
     await load()
   }
 
-  if (loading) return <div className="tk-loading">Loading…</div>
+  // The page's own wait, once its chunk is warm and only the query is
+  // outstanding — the same scaffolding the route fallback shows, so the two
+  // halves of one wait do not look like two different screens.
+  if (loading) return <PageSkeleton variant="table" label="lease takeovers" rows={5} />
 
   return (
     <>
