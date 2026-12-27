@@ -16,6 +16,8 @@ import { notFound, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import PhoneInput from '@/components/ui/PhoneInput'
 import SaveButton from '@/components/SaveButton'
+import ListingContactCard from '@/components/listing/ListingContactCard'
+import { shareSenderName, type ListingContact } from '@/lib/listingContact'
 import { identifyVisitor, getAnonId, getSessionId } from '@/lib/visitorId'
 import type { SocialProof } from '@/lib/listingPulse'
 import { trackListingEvent } from '@/lib/listingEvents'
@@ -115,7 +117,12 @@ export default function PropertyPageClient({
   // page-view write's own response, and null until it answers — or when there
   // are too few people for the sentence to help (see describeSocialProof).
   const [socialProof, setSocialProof] = useState<SocialProof | null>(null)
-  const [landlordProfile, setLandlordProfile] = useState<{ first_name: string | null; avatar_url: string | null } | null>(null)
+  /**
+   * Who owns this listing and pays for it — the one person a renter is told
+   * to contact. Resolved server-side from the slug, so nothing on this page
+   * can nominate anybody else.
+   */
+  const [listingContact, setListingContact] = useState<ListingContact | null>(null)
   const recommended = initialRecommended
   const titleRef = useRef<HTMLDivElement>(null)
   const formStartedRef = useRef(false)
@@ -248,7 +255,14 @@ export default function PropertyPageClient({
 
   const guestName   = resolvedSearch?.name || ''
   const customMsg   = resolvedSearch?.msg  || ''
-  const fromName    = resolvedSearch?.from || 'Heran'
+  // A personalised share can say who sent it. When it does not, the sender is
+  // the listing's own owner — never a name baked into this file, which is how
+  // one landlord's first name ended up on another landlord's home.
+  const fromName    = listingContact
+    ? shareSenderName(listingContact, resolvedSearch?.from)
+    : (resolvedSearch?.from || 'HomeHive')
+  /** The share named nobody, so the listing's own owner is signing it. */
+  const senderIsOwner = !resolvedSearch?.from && listingContact?.source === 'owner'
   const isPersonalized = !!guestName
 
   // The listing and its FAQ arrive as props, read on the server alongside the
@@ -256,13 +270,14 @@ export default function PropertyPageClient({
   // availability in place after a submission.
   useEffect(() => { setHome(initialProperty) }, [initialProperty])
 
+  // Asked by slug, not by owner id: the server does the join, so the page
+  // cannot name a landlord this listing does not belong to.
   useEffect(() => {
-    if (!home?.owner_id) return
-    fetch(`/api/profiles/${home.owner_id}/public`)
-      .then(r => r.json())
-      .then(data => { if (data.first_name) setLandlordProfile(data) })
+    fetch(`/api/listings/${slug}/contact`)
+      .then(r => r.ok ? r.json() : null)
+      .then((data: ListingContact | null) => { if (data) setListingContact(data) })
       .catch(() => {})
-  }, [home?.owner_id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [slug])
 
   useEffect(() => {
     fetch(`/api/comments?property=${slug}`)
@@ -688,7 +703,10 @@ export default function PropertyPageClient({
 
     // Post-submit state
     if (submitted) {
-      const landlordName = landlordProfile?.first_name || null
+      // Only name a person the inquiry actually reaches. An owner without a
+      // plan owns the listing but does not read its leads — telling the renter
+      // they will "review it shortly" would be a promise nobody is keeping.
+      const landlordName = listingContact?.reachesOwner ? listingContact.firstName : null
       return (
         <div style={{ padding: '18px 4px' }}>
           {/* Sent confirmation */}
@@ -1085,6 +1103,7 @@ export default function PropertyPageClient({
           faqs={faqs}
           socialProof={socialProof}
           iconFor={tagIcon}
+          contact={listingContact}
           form={<FormContent />}
           onUseClassic={() => chooseView('classic')}
           onPhotoClick={i => openRoomLightbox(allImages, i, home.name)}
@@ -1243,7 +1262,12 @@ export default function PropertyPageClient({
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'var(--hh-accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px', fontWeight: 600, color: 'var(--hh-text)', flexShrink: 0 }}>{fromName[0].toUpperCase()}</div>
                 <div>
-                  <div style={{ fontSize: '13px', color: '#fff', fontWeight: 500 }}>{fromName} from HomeHive</div>
+                  {/* "from HomeHive" is only true of HomeHive. Hanging it on
+                      the listing's owner would make them staff, which they are
+                      not, and point the renter at the wrong inbox. */}
+                  <div style={{ fontSize: '13px', color: '#fff', fontWeight: 500 }}>
+                    {senderIsOwner ? `${fromName}, who owns this home` : `${fromName} from HomeHive`}
+                  </div>
                   <div style={{ fontSize: '11px', color: 'var(--hh-text-muted)' }}>Sent this listing just for you</div>
                 </div>
               </div>
@@ -1847,22 +1871,9 @@ export default function PropertyPageClient({
           {/* RIGHT — sticky form card */}
           <div className="prop-right" id="inquiry">
 
-            {/* Posted by landlord */}
-            {landlordProfile && (
-              <div style={{ background: '#fff', border: '1px solid #E6DCD7', borderRadius: '12px', padding: '12px 16px', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                {landlordProfile.avatar_url ? (
-                  <img src={landlordProfile.avatar_url} alt={landlordProfile.first_name ?? ''} style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0, border: '2px solid #E6DCD7' }} />
-                ) : (
-                  <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: 'var(--hh-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px', fontWeight: 700, color: '#fff', flexShrink: 0 }}>
-                    {(landlordProfile.first_name ?? '?')[0].toUpperCase()}
-                  </div>
-                )}
-                <div>
-                  <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--hh-text)' }}>Posted by {landlordProfile.first_name}</div>
-                  <div style={{ fontSize: '11px', color: 'var(--hh-text-muted)', marginTop: '1px' }}>HomeHive verified member</div>
-                </div>
-              </div>
-            )}
+            {/* Who owns this listing — the one card, shared with the
+                immersive read so the two can never name different people. */}
+            <ListingContactCard contact={listingContact} />
 
             <div className="form-card">
               {FormContent()}

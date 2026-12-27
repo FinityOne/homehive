@@ -4,7 +4,7 @@ import { Resend } from 'resend'
 import { logEmail } from '@/lib/emailLog'
 import { notifyLandlord } from '@/lib/notifyLandlord'
 import { canReceiveLeads, hasActivePlan, type ListingStatus } from '@/lib/listingStatus'
-import { firstNameFrom } from '@/lib/names'
+import { describeListingContact } from '@/lib/listingContact'
 import { sendLeadTeaserEmail } from '@/lib/leadInterestEmails'
 import { getPlatformStats } from '@/lib/platformStats'
 
@@ -154,8 +154,14 @@ export async function POST(req: Request) {
             .select('full_name')
             .eq('id', prop.owner_id)
             .single()
-          const ownerFirst = firstNameFrom(profile?.full_name)
-          if (ownerFirst) landlordFirstName = ownerFirst
+          // Same resolver the listing page uses, so the name in the renter's
+          // inbox is the name they just read on the listing.
+          const contact = describeListingContact({
+            ownerId: prop.owner_id,
+            ownerFullName: profile?.full_name ?? null,
+            ownerPlanActive: prop.owner_plan_active,
+          })
+          if (contact.firstName) landlordFirstName = contact.firstName
         } catch (_) {}
       }
     }

@@ -38,6 +38,7 @@
     "verify:compliance": "NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder SUPABASE_SERVICE_ROLE_KEY=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-compliance.mjs",
     "verify:takeovers": "NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder SUPABASE_SERVICE_ROLE_KEY=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-takeovers.mjs",
     "verify:occupancy": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-occupancy.mjs",
+    "verify:listing-contact": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-listing-contact.mjs",
     "verify:overview": "NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder SUPABASE_SERVICE_ROLE_KEY=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-overview.mjs",
     "verify:content": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-content.mjs",
     "verify:pulse": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-listing-pulse.mjs",
