@@ -9,6 +9,8 @@ import { useAnalytics } from '@/lib/analytics'
 import SaveButton from '@/components/SaveButton'
 import { createImpressionTracker, trackListingEvent } from '@/lib/listingEvents'
 import BrowseMap from '@/components/listing/BrowseMap'
+import PhotoPlaceholder from '@/components/listing/PhotoPlaceholder'
+import { needsPlaceholder } from '@/lib/listingPlaceholder'
 import { schoolYearLabel } from '@/lib/schoolYear'
 
 // ─── FILTER STATE ────────────────────────────────────────────────────────────
@@ -132,9 +134,9 @@ function HomeCard({ home, onHover, featured = false, rank, observe, selected = f
     >
       {/* Image */}
       <div className={`hc2-img-wrap${featured ? ' hc2-img-wrap--featured' : ''}`}>
-        {home.images?.[0]
-          ? <img src={home.images[0]} alt={home.name} className="hc2-img" loading="lazy" />
-          : <div className="hc2-img-placeholder" />
+        {needsPlaceholder(home.images)
+          ? <PhotoPlaceholder slug={home.slug} name={home.name} variant="card" />
+          : <img src={home.images[0]} alt={home.name} className="hc2-img" loading="lazy" />
         }
         {/* Gradient overlay for featured */}
         {featured && <div className="hc2-grad" />}
@@ -448,7 +450,6 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
         /* Rented listings stay browsable for waitlist interest, visually de-emphasised */
         .hc2-rented .hc2-img { filter: grayscale(0.35); }
         .hc2-rented:hover .hc2-img { filter: grayscale(0); }
-        .hc2-img-placeholder { width: 100%; height: 100%; background: linear-gradient(135deg, var(--hh-bg-alt) 0%, var(--hh-bg) 50%, var(--hh-bg-alt) 100%); }
 
         /* Gradient overlay */
         .hc2-grad { position: absolute; inset: 0; background: linear-gradient(to top, rgba(22,28,20,0.42) 0%, transparent 52%); pointer-events: none; }

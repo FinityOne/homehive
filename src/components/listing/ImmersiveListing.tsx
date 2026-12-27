@@ -55,6 +55,7 @@ import {
 } from '@/lib/listingGeo'
 import { trackListingEvent } from '@/lib/listingEvents'
 import SaveButton from '@/components/SaveButton'
+import PhotoPlaceholder from '@/components/listing/PhotoPlaceholder'
 import ListingMap from '@/components/listing/ListingMap'
 import ListingContactCard from '@/components/listing/ListingContactCard'
 import type { ListingContact } from '@/lib/listingContact'
@@ -654,6 +655,18 @@ export default function ImmersiveListing({
               <div className="imm-space-glow" />
             </div>
 
+            {/* A listing with no photographs has no photo beats, which used to
+                leave the panels flying over empty space. The drawn scene sits
+                behind them instead — dimmed, because here it is scenery and
+                the panels are the content. It is the same scene the card and
+                the conventional hero draw, so the reader who clicked through
+                recognises it. */}
+            {script.photoCount === 0 && (
+              <div className="imm-noshots">
+                <PhotoPlaceholder slug={home.slug} name={home.name} variant="stage" caption={null} />
+              </div>
+            )}
+
             {approach && (
               <div className="imm-map-wrap" ref={mapWrapRef}>
                 {/* The zoom layer is what moves between whole zoom levels, and
@@ -1126,6 +1139,8 @@ const CSS = `
   position: absolute; inset: 0;
   background: radial-gradient(520px 320px at 50% 50%, rgba(255,198,39,0.07) 0%, transparent 70%);
 }
+
+.imm-noshots { position: absolute; inset: 0; opacity: 0.4; }
 
 /* ── Map act ────────────────────────────────────────────────────────── */
 .imm-map-wrap { position: absolute; inset: 0; transform-origin: 50% 50%; will-change: transform, opacity, filter; }

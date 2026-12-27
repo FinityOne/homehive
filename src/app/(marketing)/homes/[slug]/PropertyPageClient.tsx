@@ -24,17 +24,27 @@ import { trackListingEvent } from '@/lib/listingEvents'
 import { isMappable } from '@/lib/listingGeo'
 import ListingMap from '@/components/listing/ListingMap'
 import ImmersiveListing from '@/components/listing/ImmersiveListing'
+import PhotoPlaceholder from '@/components/listing/PhotoPlaceholder'
+import { needsPlaceholder, photoRequestCopy, PHOTOS_COMING_SOON } from '@/lib/listingPlaceholder'
 import { QUICK_ACTION_EVENT } from '@/lib/honeyQuickActions'
 
 /**
- * Which read of the listing the page opens in. The immersive scroll is the
- * default — it is the better first impression and the one the product leads
- * with — and the conventional page is one click away and remembered per
- * browser, because the people who want to scan a table of facts want it on
- * every listing, not on this one.
+ * Which read of the listing the page opens in.
+ *
+ * **The conventional page is the default.** It is the layout every renter
+ * already knows from Zillow, Redfin and Apartments.com — gallery left, inquiry
+ * form right — and a reader who lands on an unfamiliar scroll-driven flight
+ * spends their first seconds working out the interface instead of the home.
+ * The immersive read is an opt-in, and it opens in a **new tab**, so choosing
+ * it never costs the reader the page they were on: they close the tab and the
+ * listing, their scroll position and anything typed into the form are all
+ * still there.
+ *
+ * There is no stored preference. `?view=immersive` is the only way in, which
+ * is what makes the new tab possible and keeps the two reads from disagreeing
+ * about which one a shared link opens.
  */
 type ListingView = 'immersive' | 'classic'
-const VIEW_KEY = 'hh_listing_view'
 
 // Platform-wide amenity icons mapped to common tag keywords
 const TAG_ICONS: Record<string, string> = {
@@ -111,6 +121,10 @@ export default function PropertyPageClient({
   const [submittedLeadId, setSubmittedLeadId] = useState<string | null>(null)
   const [existingLead, setExistingLead] = useState<{ id: string; status: string } | null | undefined>(undefined)
   const [mobileFormOpen, setMobileFormOpen] = useState(false)
+  // Set when the reader opened the form from the "ask for photos" note, so the
+  // landlord's email can say what this inquiry is actually asking for — the
+  // most answerable request there is, since the reply is one upload.
+  const [photoRequested, setPhotoRequested] = useState(false)
   const [showStickyBar, setShowStickyBar] = useState(false)
   const [badgeHover, setBadgeHover] = useState(false)
   // How many people have opened this listing this week. Set from the
@@ -133,9 +147,9 @@ export default function PropertyPageClient({
   const [submittingComment, setSubmittingComment] = useState(false)
   const [commentError, setCommentError] = useState<string | null>(null)
   const [faqs] = useState<PropertyFaq[]>(initialFaqs)
-  // Starts on the default for everyone so the first paint matches the server's;
-  // the stored preference and any `?view=` are applied in an effect below.
-  const [view, setView] = useState<ListingView>('immersive')
+  // Starts on the default for everyone so the first paint matches the
+  // server's; `?view=` is applied in an effect below.
+  const [view, setView] = useState<ListingView>('classic')
 
   const openRoomLightbox = useCallback((images: string[], index: number, roomName: string) => {
     setRoomLightbox({ images, index, roomName })
@@ -143,20 +157,18 @@ export default function PropertyPageClient({
   }, [slug])
   const closeRoomLightbox = useCallback(() => setRoomLightbox(null), [])
 
-  // `?view=` wins over the stored preference, so a link can show someone a
-  // specific read of a listing without changing how they see every other one.
+  // `?view=immersive` is what the new tab opens on. Nothing is remembered:
+  // the conventional page is the default on every listing, every visit.
   useEffect(() => {
     const asked = resolvedSearch?.view
-    if (asked === 'classic' || asked === 'immersive') { setView(asked); return }
-    try {
-      const saved = localStorage.getItem(VIEW_KEY)
-      if (saved === 'classic' || saved === 'immersive') setView(saved)
-    } catch { /* private mode: the default stands */ }
+    if (asked === 'classic' || asked === 'immersive') setView(asked)
   }, [resolvedSearch?.view])
 
+  // Switches the read *within this tab* — used by the immersive tab's own
+  // "conventional page" links, and by the quick actions that need a section
+  // only the conventional page has.
   const chooseView = useCallback((next: ListingView) => {
     setView(next)
-    try { localStorage.setItem(VIEW_KEY, next) } catch { /* nothing to remember with */ }
     // Keep the URL honest without a navigation — a reload, or a link the
     // reader copies, should open the read they are actually looking at.
     try {
@@ -480,6 +492,10 @@ export default function PropertyPageClient({
   // ── Derived values ────────────────────────────────────────────────────────
   const allImages  = home.images.filter(Boolean)
   const mainImage  = allImages[activePhoto] ?? ''
+  // One decider for every surface on this page, so the hero, the note under it
+  // and the immersive stage can never disagree about whether photos exist.
+  const noPhotos   = needsPlaceholder(home.images)
+  const photoAsk   = photoRequestCopy(listingContact?.firstName ?? null)
   // A rented home has no rooms to offer — override the urgency badge so the page
   // never advertises availability the landlord has switched off.
   const avail      = home.listing_status === 'rented'
@@ -555,7 +571,7 @@ export default function PropertyPageClient({
       const res = await fetch('/api/leads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, property: slug, ...attribution }),
+        body: JSON.stringify({ ...formData, property: slug, asked_for_photos: photoRequested, ...attribution }),
       })
       if (res.ok) {
         const data = await res.json()
@@ -1146,6 +1162,24 @@ export default function PropertyPageClient({
         .gallery-thumb:hover { opacity: 0.9; }
         .gallery-thumb img { width: 100%; height: 100%; object-fit: cover; }
 
+        /* ── "NO PHOTOS YET" NOTE ───────────────────────── */
+        /* Cream card, maroon structure, and the gold only on the button —
+           the one action in the block. Never gold type on the cream. */
+        .photo-ask { display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 16px 18px;
+          background: #fff; border: 1px solid var(--hh-border-faint); border-left: 3px solid var(--hh-primary);
+          border-radius: 14px; }
+        .photo-ask-icon { font-size: 22px; line-height: 1; flex-shrink: 0; }
+        .photo-ask-head { font-size: 14px; font-weight: 700; color: var(--hh-text); margin-bottom: 3px; }
+        .photo-ask-body { font-size: 13px; color: var(--hh-text-2); line-height: 1.6; }
+        .photo-ask-cta { flex-shrink: 0; background: var(--hh-accent); color: var(--hh-ink-900); border: none;
+          border-radius: 9px; padding: 11px 16px; font-size: 13.5px; font-weight: 800; cursor: pointer;
+          font-family: var(--hh-font-ui); letter-spacing: 0.1px; transition: transform 0.1s, box-shadow 0.2s; }
+        .photo-ask-cta:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(255,198,39,0.45); }
+        @media (max-width: 640px) {
+          .photo-ask { flex-wrap: wrap; }
+          .photo-ask-cta { width: 100%; }
+        }
+
         /* ── CONTENT SECTIONS ───────────────────────────── */
         .section      { background: #fff; border-radius: 18px; padding: 28px; margin-top: 16px; border: 1px solid var(--hh-border-faint); }
         .section-label{ font-size: var(--hh-sz-eyebrow); font-weight: var(--hh-wt-eyebrow); letter-spacing: var(--hh-ls-eyebrow); text-transform: uppercase; color: var(--hh-accent-strong); margin-bottom: 16px; }
@@ -1294,17 +1328,29 @@ export default function PropertyPageClient({
           <div className="breadcrumb">
             <Link href="/">HomeHive</Link> › <Link href="/homes">Homes</Link> › <strong>{home.name}</strong>
           </div>
-          <button
-            onClick={() => chooseView('immersive')}
+          {/* The immersive read opens in a NEW TAB, and says so. Two reasons:
+              the reader keeps this page — their scroll position, their place
+              in the form — and the flight takes over the whole window, which
+              is not something to do to a page somebody was already reading.
+              A `target="_blank"` <Link> rather than a router push, because
+              the point is a second document; `rel=noopener` because
+              `target=_blank` without it hands the new tab a handle on this
+              one. It stays a <Link> so the verify rule about bare internal
+              anchors keeps meaning what it says. */}
+          <Link
+            href={`/homes/${slug}?view=immersive`}
+            target="_blank"
+            rel="noopener"
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 7, marginBottom: 16,
-              background: 'var(--hh-ink-900)', color: '#fff', border: 'none',
+              background: 'var(--hh-ink-900)', color: '#fff', textDecoration: 'none',
               borderRadius: 100, padding: '8px 15px', fontSize: 12.5, fontWeight: 600,
               cursor: 'pointer', fontFamily: 'var(--hh-font-ui)',
             }}
           >
             <span aria-hidden="true">✦</span> Immersive view
-          </button>
+            <span style={{ opacity: 0.6, fontSize: 11, fontWeight: 500 }}>· new tab ↗</span>
+          </Link>
         </div>
 
         {/* TITLE ROW */}
@@ -1379,9 +1425,11 @@ export default function PropertyPageClient({
 
             {/* GALLERY */}
             <div style={{ marginTop: '20px' }}>
-              <div className="gallery-hero">
-                {mainImage && <img src={mainImage} alt={home.name} />}
-                <div className="gallery-hero-overlay" />
+              <div className="gallery-hero" style={noPhotos ? { cursor: 'default' } : undefined}>
+                {noPhotos
+                  ? <PhotoPlaceholder slug={home.slug} name={home.name} variant="hero" />
+                  : mainImage && <img src={mainImage} alt={home.name} />}
+                {!noPhotos && <div className="gallery-hero-overlay" />}
                 <SaveButton slug={home.slug} />
                 {allImages.length > 1 && (
                   <div className="gallery-count" onClick={() => {}}>
@@ -1389,6 +1437,32 @@ export default function PropertyPageClient({
                   </div>
                 )}
               </div>
+
+              {/* No photographs yet. Rather than leave the reader to work out
+                  that the drawn scene is not the home, the page says so and
+                  turns the gap into the one thing a renter can do about it:
+                  ask. The button opens the same inquiry form every other CTA
+                  on the page opens — a second contact path here would file
+                  leads the landlord's funnel never sees. */}
+              {noPhotos && (
+                <div className="photo-ask">
+                  <div className="photo-ask-icon" aria-hidden="true">📷</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="photo-ask-head">{photoAsk.heading}</div>
+                    <div className="photo-ask-body">{photoAsk.body}</div>
+                  </div>
+                  <button
+                    className="photo-ask-cta"
+                    onClick={() => {
+                      setPhotoRequested(true)
+                      if (window.matchMedia('(max-width: 968px)').matches) setMobileFormOpen(true)
+                      else document.getElementById('inquiry')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                    }}
+                  >
+                    {photoAsk.cta} →
+                  </button>
+                </div>
+              )}
               {allImages.length > 1 && (
                 <div className="gallery-strip">
                   {allImages.map((img, i) => (
@@ -1746,7 +1820,9 @@ export default function PropertyPageClient({
                         {p.cover ? (
                           <img src={p.cover} alt={p.name} className="rec-img" />
                         ) : (
-                          <div className="rec-img" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28 }}>🏠</div>
+                          <div className="rec-img">
+                            <PhotoPlaceholder slug={p.slug} name={p.name} variant="tile" caption={PHOTOS_COMING_SOON} />
+                          </div>
                         )}
                         <div className="rec-body">
                           {p.is_featured && (

@@ -17,6 +17,8 @@ import {
 import SaveButton from '@/components/SaveButton'
 import { QUICK_ACTION_EVENT } from '@/lib/honeyQuickActions'
 import { featuredHomes, heroSlides, moveInLabel } from '@/lib/featuredHomes'
+import PhotoPlaceholder from '@/components/listing/PhotoPlaceholder'
+import { needsPlaceholder } from '@/lib/listingPlaceholder'
 
 // ─── TRUST SECTION ────────────────────────────────────────────────────────────
 const TRUST_ITEMS = [
@@ -113,7 +115,9 @@ function ListingCard({ h, today }: { h: Property; today: string }) {
     <a href={`/homes/${h.slug}`} className="lc-card">
       <div className="lc-media">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        {img ? <img src={img} alt={h.name} loading="lazy" /> : <div className="lc-media-ph">🏠</div>}
+        {needsPlaceholder(h.images)
+          ? <PhotoPlaceholder slug={h.slug} name={h.name} variant="card" />
+          : <img src={img} alt={h.name} loading="lazy" />}
         <SaveButton slug={h.slug} />
         {/* The Featured tag goes where the type badge used to sit alone: a
             featured home keeps its type label, the tag sits above it. Drawn
@@ -1240,7 +1244,6 @@ function HomePageInner({ initialProperties, visitCount = 0, inquiryCount = 0, re
           box-shadow: inset 0 -1px 0 var(--hh-border-faint); }
         .lc-media img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.4s ease; }
         .lc-card:hover .lc-media img { transform: scale(1.045); }
-        .lc-media-ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 40px; background: linear-gradient(135deg, #F6EBE4 0%, #E3D9D5 100%); }
         .lc-badge { position: absolute; left: 12px; bottom: 12px; background: rgba(74,15,34,0.84); backdrop-filter: blur(8px); color: #fff; font-size: 11px; font-weight: 600; padding: 5px 11px; border-radius: 100px; z-index: 1; }
         .lc-type { position: absolute; top: 12px; left: 12px; background: var(--hh-accent); color: #1F1517; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; padding: 4px 9px; border-radius: 6px; z-index: 1; }
         .lc-body { flex: 1; display: flex; flex-direction: column; padding: 13px 15px 0; }
