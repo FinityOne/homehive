@@ -6,9 +6,9 @@
  * It answers "where is this, relative to the things I use?" — so it draws the
  * ASU Tempe boundary, a curated set of student landmarks (see
  * `src/lib/campusMap.ts`, which owns the data and where it came from), and one
- * price pin per listing that has coordinates.
+ * price pin per listing we know the location of.
  *
- * Three rules this file exists to hold:
+ * Five rules this file exists to hold:
  *
  * 1. **The basemap is never named here.** It comes from `attachBasemap`
  *    (`src/lib/mapChrome.ts`), which picks the keyless vector style or the
@@ -25,13 +25,26 @@
  *    somewhere other than the address — the old map was off by up to 20px,
  *    which at z15 is most of a block. The anchor is the top-left corner and
  *    the inner element centres itself over it with a transform.
+ * 4. **Where a listing is comes from `src/lib/complexGeo.ts`, not from this
+ *    file.** Most listings never typed an address, and name their apartment
+ *    complex instead; that engine turns the one into the other, and the
+ *    backfill script writes the same answers into the database. A listing
+ *    located that way is at the complex's front door, not in its unit, and is
+ *    drawn as an *area* with a soft pin rather than a sharp one. An
+ *    approximate pin that looks exact is a lie a renter drives to.
+ * 5. **The popup has behaviour, so it is wired on `popupopen`.** A photo
+ *    slider cannot be a string. The markup is built with every photo in it and
+ *    one delegated listener per open popup drives the track; each handler stops
+ *    propagation, because a click that reaches Leaflet closes the thing being
+ *    clicked.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import type * as Leaflet from 'leaflet'
 import type { Property } from '@/lib/properties'
-import { isMappable } from '@/lib/listingGeo'
+import { ASU_TEMPE, milesBetween } from '@/lib/listingGeo'
+import { resolveAll, type ResolvedGeo } from '@/lib/complexGeo'
 import {
   ASU_CAMPUS_LABEL_AT,
   ASU_CAMPUS_OUTLINE,
@@ -45,6 +58,7 @@ import {
 import {
   MAP_CHROME_CSS,
   MAP_GOLD as GOLD,
+  MAP_GOLD_BRIGHT as GOLD_BRIGHT,
   MAP_INK as INK,
   MAP_INK_MUTED as INK_MUTED,
   MAP_MAROON as MAROON,
@@ -59,12 +73,26 @@ import {
 /** Labels beside the landmark glyphs appear from this zoom up. */
 const LABEL_ZOOM = 15
 
+/**
+ * The radius, in metres, of the circle under an approximate pin.
+ *
+ * Roughly a large apartment complex's footprint. Big enough to read as "around
+ * here" rather than "here", small enough that it does not swallow the block.
+ */
+const APPROX_RADIUS_M = 110
+
 export default function BrowseMap({
   homes,
   hoveredId,
+  selectedId,
+  onSelect,
 }: {
   homes: Property[]
   hoveredId: string | null
+  /** The listing the list has selected, if any — its pin opens and leads. */
+  selectedId?: string | null
+  /** Clicking a pin tells the list, so the two halves stay one view. */
+  onSelect?: (slug: string) => void
 }) {
   const router = useRouter()
   const mapRef = useRef<HTMLDivElement>(null)
@@ -94,6 +122,17 @@ export default function BrowseMap({
   // built: every helper below needs both and neither exists until then.
   const mapInstanceRef = useRef<{ map: Leaflet.Map; L: typeof Leaflet } | null>(null)
   const markersRef = useRef<Map<string, Leaflet.Marker>>(new Map())
+  /** The soft circle drawn under each approximate pin, removed with it. */
+  const areasRef = useRef<Map<string, Leaflet.Circle>>(new Map())
+  /**
+   * Each pin's resting stacking order.
+   *
+   * `setZIndexOffset` writes through to `marker.options.zIndexOffset`, so the
+   * options cannot be used to remember what a pin was before it was raised —
+   * reading them back restores the raised value and every pin hovered once
+   * stays permanently on top, featured or not.
+   */
+  const baseZRef = useRef<Map<string, number>>(new Map())
   /** One Leaflet layer group per category, added and removed by the chips. */
   const landmarkLayersRef = useRef<Map<LandmarkCategoryId, Leaflet.LayerGroup>>(new Map())
   /**
@@ -102,23 +141,37 @@ export default function BrowseMap({
    * and the map lurches while the student is reading it.
    */
   const framedRef = useRef<string>('')
+  /** The latest `onSelect`, so a marker's click handler never goes stale. */
+  const onSelectRef = useRef(onSelect)
+  onSelectRef.current = onSelect
 
   const [active, setActive] = useState<Set<LandmarkCategoryId>>(
     () => new Set(defaultActiveCategories()),
   )
   const [panelOpen, setPanelOpen] = useState(false)
 
-  const pinned = homes.filter(isMappable).length
+  // One resolution pass for the whole result set, shared by the pins, the
+  // counts and the note at the top of the map. Memoised on the list itself:
+  // the engine builds a directory of every complex in the feed, and redoing
+  // that on an unrelated re-render is work for nothing.
+  const geo = useMemo(() => resolveAll(homes), [homes])
+  const geoRef = useRef<Map<string, ResolvedGeo>>(geo)
+  geoRef.current = geo
+
+  const pinned = homes.filter(h => geo.has(h.slug)).length
+  const approximate = homes.filter(h => geo.get(h.slug)?.precision === 'approximate').length
   const missing = homes.length - pinned
   const counts = landmarkCountsByCategory()
 
   // ── Build the map once ─────────────────────────────────────────────────────
   useEffect(() => {
     if (!mapRef.current || mapInstanceRef.current) return
-    // Captured, not read in the cleanup: these two Maps are created once and
-    // only ever mutated, so holding them here is the same objects and keeps
-    // the teardown from reaching through a ref it may no longer own.
+    // Captured, not read in the cleanup: these Maps are created once and only
+    // ever mutated, so holding them here is the same objects and keeps the
+    // teardown from reaching through a ref it may no longer own.
     const markers = markersRef.current
+    const areas = areasRef.current
+    const baseZ = baseZRef.current
     const landmarkLayers = landmarkLayersRef.current
 
     // Leaflet's stylesheet rides the SAME lazy chunk as Leaflet itself: it
@@ -169,9 +222,7 @@ export default function BrowseMap({
           className: 'campus-label-icon',
           iconSize: undefined,
           iconAnchor: [0, 0],
-          html:
-            `<div class="campus-label">ASU Tempe` +
-            `<span>campus</span></div>`,
+          html: `<div class="campus-label">ASU Tempe<span>campus</span></div>`,
         }),
       }).addTo(map)
 
@@ -218,6 +269,11 @@ export default function BrowseMap({
       }
       map.on('zoomend', syncLabelZoom)
 
+      // A popup's photo slider is behaviour, and behaviour cannot live in the
+      // marker's HTML string. One listener per opened popup, bound here so it
+      // is torn down with the map.
+      map.on('popupopen', e => wireSlider((e as Leaflet.PopupEvent).popup))
+
       // Open on campus. Framing the pins comes next, but if none of them have
       // coordinates this is still a map of somewhere, not of the Atlantic.
       map.fitBounds(campus.getBounds(), { padding: [28, 28] })
@@ -233,6 +289,8 @@ export default function BrowseMap({
         mapInstanceRef.current.map.remove()
         mapInstanceRef.current = null
         markers.clear()
+        areas.clear()
+        baseZ.clear()
         landmarkLayers.clear()
         framedRef.current = ''
       }
@@ -241,9 +299,18 @@ export default function BrowseMap({
   }, [])
 
   // ── Listing pins ───────────────────────────────────────────────────────────
-  function pinHtml(home: Property) {
+  function pinHtml(home: Property, resolved: ResolvedGeo) {
+    const featured = home.is_featured
+    const approx = resolved.precision === 'approximate'
     return (
-      `<div class="home-pin" data-slug="${home.slug}">` +
+      `<div class="home-pin${featured ? ' is-featured' : ''}${approx ? ' is-approx' : ''}" data-slug="${escapeMapHtml(home.slug)}">` +
+      // A featured listing earns the one star on this map. The glyph is drawn
+      // rather than typed: an emoji star renders differently on every platform
+      // and is the wrong size on all of them.
+      (featured
+        ? `<svg class="home-pin-star" viewBox="0 0 24 24" aria-hidden="true">` +
+          `<path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4 6.2 20.5l1.1-6.5L2.6 9.4l6.5-.9z"/></svg>`
+        : '') +
       `<span class="home-pin-price">$${home.price.toLocaleString()}` +
       `<span class="home-pin-per">/mo</span></span>` +
       `<span class="home-pin-tail"></span>` +
@@ -258,27 +325,68 @@ export default function BrowseMap({
 
     for (const marker of markersRef.current.values()) marker.remove()
     markersRef.current.clear()
+    for (const area of areasRef.current.values()) area.remove()
+    areasRef.current.clear()
+    baseZRef.current.clear()
 
-    const mappable = homeList.filter(isMappable)
+    const resolved = geoRef.current
+    const mappable = homeList.filter(h => resolved.has(h.slug))
 
-    for (const home of mappable) {
-      const marker = L.marker([home.lat, home.lng] as [number, number], {
-        zIndexOffset: 400,
+    // Featured pins are added last so they land on top of the maroon ones
+    // wherever two listings share a building — the gold is the point.
+    const ordered = [...mappable].sort(
+      (a, b) => Number(a.is_featured) - Number(b.is_featured),
+    )
+
+    for (const home of ordered) {
+      const geoFor = resolved.get(home.slug)!
+      const at = [geoFor.lat, geoFor.lng] as [number, number]
+
+      // The area under an approximate pin. Drawn first and non-interactive, so
+      // the pin above it stays the thing you click.
+      if (geoFor.precision === 'approximate') {
+        areasRef.current.set(
+          home.slug,
+          L.circle(at, {
+            radius: APPROX_RADIUS_M,
+            interactive: false,
+            color: MAROON,
+            weight: 1,
+            opacity: 0.4,
+            dashArray: '3 4',
+            fillColor: MAROON,
+            fillOpacity: 0.07,
+          }).addTo(map),
+        )
+      }
+
+      const marker = L.marker(at, {
+        zIndexOffset: home.is_featured ? 700 : 400,
         icon: L.divIcon({
-          className: 'home-pin-icon',
+          className: `home-pin-icon${home.is_featured ? ' is-featured-icon' : ''}`,
           // Left unset deliberately: the pill is as wide as its price, and a
           // fixed size would clip "$2,400" or offset "$650". See rule 3.
           iconSize: undefined,
           iconAnchor: [0, 0],
-          html: pinHtml(home),
+          html: pinHtml(home, geoFor),
         }),
       })
         .addTo(map)
-        .bindPopup(popupHtml(home), { maxWidth: 252, className: 'home-popup' })
-        // Fetch the listing the moment its card is on screen, so the click
-        // that follows has nothing left to wait for.
+        .bindPopup(popupHtml(home, geoFor), {
+          maxWidth: 288,
+          minWidth: 248,
+          className: 'home-popup',
+          // The slider is the tallest thing in the popup; without this Leaflet
+          // opens it half off the top of a 300px-tall phone map.
+          autoPanPadding: [16, 16],
+          closeButton: true,
+        })
+        // Fetch the listing the moment its popup opens, so the click that
+        // follows has nothing left to wait for.
         .on('popupopen', () => router.prefetch(`/homes/${home.slug}`))
+      marker.on('click', () => onSelectRef.current?.(home.slug))
       markersRef.current.set(home.slug, marker)
+      baseZRef.current.set(home.slug, home.is_featured ? 700 : 400)
     }
 
     // Frame the pins that exist rather than a fixed centre and zoom: with a
@@ -289,11 +397,12 @@ export default function BrowseMap({
       framedRef.current = key
       if (mappable.length > 1) {
         map.fitBounds(
-          L.latLngBounds(mappable.map(h => [h.lat, h.lng] as [number, number])),
+          L.latLngBounds(mappable.map(h => [resolved.get(h.slug)!.lat, resolved.get(h.slug)!.lng] as [number, number])),
           { padding: [60, 60], maxZoom: 15 },
         )
       } else {
-        map.setView([mappable[0].lat, mappable[0].lng] as [number, number], 15)
+        const only = resolved.get(mappable[0].slug)!
+        map.setView([only.lat, only.lng] as [number, number], 15)
       }
     }
   }
@@ -316,9 +425,26 @@ export default function BrowseMap({
       if (!el) continue
       const isActive = slug === hoveredId
       el.classList.toggle('is-active', isActive)
-      marker.setZIndexOffset(isActive ? 1200 : 400)
+      marker.setZIndexOffset(isActive ? 1200 : (baseZRef.current.get(slug) ?? 400))
     }
   }, [hoveredId, homes])
+
+  // ── Selection, from the list ───────────────────────────────────────────────
+  // Clicking a card on the list opens that listing's popup and brings the pin
+  // into view — the half of the Redfin/Zillow two-pane behaviour that the list
+  // drives. The map only pans if the pin is off screen, because yanking the
+  // viewport under someone reading it is worse than a pin near the edge.
+  useEffect(() => {
+    const instance = mapInstanceRef.current
+    if (!instance || !selectedId) return
+    const marker = markersRef.current.get(selectedId)
+    if (!marker) return
+    const { map } = instance
+    if (!map.getBounds().pad(-0.12).contains(marker.getLatLng())) {
+      map.panTo(marker.getLatLng(), { animate: true })
+    }
+    marker.openPopup()
+  }, [selectedId, homes])
 
   // ── Category chips ─────────────────────────────────────────────────────────
   function syncLandmarkLayers(next: Set<LandmarkCategoryId>) {
@@ -393,7 +519,9 @@ export default function BrowseMap({
 
         {/* The map used to drop coordinate-less listings in silence, so the
             pin count quietly disagreed with the result count beside it. Say
-            which it is rather than letting the student miscount. */}
+            which it is rather than letting the student miscount — and say how
+            many of the pins are the complex rather than the unit, because that
+            is the difference between a pin and an area on this map. */}
         {pinned === 0 ? (
           <div className="map-empty">
             <div className="map-empty-title">No map pins yet</div>
@@ -406,11 +534,20 @@ export default function BrowseMap({
             </div>
           </div>
         ) : (
-          missing > 0 && (
+          (missing > 0 || approximate > 0) && (
             <div className="map-note">
               {pinned} of {homes.length} on the map
               <span className="map-note-rest">
-                · {missing} {missing === 1 ? 'has' : 'have'} no location yet
+                {missing > 0 && (
+                  <>
+                    {' '}· {missing} {missing === 1 ? 'has' : 'have'} no location yet
+                  </>
+                )}
+                {approximate > 0 && (
+                  <>
+                    {' '}· {approximate} shown at {approximate === 1 ? 'its' : 'their'} complex
+                  </>
+                )}
               </span>
             </div>
           )
@@ -420,20 +557,124 @@ export default function BrowseMap({
   )
 }
 
-function popupHtml(home: Property): string {
-  const img = home.images?.[0]
+// ── The popup ────────────────────────────────────────────────────────────────
+
+/**
+ * How many photos a popup slider holds.
+ *
+ * A listing can carry twenty, and a popup that preloads twenty full-size
+ * images on a click is a map that stutters every time one is opened. Five is
+ * enough to tell whether it is worth opening the listing, which is all a popup
+ * is for.
+ */
+const POPUP_PHOTOS = 5
+
+function popupHtml(home: Property, resolved: ResolvedGeo): string {
+  const photos = (home.images ?? []).filter(Boolean).slice(0, POPUP_PHOTOS)
+  const miles = milesBetween({ lat: resolved.lat, lng: resolved.lng }, ASU_TEMPE)
+  const isSub = home.listing_type === 'sublease' || home.listing_type === 'lease_transfer'
+  const kind =
+    home.listing_type === 'sublease'
+      ? 'Sublease'
+      : home.listing_type === 'lease_transfer'
+        ? 'Lease transfer'
+        : 'For rent'
+
+  const slides = photos.length
+    ? `<div class="hps" data-count="${photos.length}">` +
+      `<div class="hps-track">` +
+      photos
+        .map(
+          (url, i) =>
+            `<img class="hps-img" src="${escapeMapHtml(url)}" alt="" ` +
+            // Only the first photo is worth fetching eagerly: the rest are
+            // behind a tap that most people never make.
+            `loading="${i === 0 ? 'eager' : 'lazy'}" draggable="false" />`,
+        )
+        .join('') +
+      `</div>` +
+      (photos.length > 1
+        ? `<button class="hps-nav hps-prev" type="button" aria-label="Previous photo">‹</button>` +
+          `<button class="hps-nav hps-next" type="button" aria-label="Next photo">›</button>` +
+          `<div class="hps-dots">` +
+          photos
+            .map((_, i) => `<button class="hps-dot${i === 0 ? ' is-on' : ''}" type="button" data-i="${i}" aria-label="Photo ${i + 1}"></button>`)
+            .join('') +
+          `</div>` +
+          `<div class="hps-count"><span class="hps-at">1</span>/${photos.length}</div>`
+        : '') +
+      `</div>`
+    : `<div class="hps hps-empty">No photos yet</div>`
+
+  const badges =
+    `<span class="hp-badge${home.is_featured ? ' is-featured' : ''}">${home.is_featured ? '★ Featured' : escapeMapHtml(kind)}</span>` +
+    (home.listing_status === 'rented' ? `<span class="hp-badge is-rented">Rented · waitlist</span>` : '')
+
   return (
     `<div class="hp">` +
-    (img ? `<img class="hp-img" src="${escapeMapHtml(img)}" alt="" />` : '') +
+    slides +
+    `<div class="hp-body">` +
+    `<div class="hp-badges">${badges}</div>` +
     `<div class="hp-name">${escapeMapHtml(home.name)}</div>` +
-    `<div class="hp-addr">${escapeMapHtml(home.address)}</div>` +
+    // An approximate pin says so here, in the one place a renter is deciding
+    // whether to drive over. "Tempe, AZ" as an address line would be worse
+    // than useless; the complex it matched is the actual information.
+    (resolved.precision === 'approximate'
+      ? `<div class="hp-addr is-approx">Approximate — at ${escapeMapHtml(resolved.label ?? 'the complex it names')}</div>`
+      : `<div class="hp-addr">${escapeMapHtml(home.address)}</div>`) +
+    `<div class="hp-facts">` +
+    `<span>${home.beds} bed</span><span>${home.baths} bath</span>` +
+    `<span>${miles.toFixed(1)} mi to ASU</span>` +
+    (isSub ? '' : `<span>${home.available} open</span>`) +
+    `</div>` +
     `<div class="hp-row">` +
     `<span class="hp-price">$${home.price.toLocaleString()}<span>/mo</span></span>` +
-    `<span class="hp-open">${home.available} open</span>` +
     `</div>` +
     `<a class="hp-cta" href="/homes/${encodeURIComponent(home.slug)}">View home →</a>` +
+    `</div>` +
     `</div>`
   )
+}
+
+/**
+ * Give an open popup's photo slider its behaviour.
+ *
+ * Runs on every `popupopen` because Leaflet rebuilds the popup's DOM each time
+ * it opens, so there is nothing to bind to until then. Everything is read off
+ * the element — no state is held between opens, and a popup that closes takes
+ * its listeners with it.
+ */
+function wireSlider(popup: Leaflet.Popup) {
+  const root = popup.getElement()?.querySelector<HTMLElement>('.hps')
+  if (!root) return
+  const track = root.querySelector<HTMLElement>('.hps-track')
+  const count = Number(root.dataset.count ?? '1')
+  if (!track || count < 2) return
+
+  let at = 0
+  const dots = Array.from(root.querySelectorAll<HTMLElement>('.hps-dot'))
+  const readout = root.querySelector<HTMLElement>('.hps-at')
+
+  const show = (next: number) => {
+    at = (next + count) % count
+    track.style.transform = `translateX(-${at * 100}%)`
+    dots.forEach((d, i) => d.classList.toggle('is-on', i === at))
+    if (readout) readout.textContent = String(at + 1)
+  }
+
+  // Every handler stops propagation: a click that reaches the map closes the
+  // popup, so without this the first tap on "next" dismisses the thing being
+  // navigated.
+  const on = (el: Element | null, fn: () => void) => {
+    el?.addEventListener('click', e => {
+      e.preventDefault()
+      e.stopPropagation()
+      fn()
+    })
+  }
+  on(root.querySelector('.hps-prev'), () => show(at - 1))
+  on(root.querySelector('.hps-next'), () => show(at + 1))
+  for (const dot of dots) on(dot, () => show(Number(dot.dataset.i ?? '0')))
 }
 
 const MAP_CSS = `
@@ -467,7 +708,7 @@ const MAP_CSS = `
 .browse-map-canvas .home-pin {
   position: absolute; left: 0; top: 0;
   transform: translate(-50%, -100%);
-  display: block; cursor: pointer;
+  display: flex; align-items: center; gap: 3px; cursor: pointer;
   padding: 5px 11px 5px;
   border-radius: 100px;
   background: ${MAROON_DEEP};
@@ -476,7 +717,7 @@ const MAP_CSS = `
   font-family: var(--hh-font-ui), system-ui, sans-serif;
   white-space: nowrap;
   transition: background 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease,
-    border-color 0.16s ease;
+    border-color 0.16s ease, transform 0.16s ease;
 }
 .browse-map-canvas .home-pin-price {
   font-size: 12.5px; font-weight: 700; color: #fff; letter-spacing: -0.02em;
@@ -492,11 +733,47 @@ const MAP_CSS = `
   margin-bottom: 1px;
   transition: background 0.16s ease, border-color 0.16s ease;
 }
+
+/* ── Featured: the one gold thing on this map ────────────────────────────── */
+/* Gold is a FILL here and never the lettering — the ink on it stays maroon,
+   because gold text on gold is the contrast trap this palette is full of.
+   The glow is what makes it read as premium rather than as a second colour of
+   pin; it is drawn with two shadows so it survives on a pale basemap. */
+.browse-map-canvas .home-pin.is-featured {
+  background: linear-gradient(180deg, ${GOLD_BRIGHT} 0%, ${GOLD} 100%);
+  border-color: #fff;
+  box-shadow: 0 2px 10px rgba(31,21,23,0.26), 0 0 0 4px rgba(255,216,77,0.34);
+  padding-left: 8px;
+}
+.browse-map-canvas .home-pin.is-featured .home-pin-price { color: ${MAROON_DEEP}; }
+.browse-map-canvas .home-pin.is-featured .home-pin-per { color: ${MAROON}; opacity: 0.75; }
+.browse-map-canvas .home-pin.is-featured .home-pin-tail {
+  background: ${GOLD};
+  border-right-color: #fff; border-bottom-color: #fff;
+}
+.browse-map-canvas .home-pin-star {
+  width: 11px; height: 11px; flex: none;
+  fill: ${MAROON_DEEP};
+}
+
+/* ── Approximate: a listing located at its complex, not at its door ──────── */
+/* A dashed edge is the only honest difference available at this size, and it
+   reads the same way on a map as it does on a boundary: "about here". The
+   circle under it is drawn in Leaflet, not here. */
+.browse-map-canvas .home-pin.is-approx {
+  border-style: dashed;
+  border-color: rgba(255,255,255,0.7);
+  box-shadow: 0 2px 6px rgba(31,21,23,0.22);
+}
+.browse-map-canvas .home-pin.is-approx .home-pin-price { opacity: 0.93; }
+
+/* ── Hover and selection ─────────────────────────────────────────────────── */
 .browse-map-canvas .home-pin:hover,
 .browse-map-canvas .home-pin-icon.is-active .home-pin {
   background: ${MAROON};
   border-color: ${GOLD};
   box-shadow: 0 5px 16px rgba(140,29,64,0.42);
+  transform: translate(-50%, -100%) scale(1.06);
 }
 .browse-map-canvas .home-pin:hover .home-pin-tail,
 .browse-map-canvas .home-pin-icon.is-active .home-pin-tail {
@@ -504,41 +781,139 @@ const MAP_CSS = `
   border-right-color: ${GOLD};
   border-bottom-color: ${GOLD};
 }
+/* A featured pin stays gold when it is the hovered one — losing the gold on
+   hover would mean the premium treatment disappears exactly when someone is
+   looking at it. */
+.browse-map-canvas .home-pin.is-featured:hover,
+.browse-map-canvas .home-pin-icon.is-active .home-pin.is-featured {
+  background: linear-gradient(180deg, #FFE487 0%, ${GOLD_BRIGHT} 100%);
+  border-color: #fff;
+  box-shadow: 0 6px 18px rgba(31,21,23,0.3), 0 0 0 6px rgba(255,216,77,0.4);
+}
+.browse-map-canvas .home-pin-icon.is-active .home-pin.is-featured .home-pin-tail,
+.browse-map-canvas .home-pin.is-featured:hover .home-pin-tail {
+  background: ${GOLD_BRIGHT};
+  border-right-color: #fff; border-bottom-color: #fff;
+}
 /* One card hovered in the list means every other pin is, for that moment,
    not the answer. */
 .browse-map-canvas.has-hover .home-pin-icon:not(.is-active) .home-pin { opacity: 0.4; }
 
 /* ── Popup ───────────────────────────────────────────────────────────────── */
 .leaflet-popup-content-wrapper {
-  border-radius: 14px !important;
-  box-shadow: 0 12px 40px rgba(31,21,23,0.16) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 14px 44px rgba(31,21,23,0.18) !important;
   border: 1px solid var(--hh-border-faint, #E3D9D5) !important;
   padding: 0 !important; overflow: hidden;
   background: var(--hh-bg, #FFF7F2) !important;
 }
-.leaflet-popup-content { margin: 13px 14px !important; }
+/* The slider is flush to the popup's edges, so the usual margin moves onto
+   the body instead of the wrapper. */
+.leaflet-popup-content { margin: 0 !important; width: auto !important; }
 .leaflet-popup-tip-container { display: none; }
-.hp { font-family: var(--hh-font-ui), system-ui, sans-serif; min-width: 212px; }
-.hp-img {
-  width: 100%; height: 116px; object-fit: cover;
-  border-radius: 9px; margin-bottom: 10px; display: block;
+.home-popup .leaflet-popup-close-button {
+  top: 6px !important; right: 7px !important;
+  width: 24px; height: 24px; line-height: 22px !important;
+  border-radius: 100px; color: #fff !important;
+  background: rgba(31,21,23,0.46); backdrop-filter: blur(3px);
+  font-size: 17px; font-weight: 400;
+  z-index: 3;
 }
-.hp-name { font-size: 14px; font-weight: 600; color: ${INK}; line-height: 1.3; margin-bottom: 3px; }
-.hp-addr { font-size: 11.5px; color: ${INK_MUTED}; margin-bottom: 9px; }
-.hp-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 11px; gap: 8px; }
-.hp-price { font-size: 18px; font-weight: 700; color: ${MAROON}; letter-spacing: -0.03em; }
-.hp-price span { font-size: 11px; font-weight: 400; color: ${INK_MUTED}; letter-spacing: 0; }
-.hp-open {
-  font-size: 11px; font-weight: 600; white-space: nowrap;
+.home-popup .leaflet-popup-close-button:hover { background: rgba(31,21,23,0.68); }
+
+.hp { font-family: var(--hh-font-ui), system-ui, sans-serif; min-width: 248px; }
+.hp-body { padding: 11px 13px 13px; }
+
+/* ── Photo slider ────────────────────────────────────────────────────────── */
+.hps { position: relative; overflow: hidden; background: var(--hh-bg-alt, #FBEFE7); }
+.hps-track {
+  display: flex; width: 100%;
+  transition: transform 0.26s cubic-bezier(0.25,0.46,0.45,0.94);
+}
+.hps-img {
+  width: 100%; height: 150px; flex: 0 0 100%;
+  object-fit: cover; display: block;
+  -webkit-user-select: none; user-select: none;
+}
+.hps-empty {
+  height: 64px; display: grid; place-items: center;
+  font-size: 11.5px; color: ${INK_MUTED};
+}
+.hps-nav {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: 26px; height: 26px; border-radius: 100px;
+  border: none; cursor: pointer; z-index: 2;
+  background: rgba(255,255,255,0.9); color: ${INK};
+  font: inherit; font-size: 17px; line-height: 1;
+  display: grid; place-items: center;
+  box-shadow: 0 1px 5px rgba(31,21,23,0.22);
+  opacity: 0; transition: opacity 0.16s ease, background 0.16s ease;
+  padding: 0 0 2px;
+}
+.hps:hover .hps-nav { opacity: 1; }
+.hps-nav:hover { background: #fff; }
+.hps-prev { left: 7px; }
+.hps-next { right: 7px; }
+.hps-dots {
+  position: absolute; left: 0; right: 0; bottom: 7px; z-index: 2;
+  display: flex; justify-content: center; gap: 5px;
+}
+.hps-dot {
+  width: 6px; height: 6px; padding: 0; border: none; border-radius: 100px;
+  background: rgba(255,255,255,0.55); cursor: pointer;
+  box-shadow: 0 0 3px rgba(31,21,23,0.4);
+  transition: background 0.16s ease, width 0.16s ease;
+}
+.hps-dot.is-on { background: #fff; width: 14px; }
+.hps-count {
+  position: absolute; right: 8px; top: 8px; z-index: 2;
+  background: rgba(31,21,23,0.5); color: #fff;
+  border-radius: 100px; padding: 2px 8px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.01em;
+  backdrop-filter: blur(3px);
+}
+/* The nav arrows never fade in on a touch screen, where there is no hover —
+   leaving them permanently visible is the only way they can be used. */
+@media (hover: none) {
+  .hps-nav { opacity: 1; }
+}
+
+/* ── Popup body ──────────────────────────────────────────────────────────── */
+.hp-badges { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 7px; }
+.hp-badge {
+  font-size: 10.5px; font-weight: 600; letter-spacing: -0.01em;
+  padding: 2.5px 8px; border-radius: 100px;
   background: rgba(140,29,64,0.08); color: ${MAROON};
-  padding: 3px 9px; border-radius: 20px;
+  border: 1px solid rgba(140,29,64,0.16);
 }
+/* Dark ink on the bright gold, never gold lettering. */
+.hp-badge.is-featured {
+  background: linear-gradient(180deg, ${GOLD_BRIGHT} 0%, ${GOLD} 100%);
+  color: ${MAROON_DEEP}; border-color: rgba(140,29,64,0.2);
+}
+.hp-badge.is-rented { background: rgba(31,21,23,0.06); color: ${INK_MUTED}; border-color: rgba(31,21,23,0.1); }
+.hp-name { font-size: 14px; font-weight: 600; color: ${INK}; line-height: 1.3; margin-bottom: 3px; }
+.hp-addr { font-size: 11.5px; color: ${INK_MUTED}; margin-bottom: 8px; }
+.hp-addr.is-approx { font-style: italic; }
+.hp-facts {
+  display: flex; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 9px;
+}
+.hp-facts span {
+  font-size: 11px; color: var(--hh-text-2, #4A3D3B);
+  background: var(--hh-bg-alt, #FBEFE7);
+  border: 1px solid var(--hh-border-faint, #E3D9D5);
+  border-radius: 100px; padding: 2.5px 8px; white-space: nowrap;
+}
+.hp-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
+.hp-price { font-size: 19px; font-weight: 700; color: ${MAROON}; letter-spacing: -0.03em; }
+.hp-price span { font-size: 11px; font-weight: 400; color: ${INK_MUTED}; letter-spacing: 0; }
 .hp-cta {
   display: block; text-align: center; text-decoration: none;
   background: ${MAROON}; color: #fff;
   padding: 10px 12px; border-radius: 100px;
   font-size: 13px; font-weight: 600; letter-spacing: -0.01em;
 }
+.hp-cta:hover { background: ${MAROON_DEEP}; }
 
 /* ── Overlays ────────────────────────────────────────────────────────────── */
 /* Leaflet's own panes run from z-index 400 and its controls sit at 800, so

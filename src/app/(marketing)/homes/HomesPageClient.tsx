@@ -55,6 +55,28 @@ function isListingKind(v: string | null): v is ListingKind {
   return !!v && Object.prototype.hasOwnProperty.call(TYPE_CONFIG, v)
 }
 
+// ─── VIEW MODES ──────────────────────────────────────────────────────────────
+/**
+ * The three ways a rental site lays out results, in the order every one of
+ * them uses: the list, the list beside the map, the map.
+ *
+ * `split` is the desktop default and the only one of the three that answers
+ * both questions a renter is holding at once — what is available, and where it
+ * is. `map` is here because a renter who already knows the block is shopping
+ * by geography, and half a screen of map is not enough to shop by.
+ *
+ * Phones get List and Map only: a 50/50 split of a 390px screen is two useless
+ * panes, so `.view-opt--split` is hidden there rather than removed from this
+ * list — the mode still exists, nobody can reach it from a phone.
+ */
+type ViewMode = 'list' | 'split' | 'map'
+
+const VIEW_MODES: { id: ViewMode; label: string; glyph: string }[] = [
+  { id: 'list',  label: 'List',  glyph: '▤' },
+  { id: 'split', label: 'Split', glyph: '◫' },
+  { id: 'map',   label: 'Map',   glyph: '◉' },
+]
+
 // ─── LISTING TYPE CONFIG ─────────────────────────────────────────────────────
 const TYPE_CONFIG = {
   standard_rental: { label: 'For Rent',       bg: 'rgba(250,248,243,0.95)', color: '#8C1D40', border: 'rgba(140,29,64,0.25)' },
@@ -68,13 +90,15 @@ function fmtDate(d: string | null | undefined) {
 }
 
 // ─── HOME CARD ───────────────────────────────────────────────────────────────
-function HomeCard({ home, onHover, featured = false, rank, observe }: {
+function HomeCard({ home, onHover, featured = false, rank, observe, selected = false }: {
   home: Property
   onHover: (id: string | null) => void
   featured?: boolean
   /** 1-based place in the result list, so being skipped at 2 and at 40 read differently. */
   rank?: number
   observe?: (el: Element | null, slug: string, position: number) => void
+  /** True when this listing's pin was the one clicked on the map. */
+  selected?: boolean
 }) {
   const tc      = TYPE_CONFIG[home.listing_type] ?? TYPE_CONFIG.standard_rental
   const start   = fmtDate(home.sublease_start_date)
@@ -92,7 +116,8 @@ function HomeCard({ home, onHover, featured = false, rank, observe }: {
     <Link
       href={`/homes/${home.slug}`}
       prefetch
-      className={`hc2-card${featured ? ' hc2-featured' : ''}${isRented ? ' hc2-rented' : ''}`}
+      className={`hc2-card${featured ? ' hc2-featured' : ''}${isRented ? ' hc2-rented' : ''}${selected ? ' hc2-selected' : ''}`}
+      data-slug={home.slug}
       // An impression is recorded when this card is genuinely on screen, and
       // the click beside it is what turns the pair into a click-through rate —
       // the one number that separates "my photo and price are being skipped"
@@ -191,19 +216,43 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
     (filters.minBeds > 1 ? 1 : 0) +
     (filters.maxDistance < 5 ? 1 : 0) +
     (filters.type !== 'all' ? 1 : 0)
-  const [mapVisible, setMapVisible] = useState(true)
+  // How the results are laid out, the way every rental site lays them out:
+  // the list alone, the list beside the map, or the map alone. Split is the
+  // desktop default because it is the view that answers both questions at
+  // once — what is available, and where it is.
+  const [view, setView] = useState<ViewMode>('split')
   const [filtersOpen, setFiltersOpen] = useState(false)
+  /** The listing whose pin was last clicked, so the list can follow the map. */
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   // Phones open with the list, not the map: the map costs 300px of the first
   // screen and a student came here to see homes. Because <BrowseMap> is gated
-  // on mapVisible, this also keeps Leaflet off the phone bundle entirely.
-  // Set after mount so the server HTML still hydrates cleanly.
+  // on the view, this also keeps Leaflet off the phone bundle entirely until
+  // they ask for it. Set after mount so the server HTML still hydrates
+  // cleanly, and only forced once — flipping to the map and then resizing the
+  // window should not throw someone back to the list.
+  const forcedPhoneView = useRef(false)
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 768px)')
-    const sync = () => { if (mq.matches) setMapVisible(false) }
+    const sync = () => {
+      if (mq.matches && !forcedPhoneView.current) {
+        forcedPhoneView.current = true
+        setView('list')
+      }
+    }
     sync()
     mq.addEventListener('change', sync)
     return () => mq.removeEventListener('change', sync)
   }, [])
+
+  // A pin click selects its listing; the list scrolls that card into view and
+  // rings it. This is the half of the two-pane behaviour that runs map → list;
+  // hover already runs list → map.
+  const listRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!selectedId) return
+    const card = listRef.current?.querySelector<HTMLElement>(`[data-slug="${CSS.escape(selectedId)}"]`)
+    card?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [selectedId])
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -313,16 +362,30 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
           transition: border-color 0.15s;
         }
         .sort-select:focus { border-color: var(--hh-primary); }
-        .map-toggle {
-          background: var(--hh-primary); color: #fff; border: none;
-          border-radius: 100px; padding: 0 16px; height: 38px;
-          font-size: 13px; font-weight: 500; cursor: pointer;
-          font-family: var(--hh-font-ui); white-space: nowrap;
-          display: flex; align-items: center; gap: 6px;
-          transition: opacity 0.15s;
-          letter-spacing: -0.01em;
+        /* ── VIEW SWITCH (List · Split · Map) ──
+           A segmented control, not three buttons: the current view is held
+           down, so the control says where you are rather than what will
+           happen. Maroon is structure here and the selected segment wears it;
+           gold stays with the page's one call to action. */
+        .view-switch {
+          display: inline-flex; align-items: center;
+          background: #fff; border: 1.5px solid var(--hh-border-faint);
+          border-radius: 100px; padding: 2px; height: 38px;
+          flex-shrink: 0;
         }
-        .map-toggle:hover { opacity: 0.85; }
+        .view-opt {
+          display: inline-flex; align-items: center; gap: 5px;
+          height: 30px; padding: 0 13px; border: none; border-radius: 100px;
+          background: none; cursor: pointer; white-space: nowrap;
+          font-family: var(--hh-font-ui); font-size: 12.5px; font-weight: 500;
+          color: var(--hh-text-muted); letter-spacing: -0.01em;
+          transition: background 0.15s, color 0.15s;
+        }
+        .view-opt:hover { color: var(--hh-text); }
+        .view-opt.is-on {
+          background: var(--hh-primary); color: #fff; font-weight: 600;
+        }
+        .view-opt-glyph { font-size: 11px; line-height: 1; opacity: 0.85; }
         .result-count { font-size: 13px; color: var(--hh-text-muted); white-space: nowrap; }
 
         /* ── BODY ── */
@@ -331,6 +394,10 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
         /* ── LIST ── */
         .homes-list { width: 50%; flex-shrink: 0; overflow-y: auto; padding: 20px 20px 40px; background: var(--hh-bg); }
         .homes-list.full { width: 100%; }
+        /* Map-only hides the list rather than unmounting it: the impression
+           observers and the scroll position both survive the round trip, so
+           switching back does not re-count every card as newly seen. */
+        .homes-list.hidden { display: none; }
 
         /* ── SECTION HEADING ── */
         .section-heading { display: flex; align-items: center; gap: 10px; margin: 28px 0 14px; }
@@ -361,6 +428,13 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
           transform: translateY(-4px);
           box-shadow: 0 16px 44px rgba(31,21,23,0.12), 0 4px 12px rgba(31,21,23,0.06);
           border-color: var(--hh-border);
+        }
+        /* The card whose pin was clicked on the map. A ring rather than a
+           lift: the card has just been scrolled to, and moving it at the same
+           moment reads as a glitch. */
+        .hc2-selected {
+          border-color: var(--hh-primary);
+          box-shadow: 0 0 0 3px rgba(140,29,64,0.16), 0 10px 30px rgba(31,21,23,0.1);
         }
 
         /* ── FEATURED CARD ── */
@@ -419,6 +493,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
 
         /* ── MAP ── */
         .homes-map { width: 50%; flex-shrink: 0; position: sticky; top: 0; height: 100%; background: var(--hh-bg-alt); }
+        .homes-map.full { width: 100%; }
 
         /* ── EMPTY STATE ── */
         .empty-state { text-align: center; padding: 60px 20px; }
@@ -496,7 +571,13 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
           /* Sort is a refinement — it rides along with the filter sheet. */
           .toolbar-right .sort-select { display: none; height: 44px; }
           .toolbar-right.open .sort-select { display: block; grid-column: 1 / -1; width: 100%; }
-          .map-toggle { height: 44px; }
+          /* Two panes on a 390px screen are two useless panes. */
+          .view-opt--split { display: none; }
+          .view-switch { height: 44px; }
+          .view-opt { height: 36px; padding: 0 14px; font-size: 13px; }
+          /* Map-only on a phone is the whole screen under the toolbar, which
+             is the only size at which a map is worth opening there. */
+          .homes-map.full { height: calc(100vh - 200px); min-height: 420px; }
         }
       `}</style>
 
@@ -620,13 +701,27 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
               <option value="score">Best ASU fit</option>
               <option value="distance">Closest to ASU</option>
             </select>
-            <button className="map-toggle" onClick={() => {
-              const next = !mapVisible
-              setMapVisible(next)
-              ph?.capture('map_toggled', { visible: next })
-            }}>
-              {mapVisible ? '⊟ Hide map' : '⊞ Show map'}
-            </button>
+            {/* List · Split · Map. One control with the current view held
+                down, rather than a button whose label describes the thing it
+                is about to do — "Hide map" on a page showing a map reads as a
+                statement about the page. */}
+            <div className="view-switch" role="group" aria-label="Result layout">
+              {VIEW_MODES.map(mode => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className={`view-opt view-opt--${mode.id}${view === mode.id ? ' is-on' : ''}`}
+                  aria-pressed={view === mode.id}
+                  onClick={() => {
+                    setView(mode.id)
+                    ph?.capture('homes_view_changed', { view: mode.id, results_count: filtered.length })
+                  }}
+                >
+                  <span className="view-opt-glyph" aria-hidden="true">{mode.glyph}</span>
+                  {mode.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -634,7 +729,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
         <div className="homes-body">
 
           {/* LIST */}
-          <div className={`homes-list${!mapVisible ? ' full' : ''}`}>
+          <div className={`homes-list${view === 'list' ? ' full' : ''}${view === 'map' ? ' hidden' : ''}`} ref={listRef}>
             {loading ? (
               <div className="homes-grid">
                 {[0, 1, 2, 3, 5, 6].map(i => (
@@ -667,7 +762,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
                       <SectionHeading label="Featured Picks" count={featured.length} />
                       <div className="homes-grid">
                         {featured.map((home, i) => (
-                          <HomeCard key={home.slug} home={home} onHover={setHoveredId} featured={i === 0 && featured.length === 1} rank={rankBySlug.get(home.slug)} observe={observe} />
+                          <HomeCard key={home.slug} home={home} onHover={setHoveredId} featured={i === 0 && featured.length === 1} rank={rankBySlug.get(home.slug)} observe={observe} selected={home.slug === selectedId} />
                         ))}
                       </div>
                     </>
@@ -679,7 +774,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
                       <SectionHeading label="For Rent" count={rentals.length} />
                       <div className="homes-grid">
                         {rentals.map(home => (
-                          <HomeCard key={home.slug} home={home} onHover={setHoveredId} rank={rankBySlug.get(home.slug)} observe={observe} />
+                          <HomeCard key={home.slug} home={home} onHover={setHoveredId} rank={rankBySlug.get(home.slug)} observe={observe} selected={home.slug === selectedId} />
                         ))}
                       </div>
                     </>
@@ -691,7 +786,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
                       <SectionHeading label="Subleases" count={subleases.length} />
                       <div className="homes-grid">
                         {subleases.map(home => (
-                          <HomeCard key={home.slug} home={home} onHover={setHoveredId} rank={rankBySlug.get(home.slug)} observe={observe} />
+                          <HomeCard key={home.slug} home={home} onHover={setHoveredId} rank={rankBySlug.get(home.slug)} observe={observe} selected={home.slug === selectedId} />
                         ))}
                       </div>
                     </>
@@ -703,7 +798,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
                       <SectionHeading label="Lease Transfers" count={transfers.length} />
                       <div className="homes-grid">
                         {transfers.map(home => (
-                          <HomeCard key={home.slug} home={home} onHover={setHoveredId} rank={rankBySlug.get(home.slug)} observe={observe} />
+                          <HomeCard key={home.slug} home={home} onHover={setHoveredId} rank={rankBySlug.get(home.slug)} observe={observe} selected={home.slug === selectedId} />
                         ))}
                       </div>
                     </>
@@ -714,9 +809,17 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
           </div>
 
           {/* MAP */}
-          {mapVisible && (
-            <div className="homes-map">
-              <BrowseMap homes={filtered} hoveredId={hoveredId} />
+          {view !== 'list' && (
+            <div className={`homes-map${view === 'map' ? ' full' : ''}`}>
+              <BrowseMap
+                homes={filtered}
+                hoveredId={hoveredId}
+                selectedId={selectedId}
+                onSelect={slug => {
+                  setSelectedId(slug)
+                  ph?.capture('map_pin_opened', { slug })
+                }}
+              />
             </div>
           )}
 
