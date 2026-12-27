@@ -56,6 +56,8 @@ import {
 import { trackListingEvent } from '@/lib/listingEvents'
 import SaveButton from '@/components/SaveButton'
 import ListingMap from '@/components/listing/ListingMap'
+import ListingContactCard from '@/components/listing/ListingContactCard'
+import type { ListingContact } from '@/lib/listingContact'
 
 // ── Easing ───────────────────────────────────────────────────────────────────
 const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n)
@@ -72,6 +74,7 @@ export default function ImmersiveListing({
   faqs,
   socialProof,
   iconFor,
+  contact,
   form,
   onUseClassic,
   onPhotoClick,
@@ -80,6 +83,11 @@ export default function ImmersiveListing({
   faqs: PropertyFaq[]
   socialProof: SocialProof | null
   iconFor: (tag: string) => string
+  /**
+   * Who owns this listing. The immersive read used to name nobody, so the two
+   * reads of the same home disagreed about whether it had an owner at all.
+   */
+  contact: ListingContact | null
   /** The page's own inquiry form, rendered on solid ground after the scroll. */
   form: React.ReactNode
   onUseClassic: () => void
@@ -792,7 +800,12 @@ export default function ImmersiveListing({
               <Link className="imm-outro-link" href="/homes">Browse more homes near ASU →</Link>
             </div>
           </div>
-          <div className="imm-outro-form">{form}</div>
+          {/* The contact sits above the form, not inside it: the renter should
+              know whose home this is before they decide to write. */}
+          <div className="imm-outro-side">
+            <ListingContactCard contact={contact} />
+            <div className="imm-outro-form">{form}</div>
+          </div>
         </div>
       </section>
     </div>
@@ -1484,6 +1497,7 @@ const CSS = `
   background: none; border: none; padding: 0; cursor: pointer; text-decoration: none; text-align: left;
 }
 .imm-outro-link:hover { text-decoration: underline; }
+.imm-outro-side { display: block; }
 .imm-outro-form {
   background: #fff; border-radius: 20px; padding: 24px;
   border: 1px solid var(--hh-border-faint);
