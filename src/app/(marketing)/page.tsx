@@ -4,6 +4,7 @@ import { getHomeCardsServer, publicDb } from '@/lib/homeData'
 import { getPlatformStats, EMPTY_STATS } from '@/lib/platformStats'
 import { heroVisitCount } from '@/lib/heroActivity'
 import type { Property } from '@/lib/properties'
+import { featuredHomes } from '@/lib/featuredHomes'
 import { PLANS, formatUsd } from '@/lib/landlordPlans'
 
 // Re-render at most once a minute. Listings render in the initial HTML (no
@@ -53,12 +54,22 @@ const SCHEMA_LISTING_LIMIT = 6
 const listingUrl = (slug: string) => `${SITE_URL}/homes/${slug}`
 
 /**
- * Same ordering the page itself uses for its grid — editor's picks first, then
- * best ASU score — so the schema agrees with what a visitor actually sees.
+ * The listings the schema describes.
+ *
+ * Same shelf the page itself renders — featured only, soonest move-in first —
+ * so a search result that promises a home on this page finds it on this page.
+ *
+ * The fallback matters: when nothing is featured the grid says so, but
+ * emitting an empty ItemList would quietly drop every listing from the site's
+ * structured data until somebody noticed. So an unfeatured shelf still
+ * publishes live inventory, which is true in both cases — these listings exist
+ * and are one click away at /homes.
  */
 function schemaListings(properties: Property[]): Property[] {
+  const shelf = featuredHomes(properties)
+  if (shelf.length > 0) return shelf.slice(0, SCHEMA_LISTING_LIMIT)
   return [...properties]
-    .sort((a, b) => (b.is_featured ? 1 : 0) - (a.is_featured ? 1 : 0) || (b.asu_score || 0) - (a.asu_score || 0))
+    .sort((a, b) => (b.asu_score || 0) - (a.asu_score || 0))
     .slice(0, SCHEMA_LISTING_LIMIT)
 }
 
