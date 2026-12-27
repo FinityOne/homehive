@@ -116,6 +116,11 @@ import {
 import TrendArea, { TREND_AREA_CSS, type TrendPoint } from './TrendArea'
 import { useSize } from './useSize'
 import ListingPulse from './ListingPulse'
+// The empty screen is onboarding, not a dashboard with zeroes in it. Shared
+// with the portal gate so a new landlord meets the same guide whichever of the
+// two routes them here.
+import StartHere from '@/components/landlord/StartHere'
+import { useLandlordPlan } from '@/lib/useLandlordPlan'
 // Carries the chosen property through to a depth page, so a landlord who has
 // scoped the deck to one building does not arrive at the full portfolio.
 import { withScope } from './ScopePills'
@@ -210,6 +215,10 @@ export default function LandlordOverview() {
   const [leases, setLeases] = useState<Lease[]>([])
   const [plans, setPlans]   = useState<PaymentPlan[]>([])
   const [loading, setLoading] = useState(true)
+  // Only read on the empty screen, to decide whether submitting a listing puts
+  // it live or saves it. The promise is cached per document, so asking here
+  // costs nothing the gate has not already paid for.
+  const plan = useLandlordPlan()
 
   const [pane, setPane]   = useState<PaneId>('money')
   /**
@@ -346,21 +355,15 @@ export default function LandlordOverview() {
     )
   }
 
+  // Nothing to rent, sublet or hand over yet — so there is no deck to draw and
+  // no figure that would be true. The onboarding guide takes the whole screen
+  // instead; see `StartHere` for why it is the same component the gate uses.
   if (o.empty) {
     return (
-      <>
-        <style>{CSS_ALL}</style>
-        <div className="fin deck deck-empty">
-          <div className="empty">
-            <div className="empty-title">{greeting(name)}.</div>
-            <p className="empty-sub">
-              It takes about five minutes to go live. Once a listing is up, this screen fills in
-              on its own: who is looking at it, who enquired, who signed, and who has paid.
-            </p>
-            <Link href="/landlord/listings/new" className="btn-primary">Create your first listing</Link>
-          </div>
-        </div>
-      </>
+      <StartHere
+        firstName={name === 'there' ? undefined : name}
+        canPublish={plan?.canPublish === true}
+      />
     )
   }
 
@@ -1059,7 +1062,6 @@ const CSS = `
     padding: 16px 20px 18px;
     overflow: hidden;
   }
-  .fin.deck.deck-empty { display: grid; place-items: center; }
 
   /* ── Header ───────────────────────────────────────────────────────────── */
   .fin .deck-top {

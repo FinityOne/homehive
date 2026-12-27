@@ -162,7 +162,7 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
         { href: '/admin/users/tenants',   label: 'Tenants',          icon: 'user',   primary: true },
         { href: '/admin/users/landlords', label: 'Landlords',        icon: 'home',   primary: true },
         { href: '/admin/users/admins',    label: 'Admin Team',       icon: 'shield' },
-        { href: '/admin/upgrade-requests', label: 'Upgrade Requests', icon: 'arrowUpCircle', short: 'Upgrades' },
+        { href: '/admin/upgrade-requests', label: 'Landlord Accounts', icon: 'arrowUpCircle', short: 'Landlords' },
       ],
     },
     {

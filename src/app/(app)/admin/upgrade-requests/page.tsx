@@ -46,7 +46,11 @@ export default function AdminUpgradeRequestsPage() {
   const router = useRouter()
   const [requests, setRequests] = useState<UpgradeRequest[]>([])
   const [loading, setLoading] = useState(true)
-  const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('pending')
+  // Opens on everything, not on "pending". There is no queue any more — a
+  // request approves itself — so a screen that opened on the empty pending
+  // filter would greet an admin with "you're all caught up" and hide the
+  // actual list of who became a landlord.
+  const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all')
 
   // Review modal state
   const [modalOpen, setModalOpen] = useState(false)
@@ -238,14 +242,18 @@ export default function AdminUpgradeRequestsPage() {
         <div className="ur-header">
           <div>
             <div className="ur-title">
-              Upgrade Requests
+              Landlord Accounts
               {pendingCount > 0 && (
                 <span style={{ marginLeft: '10px', background: '#b25000', color: '#fff', fontSize: '12px', fontWeight: 700, padding: '2px 8px', borderRadius: '20px' }}>
                   {pendingCount} pending
                 </span>
               )}
             </div>
-            <div className="ur-subtitle">Tenants requesting landlord portal access</div>
+            <div className="ur-subtitle">
+              Who switched on landlord access, and when. Access is automatic — nothing here
+              is waiting on a decision.
+              {pendingCount > 0 && ' The pending rows below predate that and can still be reviewed.'}
+            </div>
           </div>
         </div>
 

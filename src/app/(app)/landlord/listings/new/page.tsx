@@ -47,13 +47,44 @@ export default function NewListingWizard() {
   const [uploadStatus, setUploadStatus] = useState('')
   const [submitError, setSubmitError] = useState('')
   const [submitBlockedByPlan, setSubmitBlockedByPlan] = useState(false)
-  // Building a listing is free; publishing it is not. The last step has to say
-  // which of the two is about to happen, or a free landlord hits "Publish",
-  // sees nothing on the public site, and concludes the product is broken.
+  // Publishing is free, and so is being seen — `listingStatus.ts` is the one
+  // definition of what makes a listing public and the plan is no longer part
+  // of it. What a plan buys is the *lead*: who inquired, and how to reach them.
+  //
+  // So this flag no longer decides whether the button says "publish" (it
+  // always does, because it always publishes). It decides only whether the
+  // review step explains the masking a free landlord is about to meet — a
+  // listing that goes live and then produces inquiries they cannot read is
+  // the surprise worth heading off, and the one the old copy got backwards by
+  // telling them the listing itself would sit and wait.
   const plan = useLandlordPlan()
   const willPublish = plan?.canPublish !== false
 
   useEffect(() => { document.title = 'New Listing — Landlord | HomeHive' }, [])
+
+  /**
+   * `?type=` pre-answers the first screen.
+   *
+   * The start guide asks "which one is you?" in the student's own words —
+   * renting a room, subletting for the summer, getting out of a lease — and
+   * those three answers *are* the three listing types. Asking the same
+   * question again in the product's vocabulary one click later is how a form
+   * starts to feel like paperwork, so the choice travels in the URL and the
+   * first step arrives already selected. The step is not skipped: they can
+   * still see and change it, which matters because the guide's wording and
+   * the wizard's are not identical.
+   *
+   * Read from `window.location` rather than `useSearchParams` on purpose —
+   * the hook would put a Suspense requirement on a client page that has no
+   * other reason for one. An unrecognised value is ignored rather than
+   * trusted: the form must never carry a `listing_type` the DB will reject.
+   */
+  useEffect(() => {
+    const asked = new URLSearchParams(window.location.search).get('type')
+    if (!asked) return
+    if (!LISTING_TYPES.some(t => t.type === asked)) return
+    setForm(f => (f.listing_type ? f : { ...f, listing_type: asked as WizardForm['listing_type'] }))
+  }, [])
 
   const stepId: StepId = STEP_IDS[step]
 
@@ -706,7 +737,7 @@ export default function NewListingWizard() {
               <div className="wiz-card-sub">
                 {willPublish
                   ? 'Everything look good? Hit publish and your listing goes live immediately.'
-                  : 'Everything look good? Save it and it is finished and waiting — it goes live for students the moment you start a plan.'}
+                  : 'Everything look good? Hit publish and your listing goes live to students immediately. You will be emailed about every inquiry, with the student’s name, email and phone masked until you start a plan.'}
               </div>
 
               <div className="strength">
@@ -1013,8 +1044,8 @@ export default function NewListingWizard() {
           ) : (
             <button className="btn-publish" onClick={handlePublish} disabled={submitting}>
               {submitting
-                ? (uploadStatus || (willPublish ? 'Publishing…' : 'Saving…'))
-                : willPublish ? 'Publish listing →' : 'Save my listing →'}
+                ? (uploadStatus || 'Publishing…')
+                : 'Publish listing →'}
             </button>
           )}
         </div>
