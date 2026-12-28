@@ -298,7 +298,15 @@ export default function ListingMap({
 }
 
 const LISTING_MAP_CSS = `
-.lmap-canvas { width: 100%; overflow: hidden; }
+/* Everything Leaflet draws carries a z-index of its own — panes from 200 to
+   700, controls at 800, the corner containers at 1000 — and none of that is
+   contained unless the element wrapping the map is a stacking context. Without
+   one, the map paints OVER the page's own fixed chrome: on /homes the floating
+   Map/List pill rendered underneath the tile pane, which is why opening the
+   map left no way back to the list, and on a listing the sticky phone CTA bar
+   went the same way. Isolating here keeps the map's internal stack inside the
+   map. */
+.lmap-canvas { position: relative; isolation: isolate; z-index: 0; width: 100%; overflow: hidden; }
 
 /* The home. A ring rather than a teardrop, because this marker sits ON the
    address rather than pointing down at it, and a dot's centre is unambiguous

@@ -37,41 +37,41 @@ const NAV_LINKS: { href: string; label: string; live: boolean; icon: IconName }[
   { href: '/roommates',     label: 'Roommates',   live: false, icon: 'users'   },
 ]
 
-// ─── MOBILE TAB BAR ──────────────────────────────────────────────────────────
-// Five tabs with a raised centre button: the shape a phone user already knows
-// from every listings and social app, and the reason this is not just the
-// drawer again. Browse/Saved/Roommates are the student's standing jobs.
-//
-// The centre button is the ONE place the two audiences diverge — a student
-// looking for a place and an owner renting one out are different people with
-// different next steps, and one of them may be both. So it does not guess from
-// `profiles.role`: it asks. Guessing strands the student-landlord, and role is
-// not even a reliable signal here (the paying owner is often role=admin — see
-// the maintenance-digest note).
-//
-// The tabs are written out in the markup rather than mapped from a list: each
-// one carries its own icon path, and two of the five open a sheet instead of
-// navigating, so a table would be a table of exceptions.
-
-// Routes that already own the bottom of the phone screen with their own fixed
-// action bar: the listing page's price + tour CTA, and the two wizards'
-// Back/Next bars. A tab bar on top of those would either cover the primary
-// action or be covered by it. Native apps hide the tabs inside a task flow for
-// the same reason, so the tab bar stands down here.
-function ownsBottomBar(pathname: string): boolean {
-  return (
-    pathname === '/looking' ||
-    pathname === '/list-your-place' ||
-    // a single listing, /homes/<slug> — but NOT the /homes list itself
-    (pathname.startsWith('/homes/') && pathname !== '/homes/')
-  )
-}
-
 const MORE_LINKS: { href: string; label: string; icon: IconName }[] = [
   { href: '/how-it-works',  label: 'How it works',   icon: 'compass' },
   { href: '/student-guide', label: 'Student guides', icon: 'book'    },
   { href: '/blog',          label: 'Blog',           icon: 'pen'     },
   { href: '/for-landlords', label: 'For hosts',      icon: 'key'     },
+]
+
+// ─── THE PHONE MENU ──────────────────────────────────────────────────────────
+// One door on a phone: the hamburger at the right of the top bar. The bottom
+// tab bar this replaced put five peer destinations under the thumb on a
+// *marketing* site, where a visitor has exactly one job — find a place, or
+// list one — and five tabs is five ways to not do it.
+//
+// Every row answers a question the arriving visitor is actually holding,
+// written as the answer rather than as a section name: "Browse homes near ASU"
+// over "Homes", "What renting here costs" over "Guides". The subtitle is the
+// second half of the answer, so nobody has to open a page to find out whether
+// it was the right row.
+type MenuRow = { href: string; label: string; sub: string; icon: IconName; live?: boolean }
+
+/** Someone looking for a place. */
+const FIND_MENU: MenuRow[] = [
+  { href: '/homes',         label: 'Browse homes near ASU',   sub: 'Filter by price, beds and distance to campus', icon: 'search',  live: true },
+  { href: '/looking',       label: "Can't find it? Tell us",   sub: 'Say what you need and we match you to places',  icon: 'compass' },
+  { href: '/saved',         label: 'Saved homes',              sub: 'Your shortlist, with the rent split worked out', icon: 'heart'   },
+  { href: '/roommates',     label: 'Find a roommate',          sub: 'Split a place with someone you picked',         icon: 'users'   },
+  { href: '/student-guide', label: 'What renting here costs',  sub: 'Neighbourhoods, budgets, move-in checklist',    icon: 'book'    },
+  { href: '/how-it-works',  label: 'How HomeHive works',       sub: 'Tour, sign and pay rent — free for students',   icon: 'checkCircle' },
+]
+
+/** Someone with a place to fill — a landlord, or a student subleasing. */
+const LIST_MENU: MenuRow[] = [
+  { href: '/list-your-place', label: 'List your place free',  sub: 'Live to ASU students in minutes, no card',      icon: 'key'     },
+  { href: '/for-landlords',   label: 'Who will see it',       sub: 'How students find and reach your listing',      icon: 'megaphone' },
+  { href: '/pricing',         label: 'Plans and pricing',     sub: 'Posting is free — a plan unlocks the leads',     icon: 'creditCard' },
 ]
 
 export default function Nav() {
@@ -81,17 +81,14 @@ export default function Nav() {
   const [moreOpen,     setMoreOpen]     = useState(false)
   const [search,       setSearch]       = useState('')
   const [savedCount,   setSavedCount]   = useState(0)
-  const [postOpen,     setPostOpen]     = useState(false)
 
   const pathname = usePathname() ?? '/'
-  const showTabBar = !ownsBottomBar(pathname)
-
-  // Which tab reads as current. Exact match for the two list roots so a nested
-  // page does not light up a tab that would navigate away from it.
-  const activeTab =
-    pathname === '/homes'     ? 'browse' :
-    pathname === '/saved'     ? 'saved'  :
-    pathname === '/roommates' ? 'room'   : null
+  // The home page was deliberately stripped back to the listings themselves:
+  // no search field, no filter chips, just the featured slider and the way
+  // into a listing. The nav's own search field would put one straight back
+  // on that page, so it is suppressed there and there only — every other
+  // route keeps it, and /homes carries the real search either way.
+  const hideNavSearch = pathname === '/'
 
   useEffect(() => {
     const sync = () => setSavedCount(getShortlist().length)
@@ -115,9 +112,9 @@ export default function Nav() {
   }, [])
 
   useEffect(() => {
-    document.body.style.overflow = (mobileOpen || postOpen) ? 'hidden' : ''
+    document.body.style.overflow = mobileOpen ? 'hidden' : ''
     return () => { document.body.style.overflow = '' }
-  }, [mobileOpen, postOpen])
+  }, [mobileOpen])
 
   // Back/forward with a sheet open would otherwise land on the new page with
   // the sheet still up. Every in-app link already closes its own overlay, so
@@ -127,7 +124,6 @@ export default function Nav() {
   useEffect(() => {
     const closeAll = () => {
       setMobileOpen(false)
-      setPostOpen(false)
       setProfileOpen(false)
       setMoreOpen(false)
     }
@@ -137,13 +133,13 @@ export default function Nav() {
 
   // Escape closes the phone sheets too, not just the desktop menus.
   useEffect(() => {
-    if (!postOpen && !mobileOpen) return
+    if (!mobileOpen) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setPostOpen(false); setMobileOpen(false) }
+      if (e.key === 'Escape') setMobileOpen(false)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [postOpen, mobileOpen])
+  }, [mobileOpen])
 
   useEffect(() => {
     const load = async (id: string, email: string, fullName: string) => {
@@ -540,12 +536,6 @@ export default function Nav() {
         .dropdown-item.danger:hover { background: rgba(192,57,43,0.05); }
         .dropdown-divider { height: 1px; background: var(--hh-bg-alt); margin: 4px 0; }
 
-        /* ─── MOBILE TAB BAR ─────────────────────────────────────── */
-        /* Hidden by default and switched on under 860px, so it can never
-           appear on desktop even if a page forgets the media query. */
-        .tabbar { display: none; }
-        .tabbar-spacer { display: none; }
-
         /* ─── MOBILE TOP-BAR SEARCH PILL ─────────────────────────── */
         .mob-searchpill {
           display: none;
@@ -570,29 +560,43 @@ export default function Nav() {
         .mob-searchpill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .mob-searchpill:active { border-color: var(--hh-primary); }
 
-        /* ─── DRAWER CLOSE ───────────────────────────────────────── */
-        /* The hamburger used to be the drawer's X. The Account tab opens it
-           now, so the panel carries its own close control. */
-        .mob-drawer-head {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 10px 10px 2px 20px;
-        }
-        .mob-drawer-title {
-          font-size: 12px; font-weight: 600;
-          text-transform: uppercase; letter-spacing: 0.07em;
-          color: var(--hh-text-muted);
-        }
-        .mob-close {
+        /* ─── HAMBURGER (phone, far right) ───────────────────────── */
+        /* The only navigation control on a phone. Right-hand side because
+           that is where a thumb on a 6" screen actually reaches, and because
+           the drawer it opens slides in from the same edge. */
+        .mob-burger {
+          display: none;
+          position: relative;
           width: 44px; height: 44px;
-          display: flex; align-items: center; justify-content: center;
-          background: none; border: none; cursor: pointer;
-          color: var(--hh-text-2);
-          border-radius: 50%;
+          margin-right: -8px;
+          align-items: center; justify-content: center;
+          background: none; border: none; padding: 0;
+          cursor: pointer; flex-shrink: 0;
+          color: var(--hh-text);
           -webkit-tap-highlight-color: transparent;
         }
-        .mob-close:active { background: var(--hh-bg-alt); }
+        .mob-burger-bars { display: block; width: 20px; height: 14px; position: relative; }
+        .mob-burger-bars span {
+          position: absolute; left: 0; right: 0; height: 2px; border-radius: 2px;
+          background: currentColor;
+          transition: transform 0.22s cubic-bezier(0.22,1,0.36,1), opacity 0.14s;
+        }
+        .mob-burger-bars span:nth-child(1) { top: 0 }
+        .mob-burger-bars span:nth-child(2) { top: 6px }
+        .mob-burger-bars span:nth-child(3) { top: 12px }
+        /* Open: the bars become the X, so the one control is also the way back
+           out — a phone user never has to hunt for a second close button. */
+        .mob-burger.is-open .mob-burger-bars span:nth-child(1) { transform: translateY(6px) rotate(45deg) }
+        .mob-burger.is-open .mob-burger-bars span:nth-child(2) { opacity: 0 }
+        .mob-burger.is-open .mob-burger-bars span:nth-child(3) { transform: translateY(-6px) rotate(-45deg) }
+        /* Saved count, as a dot rather than a number: the count itself is one
+           tap away and a numeral here would compete with the logo. */
+        .mob-burger-dot {
+          position: absolute; top: 7px; right: 6px;
+          width: 7px; height: 7px; border-radius: 50%;
+          background: var(--hh-primary);
+          border: 1.5px solid var(--hh-bg);
+        }
 
         /* ─── MOBILE DRAWER ──────────────────────────────────────── */
         .mob-drawer {
@@ -641,23 +645,6 @@ export default function Nav() {
         }
         .mob-search input::placeholder { color: var(--hh-text-placeholder, #8E7B79); }
 
-        /* Status banner inside drawer */
-        .mob-status-bar {
-          display: flex;
-          align-items: center;
-          gap: 7px;
-          padding: 10px 20px;
-          font-size: 12px;
-          font-weight: 500;
-          color: #1a6b3a;
-          background: rgba(34,197,94,0.05);
-          border-bottom: 1px solid rgba(34,197,94,0.1);
-          letter-spacing: 0.01em;
-        }
-        .mob-status-bar-dot {
-          width: 6px; height: 6px; border-radius: 50%; background: #22c55e; flex-shrink: 0;
-        }
-
         .mob-links { flex: 1; }
         .mob-link {
           display: flex;
@@ -673,7 +660,13 @@ export default function Nav() {
           letter-spacing: -0.01em;
         }
         .mob-link:hover { background: var(--hh-bg-alt); }
+        .mob-link:active { background: var(--hh-bg-alt); }
         .mob-link-inner { display: flex; align-items: center; gap: 12px; }
+        /* The row's answer, not a tagline: whether this is the right row is
+           decided here rather than on the page it opens. */
+        .mob-link-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .mob-link-title { font-size: 15.5px; font-weight: 500; letter-spacing: -0.01em; display: flex; align-items: center; gap: 7px; }
+        .mob-link-sub { font-size: 12.5px; color: var(--hh-text-muted); line-height: 1.35; font-weight: 400; }
         /* A 28px chip keeps every label in the drawer starting at the same x,
            which the bare-glyph rows never did: each stand-in character had its
            own width, so "For hosts" and "Blog" began at two different places. */
@@ -711,18 +704,6 @@ export default function Nav() {
           align-items: center;
           justify-content: center;
           gap: 7px;
-        }
-        .mob-browse-cta {
-          border: 1.5px solid var(--hh-border);
-          color: var(--hh-text);
-          padding: 14px;
-          border-radius: 100px;
-          text-align: center;
-          font-size: 15px;
-          font-weight: 500;
-          text-decoration: none;
-          font-family: var(--hh-font-ui, 'Geist', sans-serif);
-          letter-spacing: -0.01em;
         }
         .mob-user-row {
           display: flex;
@@ -799,192 +780,8 @@ export default function Nav() {
           .nav { padding: 0 16px; height: 58px; }
           .nav-center, .nav-right { display: none; }
           .mob-searchpill { display: flex; }
+          .mob-burger { display: inline-flex; }
 
-          /* ── BOTTOM TAB BAR ── */
-          .tabbar {
-            position: fixed;
-            left: 0; right: 0; bottom: 0;
-            /* Under the drawer and the post sheet (190/200), over page content.
-               The three routes with their own action bar don't render it. */
-            z-index: 150;
-            display: flex;
-            align-items: stretch;
-            background: rgba(255,247,242,0.96);
-            backdrop-filter: blur(12px);
-            border-top: 1px solid var(--hh-border-faint);
-            /* The iPhone home bar sits inside the viewport, so the row has to
-               be lifted out of it or the labels are unreachable. */
-            padding-bottom: env(safe-area-inset-bottom, 0px);
-            box-shadow: 0 -2px 16px rgba(31,21,23,0.06);
-          }
-          /* Reserves the bar's height at the end of the page so a footer or a
-             last row is never trapped underneath it. */
-          .tabbar-spacer {
-            display: block;
-            height: calc(58px + env(safe-area-inset-bottom, 0px));
-          }
-          .tab {
-            flex: 1;
-            min-width: 0;
-            height: 58px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 3px;
-            background: none;
-            border: none;
-            cursor: pointer;
-            text-decoration: none;
-            font-family: var(--hh-font-ui, 'Geist', sans-serif);
-            color: var(--hh-text-muted);
-            -webkit-tap-highlight-color: transparent;
-            transition: color 0.15s;
-            position: relative;
-          }
-          .tab-label {
-            font-size: 10.5px;
-            font-weight: 500;
-            letter-spacing: -0.01em;
-            line-height: 1;
-            white-space: nowrap;
-          }
-          .tab[aria-current='page'] { color: var(--hh-primary); }
-          .tab[aria-current='page'] .tab-label { font-weight: 700; }
-          .tab:active { color: var(--hh-primary); }
-          /* A short rail at the top of the active tab. Colour and weight alone
-             carried the state before, and both of those are also what a
-             finger-down tab does — this is the part that only "current" has. */
-          .tab[aria-current='page']::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 22px;
-            height: 2.5px;
-            border-radius: 0 0 3px 3px;
-            background: var(--hh-primary);
-          }
-
-          /* Count badge on the Saved tab */
-          .tab-badge {
-            position: absolute;
-            top: 7px;
-            left: 50%;
-            margin-left: 4px;
-            min-width: 15px; height: 15px; padding: 0 4px;
-            border-radius: 100px;
-            background: var(--hh-primary); color: #fff;
-            font-size: 9.5px; font-weight: 700; line-height: 15px;
-            text-align: center;
-            border: 1.5px solid var(--hh-bg);
-            box-sizing: content-box;
-          }
-
-          /* ── CENTRE CREATE BUTTON ── */
-          /* Raised and gold because it is the only action in the bar, not a
-             destination — and gold FILLS here, it is never gold text on the
-             cream band (1.6:1). */
-          .tab-post { justify-content: flex-start; padding-top: 4px; }
-          .tab-post-fab {
-            width: 46px; height: 46px;
-            border-radius: 50%;
-            background: var(--hh-accent);
-            color: var(--hh-ink-900);
-            display: flex; align-items: center; justify-content: center;
-            box-shadow: 0 4px 14px rgba(255,198,39,0.45);
-            margin-top: -14px;
-            margin-bottom: 2px;
-            transition: transform 0.15s;
-          }
-          .tab-post:active .tab-post-fab { transform: scale(0.93); }
-          .tab-post .tab-label { color: var(--hh-text-2); }
-
-          /* Avatar in the Account tab */
-          .tab-avatar {
-            width: 22px; height: 22px;
-            border-radius: 50%;
-            background: var(--hh-hive-800);
-            color: var(--hh-accent);
-            font-size: 9px; font-weight: 700;
-            display: flex; align-items: center; justify-content: center;
-            overflow: hidden;
-            letter-spacing: 0.3px;
-          }
-          .tab-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
-
-          /* ── POST SHEET ── */
-          .sheet-backdrop {
-            /* Above the sticky nav (200): a modal backdrop that leaves the
-               top bar tappable is not a modal. */
-            position: fixed; inset: 0; z-index: 240;
-            background: rgba(31,21,23,0.5);
-            backdrop-filter: blur(3px);
-            animation: fadeIn 0.18s ease;
-          }
-          @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
-          .sheet {
-            position: fixed;
-            left: 0; right: 0; bottom: 0;
-            z-index: 241;
-            background: var(--hh-bg);
-            border-radius: 22px 22px 0 0;
-            padding: 10px 16px calc(22px + env(safe-area-inset-bottom, 0px));
-            box-shadow: 0 -10px 40px rgba(31,21,23,0.18);
-            animation: sheetUp 0.26s cubic-bezier(0.32,0.72,0,1);
-            font-family: var(--hh-font-ui, 'Geist', sans-serif);
-          }
-          @keyframes sheetUp { from { transform: translateY(100%) } to { transform: translateY(0) } }
-          .sheet-handle {
-            width: 38px; height: 4px;
-            background: var(--hh-border);
-            border-radius: 10px;
-            margin: 0 auto 16px;
-          }
-          .sheet-title {
-            font-size: 12px; font-weight: 600;
-            text-transform: uppercase; letter-spacing: 0.07em;
-            color: var(--hh-text-muted);
-            text-align: center;
-            margin-bottom: 14px;
-          }
-          .sheet-opt {
-            display: flex; align-items: center; gap: 13px;
-            width: 100%;
-            min-height: 64px;
-            padding: 13px 15px;
-            margin-bottom: 9px;
-            background: #fff;
-            border: 1.5px solid var(--hh-border-faint);
-            border-radius: 15px;
-            text-decoration: none;
-            text-align: left;
-            font-family: var(--hh-font-ui, 'Geist', sans-serif);
-            cursor: pointer;
-            transition: border-color 0.15s, transform 0.12s;
-          }
-          .sheet-opt:active { transform: scale(0.985); border-color: var(--hh-primary); }
-          .sheet-opt-icon {
-            width: 42px; height: 42px;
-            border-radius: 12px;
-            display: flex; align-items: center; justify-content: center;
-            flex-shrink: 0;
-          }
-          .sheet-opt-title { font-size: 14.5px; font-weight: 600; color: var(--hh-text); letter-spacing: -0.01em; }
-          .sheet-opt-sub   { font-size: 12px; color: var(--hh-text-muted); margin-top: 2px; line-height: 1.4; }
-          .sheet-opt-arrow { margin-left: auto; display: flex; color: var(--hh-ink-300); flex-shrink: 0; }
-          .sheet-cancel {
-            width: 100%;
-            min-height: 48px;
-            margin-top: 4px;
-            background: none;
-            border: none;
-            font-size: 14.5px; font-weight: 500;
-            color: var(--hh-text-muted);
-            font-family: var(--hh-font-ui, 'Geist', sans-serif);
-            cursor: pointer;
-          }
         }
         /* Bigger type costs width, so the laptop range gives the air back by
            tightening the pills rather than by letting a row wrap or scroll.
@@ -1002,7 +799,7 @@ export default function Nav() {
           .nav-search { display: none; }
         }
         @media (min-width: 861px) {
-          .mob-drawer, .mob-searchpill, .tabbar, .tabbar-spacer { display: none !important; }
+          .mob-drawer, .mob-searchpill, .mob-burger { display: none !important; }
         }
       `}</style>
 
@@ -1018,6 +815,7 @@ export default function Nav() {
         {/* Center links */}
         <div className="nav-center">
           {/* Minimal search — routes to the browse page */}
+          {!hideNavSearch && (
           <form className="nav-search" onSubmit={submitSearch} role="search">
             <Icon name="search" size={16} strokeWidth={2.1} />
             <input
@@ -1028,6 +826,7 @@ export default function Nav() {
               aria-label="Search homes"
             />
           </form>
+          )}
           {NAV_LINKS.map(({ href, label }) => {
             const current = pathname === href
             return (
@@ -1180,37 +979,34 @@ export default function Nav() {
           <a href="/list-your-place" className="nav-cta">List your place</a>
         </div>
 
-        {/* Mobile bar: the logo and one search pill.
-            Browse, Saved and Account are tabs at the bottom now, so the icon
-            rail and the hamburger were two doors to the same rooms. What a
-            phone bar is still worth keeping is search — a labelled pill, not a
-            bare glyph, because the placeholder is what tells a student the
-            search is for homes near ASU. */}
-        <Link href="/homes" className="mob-searchpill" aria-label="Search homes near ASU">
-          <Icon name="search" size={17} strokeWidth={2.1} />
-          <span>Search homes near ASU</span>
-        </Link>
+        {/* Phone bar: logo, the search pill, and the one menu control.
+            Search stays a labelled pill rather than a bare glyph — the
+            placeholder is what tells a student the search is for homes near
+            ASU — and everything else lives behind the hamburger. */}
+        {!hideNavSearch && (
+          <Link href="/homes" className="mob-searchpill" aria-label="Search homes near ASU">
+            <Icon name="search" size={17} strokeWidth={2.1} />
+            <span>Search homes near ASU</span>
+          </Link>
+        )}
+        <button
+          className={`mob-burger${mobileOpen ? ' is-open' : ''}`}
+          onClick={() => setMobileOpen(o => !o)}
+          aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+          aria-expanded={mobileOpen}
+          aria-controls="mob-drawer"
+        >
+          <span className="mob-burger-bars" aria-hidden="true"><span /><span /><span /></span>
+          {savedCount > 0 && !mobileOpen && <span className="mob-burger-dot" aria-hidden="true" />}
+        </button>
       </nav>
 
       {/* ── MOBILE DRAWER ───────────────────────────────────────── */}
       <div id="mob-drawer" className={`mob-drawer${mobileOpen ? ' open' : ''}`}>
 
-        {/* The panel's own close control: the hamburger that used to double as
-            an X is gone, the Account tab opens this now. */}
-        <div className="mob-drawer-head">
-          <span className="mob-drawer-title">{user ? 'Account' : 'Menu'}</span>
-          <button className="mob-close" onClick={() => setMobileOpen(false)} aria-label="Close menu">
-            <Icon name="x" size={20} strokeWidth={2.1} />
-          </button>
-        </div>
-
-        {/* Status bar */}
-        <div className="mob-status-bar">
-          <span className="mob-status-bar-dot" />
-          Fall 2026 — accepting new listings
-        </div>
-
-        {/* Search first. It is the job; everything below is navigation. */}
+        {/* Search first. It is the job; everything below is navigation.
+            There is no close button in here: the hamburger that opened the
+            panel becomes the X, so the control never moves under the thumb. */}
         <form className="mob-search" onSubmit={submitSearch} role="search">
           <Icon name="search" size={18} strokeWidth={2.1} />
           <input
@@ -1222,31 +1018,42 @@ export default function Nav() {
           />
         </form>
 
-        {/* Student links */}
+        {/* The two jobs, each row answering a question rather than naming a
+            section. Nothing else is in here — a marketing site has two
+            audiences and every row belongs to one of them. */}
         <div className="mob-links">
-          <div className="mob-link-label">Explore</div>
-          {NAV_LINKS.map(({ href, label, live, icon }) => (
+          <div className="mob-link-label">Looking for a place</div>
+          {FIND_MENU.map(({ href, label, sub, icon, live }) => (
             <a key={href} href={href} className="mob-link" onClick={() => setMobileOpen(false)}>
               <span className="mob-link-inner">
                 <span className="mob-link-icon">
                   <Icon name={icon} size={17} />
                 </span>
-                {label}
-                {live && <span className="nav-live-dot" />}
+                <span className="mob-link-text">
+                  <span className="mob-link-title">
+                    {label}
+                    {live && <span className="nav-live-dot" />}
+                  </span>
+                  <span className="mob-link-sub">{sub}</span>
+                </span>
               </span>
               <span className="mob-link-chevron">
                 <Icon name="chevronRight" size={17} strokeWidth={2} />
               </span>
             </a>
           ))}
-          <div className="mob-link-label" style={{ marginTop: 8 }}>More</div>
-          {MORE_LINKS.map(({ href, label, icon }) => (
+
+          <div className="mob-link-label" style={{ marginTop: 8 }}>Have a place to rent out</div>
+          {LIST_MENU.map(({ href, label, sub, icon }) => (
             <a key={href} href={href} className="mob-link" onClick={() => setMobileOpen(false)}>
               <span className="mob-link-inner">
                 <span className="mob-link-icon">
                   <Icon name={icon} size={17} />
                 </span>
-                {label}
+                <span className="mob-link-text">
+                  <span className="mob-link-title">{label}</span>
+                  <span className="mob-link-sub">{sub}</span>
+                </span>
               </span>
               <span className="mob-link-chevron">
                 <Icon name="chevronRight" size={17} strokeWidth={2} />
@@ -1261,10 +1068,6 @@ export default function Nav() {
             List your place
             <Icon name="arrowRight" size={17} strokeWidth={2} />
           </a>
-          <a href="/homes" className="mob-browse-cta" onClick={() => setMobileOpen(false)}>
-            Browse homes
-          </a>
-
           {user ? (
             <>
               <div className="mob-user-row">
@@ -1339,147 +1142,6 @@ export default function Nav() {
         </div>
       </div>
 
-      {/* ── MOBILE BOTTOM TAB BAR ───────────────────────────────── */}
-      {/* Suppressed on the three routes that run their own fixed action bar
-          (listing page, and the two wizards), the way a native app hides the
-          tabs inside a task flow. */}
-      {showTabBar && (
-        <>
-          <div className="tabbar-spacer" aria-hidden="true" />
-          <nav className="tabbar" aria-label="Main">
-
-            <Link
-              href="/homes"
-              className="tab"
-              onClick={() => { setPostOpen(false); setMobileOpen(false) }}
-              aria-current={activeTab === 'browse' ? 'page' : undefined}
-            >
-              <Icon name="search" size={22} strokeWidth={activeTab === 'browse' ? 2.4 : 1.9} />
-              <span className="tab-label">Browse</span>
-            </Link>
-
-            <Link
-              href="/saved"
-              className="tab"
-              onClick={() => { setPostOpen(false); setMobileOpen(false) }}
-              aria-current={activeTab === 'saved' ? 'page' : undefined}
-            >
-              <Icon
-                name="heart"
-                size={22}
-                strokeWidth={activeTab === 'saved' ? 2.4 : 1.9}
-                filled={activeTab === 'saved' || savedCount > 0}
-              />
-              <span className="tab-label">Saved</span>
-              {savedCount > 0 && <span className="tab-badge">{savedCount}</span>}
-            </Link>
-
-            {/* The one action in the bar. It asks which of the two jobs you
-                are here for rather than inferring it from a role. */}
-            <button
-              className="tab tab-post"
-              onClick={() => setPostOpen(true)}
-              aria-label="Post a request or a listing"
-              aria-haspopup="dialog"
-              aria-expanded={postOpen}
-            >
-              <span className="tab-post-fab" aria-hidden="true">
-                <Icon name="plus" size={22} strokeWidth={2.5} />
-              </span>
-              <span className="tab-label">Post</span>
-            </button>
-
-            <Link
-              href="/roommates"
-              className="tab"
-              onClick={() => { setPostOpen(false); setMobileOpen(false) }}
-              aria-current={activeTab === 'room' ? 'page' : undefined}
-            >
-              <Icon name="users" size={22} strokeWidth={activeTab === 'room' ? 2.4 : 1.9} />
-              <span className="tab-label">Roommates</span>
-            </Link>
-
-            {/* Account opens the drawer, which carries the role-aware portal
-                links, the reading menu and sign-in/out. There is no separate
-                hamburger on a phone any more — one door, not two. */}
-            <button
-              className="tab"
-              onClick={() => setMobileOpen(o => !o)}
-              aria-label={user ? 'Account menu' : 'Sign in'}
-              aria-expanded={mobileOpen}
-              aria-controls="mob-drawer"
-            >
-              {user ? (
-                <span className="tab-avatar" aria-hidden="true">
-                  {user.avatarUrl
-                    ? <img src={user.avatarUrl} alt="" />
-                    : getInitials(user.email, user.fullName)}
-                </span>
-              ) : (
-                <Icon name="user" size={22} strokeWidth={1.9} />
-              )}
-              <span className="tab-label">{user ? 'Account' : 'Sign in'}</span>
-            </button>
-          </nav>
-        </>
-      )}
-
-      {/* ── POST SHEET ──────────────────────────────────────────── */}
-      {/* The two audiences, named. A student-landlord is both, so neither is
-          hidden behind the other and neither is guessed from `profiles.role`. */}
-      {postOpen && (
-        <>
-          <div className="sheet-backdrop" onClick={() => setPostOpen(false)} />
-          <div className="sheet" role="dialog" aria-modal="true" aria-label="What would you like to post?">
-            <div className="sheet-handle" />
-            <div className="sheet-title">What brings you here?</div>
-
-            <Link href="/looking" className="sheet-opt" onClick={() => setPostOpen(false)}>
-              <span className="sheet-opt-icon" style={{ background: 'rgba(140,29,64,0.08)', color: 'var(--hh-hive-800)' }}>
-                <Icon name="compass" size={21} />
-              </span>
-              <span>
-                <span className="sheet-opt-title" style={{ display: 'block' }}>I need a place</span>
-                <span className="sheet-opt-sub" style={{ display: 'block' }}>
-                  Tell us what you want and get matched
-                </span>
-              </span>
-              <span className="sheet-opt-arrow"><Icon name="chevronRight" size={18} strokeWidth={2} /></span>
-            </Link>
-
-            <Link href="/list-your-place" className="sheet-opt" onClick={() => setPostOpen(false)}>
-              <span className="sheet-opt-icon" style={{ background: 'rgba(255,198,39,0.22)', color: 'var(--hh-honey-700)' }}>
-                <Icon name="key" size={21} />
-              </span>
-              <span>
-                <span className="sheet-opt-title" style={{ display: 'block' }}>I have a place to rent</span>
-                <span className="sheet-opt-sub" style={{ display: 'block' }}>
-                  List a room, a whole home, or a sublease
-                </span>
-              </span>
-              <span className="sheet-opt-arrow"><Icon name="chevronRight" size={18} strokeWidth={2} /></span>
-            </Link>
-
-            {/* Already a host: the sheet is also the quickest way back in. */}
-            {(user?.role === 'landlord' || user?.role === 'admin') && (
-              <a href="/landlord/dashboard" className="sheet-opt" onClick={() => setPostOpen(false)}>
-                <span className="sheet-opt-icon" style={{ background: 'var(--hh-bg-alt)', color: 'var(--hh-ink-700)' }}>
-                  <Icon name="grid" size={21} />
-                </span>
-                <span>
-                  <span className="sheet-opt-title" style={{ display: 'block' }}>My listings</span>
-                  <span className="sheet-opt-sub" style={{ display: 'block' }}>
-                    Leads, tenants and rent in the host portal
-                  </span>
-                </span>
-                <span className="sheet-opt-arrow"><Icon name="chevronRight" size={18} strokeWidth={2} /></span>
-              </a>
-            )}
-
-            <button className="sheet-cancel" onClick={() => setPostOpen(false)}>Cancel</button>
-          </div>
-        </>
-      )}
     </>
   )
 }

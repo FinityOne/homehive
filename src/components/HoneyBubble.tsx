@@ -34,7 +34,7 @@
  *
  * Where it sits is load-bearing, because several pages already own the bottom
  * of the screen:
- *   • the mobile tab bar in `Nav.tsx` — 58px plus the home-bar inset, z-index 150
+ *   • the Map pill on /homes — 44px, phone only, z-index 120
  *   • `.lk-bar` on /looking and /list-your-place — ~62px, at every width
  *   • `.mobile-sticky-bar` on a listing page — ~78px, mobile, after scrolling
  * `LIFTED_PREFIXES` raises the launcher clear of the second and third. It used
@@ -892,7 +892,9 @@ export default function HoneyBubble() {
         @media (max-width: 720px) {
           .hb {
             right: 14px;
-            /* Above the tab bar, which is 58px tall plus the home-bar inset. */
+            /* The phone tab bar this used to clear is gone. The height stays:
+               /homes now floats its own 44px Map pill at the foot, and this
+               sits in the row above it rather than beside it. */
             bottom: calc(70px + env(safe-area-inset-bottom, 0px));
           }
           .hb-panel { height: min(520px, calc(100vh - 190px)); }
