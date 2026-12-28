@@ -14,6 +14,7 @@ import { createClient } from '@supabase/supabase-js'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
 import { PUBLIC_STATUS_FILTER } from '@/lib/properties'
 import { rankPromoListings, type PromoListing } from '@/lib/promoPoster'
+import type { SpotlightListing } from '@/lib/promoSpotlight'
 
 const admin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -35,10 +36,17 @@ async function requireAdmin(): Promise<{ ok: true } | { ok: false; res: Response
 
 // Named columns, not `select *`: this is the poster's whole vocabulary, and
 // anything absent here cannot be printed on an image.
+//
+// The second group — `unit_type` through `archived_at` — is not printed. It
+// is what `verifyListing` reads to decide whether the spotlight may carry a
+// verified badge at all, which is why those columns are selected even though
+// nothing draws them. See src/lib/promoSpotlight.ts.
 const PROMO_SELECT = `
   id, slug, name, address, price, beds, baths, sqft, asu_distance,
   rental_mode, listing_type, utilities_included, available_from, available,
   is_featured, created_at,
+  unit_type, owner_id, admin_status, is_test, owner_plan_active,
+  is_active, archived_at,
   property_images ( url, position, room_id ),
   property_nearby ( place, travel_time ),
   property_tags ( tag )
@@ -57,8 +65,18 @@ function coverOf(row: Row): string | null {
   return (general[0] ?? imgs[0])?.url ?? null
 }
 
-function toPromoListing(row: Row): PromoListing {
+function toPromoListing(row: Row, landlords: Map<string, string | null>): SpotlightListing {
+  const ownerId = (row.owner_id as string | null) ?? null
   return {
+    unit_type: (row.unit_type as SpotlightListing['unit_type']) ?? null,
+    owner_id: ownerId,
+    landlord_name: ownerId ? landlords.get(ownerId) ?? null : null,
+    admin_status: (row.admin_status as SpotlightListing['admin_status']) ?? null,
+    is_test: (row.is_test as boolean | null) ?? null,
+    owner_plan_active: (row.owner_plan_active as boolean | null) ?? null,
+    is_active: (row.is_active as boolean | null) ?? null,
+    archived_at: (row.archived_at as string | null) ?? null,
+    photo_count: (row.property_images ?? []).length,
     id: String(row.id),
     slug: String(row.slug),
     name: String(row.name ?? ''),
@@ -97,6 +115,27 @@ export async function GET() {
 
   if (error) return Response.json({ error: error.message }, { status: 500 })
 
-  const ranked = rankPromoListings((data ?? []).map(r => toPromoListing(r as Row)))
+  const rows = (data ?? []) as Row[]
+
+  // The landlord's name, for the "Listed by …" line on a spotlight and for
+  // the badge check that refuses to vouch for an unowned listing.
+  //
+  // A second query rather than an embedded join: `properties.owner_id` has no
+  // declared FK to `profiles` that PostgREST can traverse, so embedding it
+  // returns nothing. Columns are named explicitly — `profiles` has no
+  // `first_name`, and selecting a column that does not exist nulls the WHOLE
+  // row rather than erroring, which once silently emptied every landlord
+  // email in production.
+  const ownerIds = [...new Set(rows.map(r => r.owner_id as string | null).filter((id): id is string => !!id))]
+  const landlords = new Map<string, string | null>()
+  if (ownerIds.length) {
+    const { data: profiles } = await admin
+      .from('profiles').select('id, full_name').in('id', ownerIds)
+    for (const p of profiles ?? []) {
+      landlords.set(String(p.id), (p.full_name as string | null) ?? null)
+    }
+  }
+
+  const ranked = rankPromoListings(rows.map(r => toPromoListing(r, landlords)))
   return Response.json({ listings: ranked })
 }

@@ -126,8 +126,14 @@ export type PromoListing = {
 
 // ─── RANKING ──────────────────────────────────────────────────────────────────
 
-export type RankedListing = {
-  listing: PromoListing
+/**
+ * Generic over the listing shape so the spotlight can rank its own richer
+ * rows (`SpotlightListing`, which carries the columns the verified badge
+ * depends on) through this same function without those columns being erased
+ * on the way out.
+ */
+export type RankedListing<T extends PromoListing = PromoListing> = {
+  listing: T
   score: number
   /** Why it scored — shown next to the checkbox so the pick is explainable. */
   reasons: string[]
@@ -146,7 +152,9 @@ export type RankedListing = {
  * admin should see that it is missing, and fix it — but it is marked
  * unpostable rather than silently dropped.
  */
-export function rankPromoListings(rows: PromoListing[], opts: { today?: string } = {}): RankedListing[] {
+export function rankPromoListings<T extends PromoListing>(
+  rows: T[], opts: { today?: string } = {},
+): RankedListing<T>[] {
   const today = opts.today ?? promoToday()
 
   return rows
