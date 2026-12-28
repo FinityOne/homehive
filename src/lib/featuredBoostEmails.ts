@@ -112,7 +112,22 @@ export type OfferEmailOpts = {
   otherListings: number
   site: string
   stats: PlatformStats
+  /**
+   * How long ago they put this listing up, in whole days.
+   *
+   * Only one sentence depends on it, and that sentence is the first one in the
+   * email: "you listed this recently" is a good opener for somebody who did,
+   * and a small lie to somebody who listed in August. A reader who catches the
+   * opening line being wrong about their own listing has no reason to believe
+   * the figures further down — which is the whole asset this email spends.
+   *
+   * Null when we cannot tell, which takes the wording that is true either way.
+   */
+  listedDaysAgo?: number | null
 }
+
+/** Past this, "recently" is not a word we may use about their listing. */
+const RECENT_DAYS = 30
 
 /**
  * The email that sells a boost to somebody who listed in the last month.
@@ -144,10 +159,26 @@ export function renderBoostOfferEmail(o: OfferEmailOpts): { subject: string; htm
   if (stats.distinctRenters) cells.push(['ASU & Tempe renters who have inquired', formatFloor(stats.distinctRenters)])
   if (stats.siteVisits) cells.push(['Listing views so far', formatFloor(stats.siteVisits)])
 
+  // The opener is the one line that has to be true about *them*, not about the
+  // product. A landlord who listed in August must not be told they listed
+  // recently — see `listedDaysAgo`.
+  const isRecent = o.listedDaysAgo != null && o.listedDaysAgo <= RECENT_DAYS
+  const opener = isRecent
+    ? `you listed <strong>${esc(listing.name)}</strong> on HomeHive recently, and it is live and open to students right now.`
+    : `your listing <strong>${esc(listing.name)}</strong> is live on HomeHive and open to students right now.`
+
+  // And the paragraph under it leans on newness, which is only the right
+  // diagnosis for a new listing. For a listing that has been up for months the
+  // honest framing is the opposite: it is not new, and it is still sitting
+  // there, which is a better reason to act rather than a worse one.
+  const diagnosis = isRecent
+    ? `Being live is the first half. The second half is being <em>found</em>, and that is the part a new listing struggles with: students who open HomeHive see the home page first, and the home page shows featured places.`
+    : `Being live is the first half. The second half is being <em>found</em> — and a listing that has been up a while is the one that most needs it, because students who open HomeHive see the home page first, and the home page shows featured places.`
+
   const body =
     H('Featured Boost') +
-    P(`Hi ${esc(o.firstName)} — you listed <strong>${esc(listing.name)}</strong> on HomeHive recently, and it is live and open to students right now.${facts ? ` ${esc(facts)}.` : ''}`) +
-    P(`Being live is the first half. The second half is being <em>found</em>, and that is the part a new listing struggles with: students who open HomeHive see the home page first, and the home page shows featured places.`) +
+    P(`Hi ${esc(o.firstName)} — ${opener}${facts ? ` ${esc(facts)}.` : ''}`) +
+    P(diagnosis) +
     (cells.length ? emailStatRow(cells) : '') +
     H(`What ${formatBoostPrice()} does`) +
     emailChecklist([
