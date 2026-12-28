@@ -25,7 +25,10 @@ const {
   buildSpotlight, buildSpotlightCaption, verifyListing, kindNoun, kindLine,
   spotlightFilename, spotlightCampaign, spotlightHashtags,
   SPOTLIGHT_SIZES, EXPORT_SCALES, DEFAULT_EXPORT_SCALE, VERIFIED_MEANING,
+  spotlightReadiness,
 } = await import('../src/lib/promoSpotlight.ts')
+
+const { PHOTOS_COMING_SOON } = await import('../src/lib/listingPlaceholder.ts')
 
 const {
   plainText, unicodeText, html, captionLinks, hasStyledGlyphs,
@@ -399,8 +402,26 @@ function recordingCanvas() {
     textAlign: 'left', textBaseline: 'alphabetic', imageSmoothingQuality: 'low',
     // 0.55em per character is crude, but it only has to be in the right
     // ballpark: the assertions below are about overflow, not kerning.
-    measureText: text => ({ width: text.length * (parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '16')) * 0.55 }),
-    fillText: (text, x, y) => texts.push({ text, x, y, font, align: ctx.textAlign }),
+    // Width is crude on purpose (the assertions are about overflow, not
+    // kerning), but the *vertical* metrics have to be present and plausible:
+    // the renderer places every row of the detail panel by its em box, and a
+    // context that reported none would be testing the fallback instead of the
+    // layout. These are roughly DM Sans'.
+    measureText: text => {
+      const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '16')
+      return {
+        width: text.length * px * 0.55,
+        fontBoundingBoxAscent: px * 0.99,
+        fontBoundingBoxDescent: px * 0.25,
+        actualBoundingBoxAscent: px * 0.72,
+        actualBoundingBoxDescent: px * 0.2,
+      }
+    },
+    fillText: (text, x, y) => texts.push({
+      text, x, y, font, align: ctx.textAlign,
+      w: ctx.measureText(String(text)).width,
+      baseline: ctx.textBaseline,
+    }),
     fillRect: (x, y, w, h) => rects.push({ x, y, w, h }),
     strokeRect: () => {},
     beginPath: () => {}, closePath: () => {}, moveTo: () => {}, lineTo: () => {},
@@ -410,6 +431,10 @@ function recordingCanvas() {
     translate: () => {}, rotate: () => {},
     drawImage: () => {},
     createLinearGradient: () => ({ addColorStop: () => {} }),
+    createRadialGradient: () => ({ addColorStop: () => {} }),
+    bezierCurveTo: () => {}, quadraticCurveTo: () => {},
+    scale: () => {},
+    lineCap: 'butt', lineJoin: 'miter',
     setTransform: (a, b2, c, d, e, f) => transforms.push([a, b2, c, d, e, f]),
   }
   const canvas = {
@@ -487,21 +512,113 @@ for (const size of SPOTLIGHT_SIZES) {
   check('…and moves nothing in the layout',
     two.texts.map(t => [t.text, t.x, t.y]), one.texts.map(t => [t.text, t.x, t.y]))
 }
+// ── NOTHING MAY SIT ON TOP OF ANYTHING ELSE ──────────────────────────────────
+//
+// The failure this catches shipped: the detail panel advanced its cursor by
+// hand-tuned baseline deltas, and 40px between the landlord byline and a 72px
+// rent figure is 14px less than that figure's ascent — so "$1,099" printed
+// through "Listed by Cameron Laurence" on every spotlight that named a
+// landlord. Nothing about the spec was wrong and no assertion here noticed,
+// because overlap is a geometric fact and the geometry was never looked at.
+//
+// So: every pair of drawn lines is compared as a box. Two lines may share a
+// row only if they are side by side (the rent and its "/mo"), and may share a
+// column only if they are on different rows.
+
+/** Ink box of a recorded line, in logical pixels. */
+function inkBox(t) {
+  const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(t.font)?.[1] ?? '16')
+  const left = t.align === 'right' ? t.x - t.w : t.align === 'center' ? t.x - t.w / 2 : t.x
+  // `textBaseline = 'middle'` is what the pills draw with; everything else is
+  // alphabetic. Mirrored here because a pill's label would otherwise look
+  // like it sat a full ascent higher than it does.
+  const top = t.baseline === 'middle' ? t.y - px * 0.5 : t.y - px * 0.72
+  return { x0: left, x1: left + t.w, y0: top, y1: top + px * (t.baseline === 'middle' ? 1 : 0.92), t }
+}
+
+for (const size of SPOTLIGHT_SIZES) {
+  for (const [label, over, img] of [
+    ['with a landlord and a photo', {}, FAKE_IMG],
+    ['with no photo', { image: null, photo_count: 0, admin_status: 'pending' }, null],
+    ['with a long name', { name: 'The Exceptionally Long Courtyard Residences At Del Rio Drive' }, FAKE_IMG],
+    ['with no landlord', { landlord_name: null, owner_id: null }, FAKE_IMG],
+  ]) {
+    const spec = spotOf(over)
+    const { texts } = layoutOf(spec, size, { img })
+    const boxes = texts.map(inkBox)
+    const clashes = []
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]
+        const b = boxes[j]
+        // 1px of tolerance: touching is not overlapping.
+        if (a.x1 - 1 > b.x0 && b.x1 - 1 > a.x0 && a.y1 - 1 > b.y0 && b.y1 - 1 > a.y0) {
+          clashes.push(`"${a.t.text}" × "${b.t.text}"`)
+        }
+      }
+    }
+    checkThat(`${size.key} ${label}: no two lines overlap`, clashes.length === 0,
+      clashes.slice(0, 3).join(', '))
+  }
+}
+
+{
+  // Padding, not just absence of collision: the rent is the largest thing on
+  // the panel and it needs air above it, or the panel reads as one block.
+  const spec = spotOf()
+  const { texts } = layoutOf(spec, SPOTLIGHT_SIZES[0])
+  const byline = texts.find(t => t.text === spec.landlordLine)
+  const rent = texts.find(t => t.text === spec.price)
+  const rentPx = parseFloat(/(\d+(?:\.\d+)?)px/.exec(rent.font)[1])
+  const gap = (rent.y - rentPx * 0.72) - byline.y
+  checkThat('the rent clears the line above it', gap >= 18, `${Math.round(gap)}px`)
+  // …and its "/mo" sits on the rent's own baseline, beside it, not under it.
+  const note = texts.find(t => t.text === spec.priceNote)
+  check('the rent note shares the rent\'s baseline', note.y, rent.y)
+  checkThat('…and starts clear of the figure', note.x > rent.x + rent.w, `${Math.round(note.x - rent.x - rent.w)}px`)
+}
+
 {
   // An unverified, photo-less listing still has to produce a whole poster.
   const spec = spotOf({ admin_status: 'pending', image: null, photo_count: 0, tags: [] })
   const { texts } = layoutOf(spec, SPOTLIGHT_SIZES[0], { img: null })
   checkThat('a listing with no photo still draws', texts.length > 5)
   checkThat('…and says the photo is missing rather than leaving a hole',
-    texts.some(t => /Photo coming soon/.test(t.text)))
+    texts.some(t => t.text === PHOTOS_COMING_SOON))
   checkThat('…and carries no badge', !texts.some(t => /VERIFIED/.test(t.text)))
+  checkThat('…and still draws the rent', texts.some(t => t.text === spec.price))
+  // The caption is the shared one, which promises no date. A promo image that
+  // invented "photos next week" would be the renderer making a commitment on
+  // a landlord's behalf.
+  checkThat('…and the caption is the shared, dateless wording',
+    PHOTOS_COMING_SOON === 'Photos coming soon', PHOTOS_COMING_SOON)
 }
 {
-  // The long-name case: two lines, trimmed, and the rent still fits beneath.
+  // A missing photograph is not a blocker for a spotlight — there is an
+  // honest thing to draw in its place — but a missing rent is.
+  const ready = spotlightReadiness(listing({ image: null, photo_count: 0 }))
+  checkThat('a photo-less listing is postable as a spotlight', ready.postable)
+  checkThat('…and the studio says so out loud', ready.notes.length === 1, JSON.stringify(ready.notes))
+  checkThat('…and it still cannot be badged',
+    !verifyListing(listing({ image: null, photo_count: 0 })).verified)
+  const broke = spotlightReadiness(listing({ price: null }))
+  checkThat('a listing with no rent is not postable', !broke.postable)
+  check('…and says why', broke.blockers, ['no rent set'])
+}
+{
+  // The long-name case: trimmed by the spec, wrapped by the renderer, and the
+  // rent still fits beneath.
   const long = spotOf({ name: 'The Exceptionally Long Courtyard Residences At Del Rio Drive' })
   const { texts } = layoutOf(long, SPOTLIGHT_SIZES[1])
-  checkThat('a long name is trimmed by the spec', long.title.length <= 40, long.title)
+  checkThat('a long name is trimmed by the spec', long.title.length <= 56, long.title)
   checkThat('…and the rent is still drawn under it', texts.some(t => t.text === long.price))
+  // An ordinary name must survive whole: cutting "…Apartment Near A…" removes
+  // the word somebody skimming the group is actually looking for.
+  const ordinary = spotOf({ name: 'Spacious 1 Bed / 1 Bath Apartment Near ASU' })
+  check('an ordinary name is not trimmed at all', ordinary.title, 'Spacious 1 Bed / 1 Bath Apartment Near ASU')
+  const drawn = layoutOf(ordinary, SPOTLIGHT_SIZES[0]).texts
+  checkThat('…and no line of it is ellipsized on the poster',
+    !drawn.some(t => t.text.includes('…')), JSON.stringify(drawn.filter(t => t.text.includes('…'))))
 }
 
 // ── REPORT ───────────────────────────────────────────────────────────────────

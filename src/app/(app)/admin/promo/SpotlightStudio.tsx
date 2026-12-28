@@ -37,7 +37,7 @@ import type { RankedListing } from '@/lib/promoPoster'
 import {
   DEFAULT_EXPORT_SCALE, EXPORT_SCALES, SPOTLIGHT_SIZES, VERIFIED_MEANING,
   buildSpotlight, buildSpotlightCaption, spotlightCampaign, spotlightFilename,
-  verifyListing,
+  spotlightReadiness, verifyListing,
   type ExportScale, type SpotlightListing, type SpotlightSize,
 } from '@/lib/promoSpotlight'
 import { captionLength, html, plainText, unicodeText } from '@/lib/richCaption'
@@ -76,26 +76,40 @@ export default function SpotlightStudio({ ranked, loading, onError }: Props) {
     setWeekday(promoWeekday())
   }, [])
 
+  // Ranked for a *spotlight*, which is a lower bar than the roundup's: a
+  // listing with no photograph is postable here, because the hero has an
+  // honest thing to draw in its place. `rankPromoListings` sorts its own
+  // blockers to the bottom, so the order is rebuilt rather than inherited —
+  // otherwise the photo-less listing an admin came here to promote sits
+  // underneath every listing they did not.
+  const rankedForSpotlight = useMemo(() => {
+    const scored = ranked.map(r => ({ ...r, ready: spotlightReadiness(r.listing) }))
+    return scored.sort((a, b) =>
+      Number(b.ready.postable) - Number(a.ready.postable) ||
+      b.score - a.score ||
+      a.listing.name.localeCompare(b.listing.name))
+  }, [ranked])
+
   // Default to the best-ranked listing that can actually carry a card, so the
   // page is useful before anything is clicked.
   useEffect(() => {
-    if (pickedId || ranked.length === 0) return
-    setPickedId((ranked.find(r => r.postable) ?? ranked[0]).listing.id)
-  }, [ranked, pickedId])
+    if (pickedId || rankedForSpotlight.length === 0) return
+    setPickedId((rankedForSpotlight.find(r => r.ready.postable) ?? rankedForSpotlight[0]).listing.id)
+  }, [rankedForSpotlight, pickedId])
 
   const picked = useMemo(
-    () => ranked.find(r => r.listing.id === pickedId)?.listing ?? null,
-    [ranked, pickedId],
+    () => rankedForSpotlight.find(r => r.listing.id === pickedId)?.listing ?? null,
+    [rankedForSpotlight, pickedId],
   )
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return ranked
-    return ranked.filter(r =>
+    if (!q) return rankedForSpotlight
+    return rankedForSpotlight.filter(r =>
       r.listing.name.toLowerCase().includes(q) ||
       (r.listing.address ?? '').toLowerCase().includes(q) ||
       (r.listing.landlord_name ?? '').toLowerCase().includes(q))
-  }, [ranked, query])
+  }, [rankedForSpotlight, query])
 
   const size = SPOTLIGHT_SIZES.find(s => s.key === sizeKey)!
   const scale = EXPORT_SCALES.find(s => s.key === scaleKey)!
@@ -249,7 +263,9 @@ export default function SpotlightStudio({ ranked, loading, onError }: Props) {
           <div className="pr-h2">Which listing are you promoting?</div>
           <div className="pr-sub">
             Live listings only — a spotlight that leads to a dead page costs more than it earns.
-            Ranked the same way the roundup ranks them.
+            A listing with no photos is still postable: the image falls back to HomeHive&apos;s
+            drawn scene, captioned so nobody mistakes it for the home. Only a missing rent
+            blocks a post.
           </div>
           <input
             className="pr-input"
@@ -272,8 +288,8 @@ export default function SpotlightStudio({ ranked, loading, onError }: Props) {
                 return (
                   <div
                     key={l.id}
-                    className={`pr-item${on ? ' on' : ''}${r.postable ? '' : ' off'}`}
-                    onClick={() => r.postable && setPickedId(l.id)}
+                    className={`pr-item${on ? ' on' : ''}${r.ready.postable ? '' : ' off'}`}
+                    onClick={() => r.ready.postable && setPickedId(l.id)}
                   >
                     {l.image ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -291,9 +307,10 @@ export default function SpotlightStudio({ ranked, loading, onError }: Props) {
                           : <span className="pr-tag muted">Not verifiable</span>}
                         {l.is_featured && <span className="pr-tag featured">★ Featured</span>}
                       </div>
-                      {r.blockers.length > 0 && (
-                        <div className="pr-block">Can&apos;t post: {r.blockers.join(', ')}</div>
+                      {r.ready.blockers.length > 0 && (
+                        <div className="pr-block">Can&apos;t post: {r.ready.blockers.join(', ')}</div>
                       )}
+                      {r.ready.notes.map(n => <div key={n} className="pr-why">{n}</div>)}
                     </div>
                   </div>
                 )
