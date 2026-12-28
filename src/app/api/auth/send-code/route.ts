@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
 import { NextRequest } from 'next/server'
+import { findAuthAccount } from '@/lib/authAccounts'
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -15,6 +16,22 @@ const MIN_GAP_SECONDS = 30   // no more than one code every 30s per email
 const MAX_PER_HOUR    = 6    // hard cap per email per hour
 
 type Mode = 'login' | 'signup'
+
+/**
+ * What the code is for, which changes nothing but the words.
+ *
+ * `finish_listing` is the public listing form: the listing is already live and
+ * the account was provisioned from the email on it, so the code confirms an
+ * account somebody has not knowingly made yet. Calling that "your sign-in
+ * code" is how a person decides the email is a phishing attempt and bins it.
+ *
+ * It is deliberately NOT a third `mode`: the mode decides whether an account
+ * may be created, and this path must never create one — the listing route
+ * already did, and a code request that creates accounts is a code request that
+ * mails strangers from a typo. It is also not stored on `auth_code_sends`, so
+ * the throttle counts it exactly like every other code to that address.
+ */
+type Purpose = 'auth' | 'finish_listing'
 
 // The code length we design for. Supabase's Auth "Email OTP Length" setting is
 // the source of truth for what generateLink actually returns.
@@ -40,6 +57,7 @@ export async function POST(req: NextRequest) {
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   const role = body.role === 'landlord' ? 'landlord' : 'tenant'
   const phone = typeof body.phone === 'string' ? body.phone.trim() : ''
+  const purpose: Purpose = body.purpose === 'finish_listing' ? 'finish_listing' : 'auth'
 
   if (!email || !isValidEmail(email)) {
     return Response.json({ error: 'Please enter a valid email address.' }, { status: 400 })
@@ -180,8 +198,10 @@ export async function POST(req: NextRequest) {
     sendResult = await resend.emails.send({
       from: EMAIL_FROM,
       to: recipient,
-      subject: `${code} is your HomeHive sign-in code`,
-      html: codeEmailHtml(code, mode),
+      subject: purpose === 'finish_listing'
+        ? `${code} — finish your HomeHive account`
+        : `${code} is your HomeHive sign-in code`,
+      html: codeEmailHtml(code, mode, purpose),
     })
   } catch (err) {
     console.error('[send-code] Resend threw while sending the code', err)
@@ -210,30 +230,12 @@ export async function POST(req: NextRequest) {
 
 /**
  * Return the account's stored email address, or null when no account exists.
- * Uses the admin users endpoint's email filter — `listUsers` in supabase-js
- * only paginates, and we need an exact-match answer per request.
+ * The lookup itself lives in src/lib/authAccounts.ts, shared with the listing
+ * form's account provisioning so both ask the question the same way.
  */
 async function findUserByEmail(email: string): Promise<string | null> {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!key) return null
-  const url =
-    `${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/admin/users` +
-    `?filter=${encodeURIComponent(email)}&per_page=10`
-  try {
-    const res = await fetch(url, { headers: { apikey: key, Authorization: `Bearer ${key}` } })
-    if (!res.ok) {
-      console.error('[send-code] admin user lookup failed', res.status)
-      return null
-    }
-    const body = await res.json()
-    const match = (body.users || []).find(
-      (u: { email?: string }) => (u.email || '').toLowerCase() === email
-    )
-    return match?.email ?? null
-  } catch (err) {
-    console.error('[send-code] admin user lookup threw', err)
-    return null
-  }
+  const account = await findAuthAccount(email)
+  return account?.email ?? null
 }
 
 /**
@@ -248,10 +250,15 @@ function isUnknownUserError(err: { message?: string; code?: string } | null): bo
   return msg.includes('user not found') || msg.includes('no user found')
 }
 
-function codeEmailHtml(code: string, mode: Mode): string {
-  const heading = mode === 'signup' ? 'Confirm your email' : 'Your sign-in code'
+function codeEmailHtml(code: string, mode: Mode, purpose: Purpose = 'auth'): string {
+  const heading =
+    purpose === 'finish_listing' ? 'Finish your account'
+    : mode === 'signup' ? 'Confirm your email'
+    : 'Your sign-in code'
   const intro =
-    mode === 'signup'
+    purpose === 'finish_listing'
+      ? 'Your listing is live. Enter the code below to finish your HomeHive account, where you can add photos, edit the listing and read the students who inquire.'
+    : mode === 'signup'
       ? 'Welcome to HomeHive! Enter the code below to confirm your email and finish creating your account.'
       : 'Use the code below to sign in to your HomeHive account.'
 

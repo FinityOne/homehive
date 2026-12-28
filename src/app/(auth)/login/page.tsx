@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { usePostHog } from 'posthog-js/react'
+import { useAnalytics } from '@/lib/analytics'
 import { DEFAULT_CODE_LENGTH, normalizeCodeLength, sanitizeCode } from '@/lib/authCode'
 
 const RESEND_COOLDOWN = 30
@@ -11,7 +11,7 @@ const RESEND_COOLDOWN = 30
 function LoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const ph = usePostHog()
+  const ph = useAnalytics()
   const registered = searchParams.get('registered')
   const next = searchParams.get('next')
   const prefillEmail = searchParams.get('email') || ''

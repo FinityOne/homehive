@@ -45,6 +45,10 @@ export type Lead = {
   closed_notes: string | null
   property: string | null // stores property slug
   lead_group_id: string | null
+  /** The inquiry came from the "ask for photos" note on a listing with no
+   *  photographs. Older rows predate the column and read false, which is
+   *  correct: there was nothing to ask with. */
+  asked_for_photos?: boolean | null
 }
 
 export type PrescreenData = {

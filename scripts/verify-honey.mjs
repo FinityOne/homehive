@@ -26,6 +26,10 @@ import {
   PARKING_NEEDS, FURNISHED_PREFS, LAUNDRY_PREFS, MUST_HAVE_CHIPS,
 } from '../src/lib/housingRequests.ts'
 import { findMatches } from '../src/lib/housingMatch.ts'
+import {
+  quickActionContext, quickActionsFor, listingSlug, normalizePhone, formatPhone,
+  BRANCHES, sayLines, priceLines,
+} from '../src/lib/honeyQuickActions.ts'
 
 let checks = 0
 const check = (name, fn) => { fn(); checks++; console.log(`  ✓ ${name}`) }
@@ -369,6 +373,150 @@ check('every link Honey offers is a route this app serves', () => {
       }
     }
   }
+})
+
+// ── THE QUICK MENU (home page and a listing) ─────────────────────────────────
+
+check('the quick menu is offered on the two pages it was written for', () => {
+  assert.equal(quickActionContext('/'), 'home')
+  assert.equal(quickActionContext('/homes/casa-del-rio'), 'listing')
+  // Browse is a list, not a place; the FAQ page has neither the gallery nor
+  // the pricing table, so its page choices would have nobody listening.
+  for (const path of ['/homes', '/homes/casa-del-rio/faq', '/looking', '/blog/x']) {
+    assert.equal(quickActionContext(path), null, `${path} should get the journey chips`)
+  }
+  assert.equal(listingSlug('/homes/casa-del-rio'), 'casa-del-rio')
+  assert.equal(listingSlug('/homes'), null)
+})
+
+check('both menus lead with Text me and offer four ways in', () => {
+  for (const context of ['home', 'listing']) {
+    const menu = quickActionsFor(context)
+    assert.equal(menu.length, 4, `${context}: four chips is the menu that was designed`)
+    assert.equal(menu[0].kind, 'text', `${context}: Text me must open the name and number form`)
+    const ids = menu.map(c => c.id)
+    assert.equal(new Set(ids).size, ids.length, `${context}: duplicate chip id`)
+    for (const c of menu) {
+      assert.ok(c.label && c.glyph, `${context}/${c.id}: a chip needs a label and a glyph`)
+    }
+  }
+})
+
+check('photos are offered only where there is a property to photograph', () => {
+  const shows = ctx =>
+    quickActionsFor(ctx).flatMap(c => (c.kind === 'branch' ? [BRANCHES[c.branch].show] : []))
+  assert.ok(
+    quickActionsFor('listing').some(c => c.kind === 'branch' && BRANCHES[c.branch].show === 'photos'),
+    'a listing must be able to show its photos',
+  )
+  // The home page has no listing: a gallery there would be a gallery of
+  // nothing, and the prices card would have no row to read.
+  assert.ok(
+    !shows('home').includes('photos') && !shows('home').includes('prices'),
+    'the home menu must not reach for a listing it does not have',
+  )
+})
+
+check('every branch answers and then offers somewhere to go', () => {
+  for (const [id, branch] of Object.entries(BRANCHES)) {
+    assert.ok(branch.say.length > 0, `${id}: a branch that says nothing`)
+    assert.ok(branch.choices.length > 0, `${id}: a reply that dead-ends the conversation`)
+    const ids = branch.choices.map(c => c.id)
+    assert.equal(new Set(ids).size, ids.length, `${id}: duplicate chip id`)
+    for (const c of branch.choices) {
+      if (c.kind === 'page') {
+        assert.ok(['tour', 'photos', 'pricing'].includes(c.action), `${id}: unknown page action "${c.action}"`)
+      }
+      if (c.kind === 'branch') assert.ok(BRANCHES[c.branch], `${id}: "${c.branch}" is not a branch`)
+    }
+  }
+})
+
+check('every chip goes somewhere real and no reply invents a figure', () => {
+  const appDir = new URL('../src/app/', import.meta.url)
+  const served = path => {
+    const clean = path.split('?')[0].split('#')[0].replace(/^\/+|\/+$/g, '')
+    if (clean === '') return true
+    if (clean === HONEY_PATH.slice(1)) return true
+    for (const group of ['', '(marketing)/', '(app)/', '(auth)/', '(groups)/']) {
+      if (existsSync(new URL(`${group}${clean}/page.tsx`, appDir))) return true
+    }
+    return false
+  }
+
+  const everyChoice = [
+    ...quickActionsFor('home'),
+    ...quickActionsFor('listing'),
+    ...Object.values(BRANCHES).flatMap(b => [...b.choices]),
+  ]
+  for (const c of everyChoice) {
+    if (c.kind === 'link') {
+      assert.ok(c.href.startsWith('/'), `${c.id}: "${c.href}" is not an internal route`)
+      assert.ok(served(c.href), `${c.id}: "${c.href}" has no page`)
+    }
+  }
+
+  // Prices reach the panel as DATA from the listing's row. Nothing Honey says
+  // here may quote one — the same rule as the journeys above.
+  const copy = [
+    ...everyChoice.map(c => c.label),
+    ...Object.values(BRANCHES).flatMap(b => sayLines(b, 'Casa del Rio')),
+  ]
+  for (const text of copy) {
+    assert.doesNotMatch(text, /\$\s?\d/, `"${text}" quotes a price`)
+    assert.doesNotMatch(text, /\d\s?%/, `"${text}" states a percentage`)
+    assert.doesNotMatch(
+      text, /\b\d[\d,]*\s+(students|listings|landlords|homes|rooms)\b/i,
+      `"${text}" states a count we would have to prove`,
+    )
+  }
+})
+
+check('the listing name is filled in, and never left as a placeholder', () => {
+  for (const [id, branch] of Object.entries(BRANCHES)) {
+    for (const line of sayLines(branch, 'Casa del Rio')) {
+      assert.doesNotMatch(line, /\{name\}/, `${id}: an unfilled placeholder reached the student`)
+    }
+    // With no listing loaded yet the reply still has to read as English.
+    for (const line of sayLines(branch, null)) {
+      assert.doesNotMatch(line, /\{name\}/, `${id}: placeholder survives a missing listing`)
+    }
+  }
+})
+
+check('the prices card reads a by-room listing per room, never as one rent', () => {
+  const byRoom = {
+    slug: 'x', name: 'X', price: 700, rentalMode: 'by_room', beds: 4, baths: 2,
+    available: 1, totalRooms: 4, availableFrom: '2027-08-01', utilitiesIncluded: false,
+    securityDeposit: 500, listingStatus: 'active', acceptingInquiries: true, photos: [],
+    rooms: [
+      { name: 'Room A', price: 700, isAvailable: true },
+      { name: 'Room B', price: 650, isAvailable: false },
+    ],
+  }
+  const rows = priceLines(byRoom)
+  assert.deepEqual(rows.slice(0, 2).map(r => r.label), ['Room A', 'Room B'])
+  assert.match(rows[1].value, /filled/, 'a filled room must say so rather than read as an offer')
+  assert.ok(!rows.some(r => r.label === 'Whole place'), 'a by-room price is not a whole-place rent')
+  assert.ok(rows.some(r => r.value === '1 of 4 rooms'), 'what is open comes from the row')
+  assert.ok(rows.some(r => r.label === 'Available from' && r.value === 'August 1, 2027'))
+  assert.ok(rows.some(r => r.label === 'Utilities' && /Ask the host/.test(r.value)))
+
+  // A rented listing still has rooms; they are not an offer.
+  const rented = priceLines({ ...byRoom, listingStatus: 'rented' })
+  assert.ok(rented.some(r => r.value.includes('Rented')), 'a rented listing must say it is rented')
+  assert.ok(!rented.some(r => r.label === 'Open now'), 'rented rooms are not availability')
+})
+
+check('a phone number is accepted only when it can actually be texted', () => {
+  assert.equal(normalizePhone('(480) 555-0123'), '+14805550123')
+  assert.equal(normalizePhone('480.555.0123'), '+14805550123')
+  assert.equal(normalizePhone('+1 480 555 0123'), '+14805550123')
+  // Too short, too long, and a country code we cannot text from here.
+  for (const bad of ['', '555-0123', '4805550', '+44 20 7123 4567', 'call me']) {
+    assert.equal(normalizePhone(bad), null, `"${bad}" should be refused`)
+  }
+  assert.equal(formatPhone('+14805550123'), '(480) 555-0123')
 })
 
 check('the host journey never promises a free listing it cannot deliver', () => {

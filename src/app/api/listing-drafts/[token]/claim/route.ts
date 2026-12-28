@@ -9,12 +9,17 @@
  * portal and published to students immediately, with the inquiries it earns
  * locked behind a plan rather than the listing itself.
  *
- * Deliberately NOT done by calling POST /api/properties: that route takes a
- * session cookie and a body, and this one also has to write tags and rooms and
- * close the draft, which has to be one unit of work or it is two bugs. The
- * duplicated insert is the price of that, and the mapping it uses —
- * draftToPropertyInput() — is shared with the verify script rather than
- * written out here.
+ * Since Dec 2026 this is the FALLBACK door, not the main one: POST
+ * /api/listing-drafts publishes in the same request that saves the draft,
+ * against an account provisioned from the email on the form. What still
+ * arrives here is everything that path could not finish — a draft written
+ * before it existed, an account already at its property ceiling, a deployment
+ * with no service-role key — plus any email link replayed afterwards.
+ *
+ * The writing itself is not done here and not by calling POST /api/properties
+ * either: `publishDraftForOwner` in src/lib/listingDraftPublish.ts is the one
+ * place a draft becomes a listing, so a listing's rooms, tags and visibility
+ * flags cannot depend on which door it came through.
  *
  * Idempotency matters more here than anywhere else in the flow, because the
  * path into it is a redirect that a browser may replay: signup → callback →
@@ -28,35 +33,10 @@ import { formatPropertyLimit, smallestTierFor, PLANS } from '@/lib/landlordPlans
 import { sendListingLiveEmail } from '@/lib/listingEmails'
 import { getPlatformStats } from '@/lib/platformStats'
 import {
-  draftToPropertyInput, rentalModeFor, AMENITY_CHIPS,
-  type DraftForMapping,
-} from '@/lib/listingDrafts'
+  publishDraftForOwner, publishAddressFor, type PublishableDraft,
+} from '@/lib/listingDraftPublish'
 
 const TOKEN_RE = /^[a-f0-9]{24,64}$/i
-
-function slugify(name: string): string {
-  const base = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 40)
-  const suffix = Math.random().toString(36).slice(2, 7)
-  return `${base || 'listing'}-${suffix}`
-}
-
-/**
- * The amenities the poster ticked, as `property_tags`.
- *
- * Only the known chips are written. A tag is matched loosely against what
- * students ask for (see TAG_SYNONYMS in housingMatch.ts), so the exact strings
- * are what make the two halves of the marketplace line up — a free-text tag
- * from this path would be a tag nothing ever matches.
- */
-function tagsFor(amenities: unknown): string[] {
-  if (!Array.isArray(amenities)) return []
-  const known = new Set<string>(AMENITY_CHIPS)
-  return [...new Set(amenities.filter((a): a is string => typeof a === 'string' && known.has(a)))]
-}
 
 export async function POST(_req: Request, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params
@@ -113,7 +93,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ token: string
   // fine for now" — and mandatory the moment it becomes a listing, because a
   // property page without one is not something a student can act on. They have
   // an account by this point, so sending them one screen back is cheap.
-  const address = (draft.address || draft.complex_name || '').trim()
+  const address = publishAddressFor(draft)
   if (!address) {
     return Response.json(
       { error: 'Add the property address before publishing.', reason: 'address_required' },
@@ -141,123 +121,17 @@ export async function POST(_req: Request, ctx: { params: Promise<{ token: string
     }, { status: 402 })
   }
 
-  const mapping: DraftForMapping = {
-    post_kind: draft.post_kind,
-    place_type: draft.place_type,
-    total_bedrooms: draft.total_bedrooms,
-    bedrooms_offered: draft.bedrooms_offered,
-    bathrooms: draft.bathrooms == null ? null : Number(draft.bathrooms),
-    sqft: draft.sqft,
-    rent: draft.rent,
-    security_deposit: draft.security_deposit,
-    utilities_included: draft.utilities_included,
-    available_from: draft.available_from,
-    term_end: draft.term_end,
-    asu_distance: draft.asu_distance == null ? null : Number(draft.asu_distance),
-    roommates_staying: draft.roommates_staying,
-    title: draft.title,
-    address: draft.address,
-    complex_name: draft.complex_name,
-    description: draft.description,
+  // One place writes a listing. Property, tags, rooms, the draft's latch and
+  // the role promotion all happen in there.
+  const published = await publishDraftForOwner(db, draft as PublishableDraft, user.id)
+  if (!published.ok) {
+    return Response.json(
+      { error: published.message, reason: published.reason },
+      { status: published.reason === 'address_required' ? 400 : 500 },
+    )
   }
-  const input = draftToPropertyInput(mapping)
-  const slug = slugify(input.name)
-
-  const { data: row, error: insertErr } = await db
-    .from('properties')
-    .insert({
-      slug,
-      owner_id: user.id,
-      ...input,
-      address,
-      // Published, promoted and open to inquiries from the first second —
-      // spelled out rather than left to column defaults, because "a listing a
-      // landlord finished is a listing students can see" is the whole point of
-      // this route and it should not depend on a default somebody can change
-      // in a dashboard.
-      is_active: true,
-      admin_status: 'active',
-      listing_status: 'active',
-      marketing_enabled: true,
-      accepting_inquiries: true,
-      show_when_rented: false,
-      is_featured: false,
-      lat: 0,
-      lng: 0,
-      map_embed_url: '',
-      asu_score: 7,
-    })
-    .select('id, slug')
-    .single()
-
-  if (insertErr || !row) {
-    console.error('[listing-drafts/claim] property insert failed:', insertErr)
-    return Response.json({ error: 'Could not publish that listing. Please try again.' }, { status: 500 })
-  }
-
-  // ── Children ───────────────────────────────────────────────────────────────
-  // Neither of these is allowed to fail the claim. The listing exists; a
-  // missing tag is a tag the landlord can re-tick, and reporting an error now
-  // would send them back to re-claim a draft that is already claimed.
-
-  const tags = tagsFor(draft.amenities)
-  if (tags.length > 0) {
-    const { error } = await db
-      .from('property_tags')
-      .insert(tags.map(tag => ({ property_id: row.id, tag })))
-    if (error) console.error('[listing-drafts/claim] tags failed:', error)
-  }
-
-  // A by-room listing needs one `property_rooms` row per bedroom on offer, or
-  // the public page prices the whole house at one room's rent. Every room
-  // carries the quoted price because that is the only price the poster gave;
-  // naming is positional ("Room 1") since the form never asked.
-  const rentalMode = rentalModeFor(draft.post_kind, draft.total_bedrooms, draft.bedrooms_offered)
-  if (rentalMode === 'by_room') {
-    const count = Math.max(1, Math.min(draft.bedrooms_offered ?? 1, draft.total_bedrooms ?? 1))
-    const rooms = Array.from({ length: count }, (_, i) => ({
-      property_id: row.id,
-      name: count === 1 ? 'Room' : `Room ${i + 1}`,
-      price: draft.rent ?? 0,
-      is_available: true,
-      position: i,
-    }))
-    const { error } = await db.from('property_rooms').insert(rooms)
-    if (error) console.error('[listing-drafts/claim] rooms failed:', error)
-  }
-
-  // ── Close the draft ────────────────────────────────────────────────────────
-  // Latched on `status = 'draft'`, so two concurrent claims cannot both win.
-  // The listing is already written by this point; a failure here would leave an
-  // open draft pointing at a real listing, which the next claim would duplicate
-  // — so it is logged loudly rather than ignored.
-  const { error: closeErr } = await db
-    .from('listing_drafts')
-    .update({
-      status: 'claimed',
-      claimed_by: user.id,
-      claimed_at: new Date().toISOString(),
-      property_id: row.id,
-    })
-    .eq('claim_token', token)
-    .eq('status', 'draft')
-
-  if (closeErr) {
-    console.error('[listing-drafts/claim] could not close draft', { token, error: closeErr })
-  }
-
-  // The account that just claimed a listing is a landlord. Promoted only from
-  // `tenant`: an `admin` who lists a property is still an admin, and
-  // overwriting that would lock the owner out of their own console.
-  const { data: profile } = await db
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .maybeSingle()
-  if (profile?.role === 'tenant') {
-    const { error } = await db.from('profiles').update({ role: 'landlord' }).eq('id', user.id)
-    if (error) console.error('[listing-drafts/claim] role promotion failed:', error)
-  }
+  const row = { id: published.id, slug: published.slug }
+  const propertyName = (draft.title || draft.complex_name || 'Your listing') as string
 
   // The receipt. Same email a listing built in the wizard gets, and the same
   // two versions of it — `needs_plan` says the listing is finished and one
@@ -268,7 +142,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ token: string
       const stats = await getPlatformStats(db)
       await sendListingLiveEmail({
         to: user.email,
-        propertyName: input.name,
+        propertyName,
         propertySlug: row.slug,
         state: state.canPublish ? 'live' : 'needs_plan',
         stats,

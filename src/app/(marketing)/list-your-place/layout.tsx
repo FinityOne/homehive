@@ -13,7 +13,7 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://homehive.live'
 export const metadata: Metadata = {
   title: 'List Your Place Near ASU — Sublease, Lease Transfer or Rent a Room | HomeHive',
   description:
-    'Post your place for ASU students in about two minutes — a sublease, a lease takeover, one room or the whole unit. Free to write, no account needed to start, and nothing goes live until you say so.',
+    'Post your place for ASU students in about two minutes — a sublease, a lease takeover, one room or the whole unit. Free to post, no account needed to start, and it goes live the moment you submit it.',
   keywords: [
     'sublease my apartment ASU',
     'lease takeover Tempe',

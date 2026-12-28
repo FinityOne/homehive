@@ -1,0 +1,30 @@
+-- Drop `upgrade_requests` entirely.
+--
+-- The previous migration (20261227030000) stripped the approval verdict from
+-- this table and left it as a log of who switched landlord access on. That log
+-- had one reader — nobody — and answered a question `profiles.role` already
+-- answers, so it was a second place to keep the same fact right.
+--
+-- It held 4 rows, written between 28 Mar 2026 and 6 Dec 2026. Every one of
+-- those people is already a landlord on `profiles.role`, which is the part that
+-- does any work; what is lost is the free-text note each wrote while asking
+-- (three of them were describing the place they wanted to list, which has
+-- since been listed or not on its own merits) and the timestamp of the asking.
+-- Dropped deliberately, on request, with that content read out first.
+--
+-- The table's RLS policy ("Users can read own upgrade requests"), its CHECK-less
+-- primary key, its FK to auth.users and its Data API grants all go with it —
+-- a DROP TABLE takes its own dependents. Nothing outside this flow referenced
+-- it: no inbound foreign keys, no views, no functions.
+--
+-- Note for anyone replaying migrations from empty: this table was never
+-- created by a migration in this repo (it predates them and was made
+-- out-of-band), so `20261102020000_data_api_grants.sql` has always carried a
+-- grant for a table that a from-scratch replay would not have. That was true
+-- before this migration and is unchanged by it; `drop table if exists` here
+-- keeps the replay path no worse.
+--
+-- `/api/upgrade-requests` keeps its name and now only moves `profiles.role`
+-- and sends two emails. There is nothing left for it to write.
+
+drop table if exists public.upgrade_requests;

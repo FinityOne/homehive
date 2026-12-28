@@ -3,7 +3,9 @@ import HomePageClient from './HomePageClient'
 import { getHomeCardsServer, publicDb } from '@/lib/homeData'
 import { getPlatformStats, EMPTY_STATS } from '@/lib/platformStats'
 import { heroVisitCount } from '@/lib/heroActivity'
+import { getApprovedTestimonials, resolveHomeVoices } from '@/lib/testimonials'
 import type { Property } from '@/lib/properties'
+import { featuredHomes } from '@/lib/featuredHomes'
 import { PLANS, formatUsd } from '@/lib/landlordPlans'
 
 // Re-render at most once a minute. Listings render in the initial HTML (no
@@ -53,12 +55,22 @@ const SCHEMA_LISTING_LIMIT = 6
 const listingUrl = (slug: string) => `${SITE_URL}/homes/${slug}`
 
 /**
- * Same ordering the page itself uses for its grid — editor's picks first, then
- * best ASU score — so the schema agrees with what a visitor actually sees.
+ * The listings the schema describes.
+ *
+ * Same shelf the page itself renders — featured only, soonest move-in first —
+ * so a search result that promises a home on this page finds it on this page.
+ *
+ * The fallback matters: when nothing is featured the grid says so, but
+ * emitting an empty ItemList would quietly drop every listing from the site's
+ * structured data until somebody noticed. So an unfeatured shelf still
+ * publishes live inventory, which is true in both cases — these listings exist
+ * and are one click away at /homes.
  */
 function schemaListings(properties: Property[]): Property[] {
+  const shelf = featuredHomes(properties)
+  if (shelf.length > 0) return shelf.slice(0, SCHEMA_LISTING_LIMIT)
   return [...properties]
-    .sort((a, b) => (b.is_featured ? 1 : 0) - (a.is_featured ? 1 : 0) || (b.asu_score || 0) - (a.asu_score || 0))
+    .sort((a, b) => (b.asu_score || 0) - (a.asu_score || 0))
     .slice(0, SCHEMA_LISTING_LIMIT)
 }
 
@@ -220,6 +232,28 @@ function buildFeaturedListingsJsonLd(listings: Property[]) {
 }
 
 // ── LocalBusiness schema ──
+/**
+ * `Review` nodes for real, consented quotes — never for the illustrative set.
+ * No `reviewRating`: HomeHive does not collect star ratings, and inventing a
+ * five out of five to satisfy a rich-result preview is the same lie as
+ * inventing the quote.
+ */
+function buildReviewsJsonLd(items: { name: string; quote: string }[]) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    '@id': `${SITE_URL}/#organization`,
+    name: 'HomeHive',
+    url: SITE_URL,
+    review: items.map(v => ({
+      '@type': 'Review',
+      reviewBody: v.quote,
+      author: { '@type': 'Person', name: v.name },
+      itemReviewed: { '@type': 'Organization', name: 'HomeHive', url: SITE_URL },
+    })),
+  }
+}
+
 const localBusinessJsonLd = {
   '@context': 'https://schema.org',
   '@type': ['RealEstateAgent', 'LocalBusiness'],
@@ -334,11 +368,18 @@ export default async function HomePage() {
   // affordable here because this page is ISR-cached (`revalidate` above) — it
   // runs once a minute, not once a visitor. A failed read degrades to zeros
   // and the hero simply hides the counts rather than inventing them.
-  const [initialProperties, stats] = await Promise.all([
+  //
+  // The voices section reads the same way: approved, consented rows if there
+  // are any, otherwise the labelled illustrative set. It is a third query on an
+  // ISR-cached page, which is why it rides this Promise.all rather than being
+  // fetched in the client.
+  const [initialProperties, stats, voiceRows] = await Promise.all([
     getHomeCardsServer({ marketingOnly: true }),
     getPlatformStats(publicDb).catch(() => EMPTY_STATS),
+    getApprovedTestimonials(publicDb).catch(() => []),
   ])
   const schemaHomes = schemaListings(initialProperties)
+  const voices = resolveHomeVoices(voiceRows)
 
   return (
     <>
@@ -349,11 +390,25 @@ export default async function HomePage() {
       )}
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(localBusinessJsonLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }} />
+      {/* Review markup ONLY for real, consented quotes. Illustrative copy is
+          allowed on the page because the page says what it is, but structured
+          data has no way to say it — a `Review` node is read by Google as a
+          customer having said this, and there is no "illustrative" field to
+          qualify it with. So when `voices.illustrative` is true nothing is
+          emitted at all. */}
+      {!voices.illustrative && voices.items.length > 0 && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(buildReviewsJsonLd(voices.items)) }}
+        />
+      )}
       <HomePageClient
         initialProperties={initialProperties}
         visitCount={heroVisitCount(stats.siteVisits)}
         inquiryCount={stats.totalLeads}
         renterCount={stats.distinctRenters}
+        voices={voices.items}
+        voicesIllustrative={voices.illustrative}
       />
     </>
   )

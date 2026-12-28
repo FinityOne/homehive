@@ -335,9 +335,63 @@ check('availability never advertises a home the landlord has closed', () => {
 check('the opening card states the address and nothing it cannot know', () => {
   const s = buildImmersiveScript(home(), faqs)
   assert(s.openingLines[0] === '110 W Del Rio Dr, Tempe, AZ 85282', 'the address is not the opening line')
-  assert(s.openingLines.some(l => l.includes('1.1 mi')), 'the ASU distance went missing')
   const bare = buildImmersiveScript(home({ asu_distance: null, address: '' }), faqs)
   assert(bare.openingLines.length === 0, `invented an opening line: ${bare.openingLines.join(' | ')}`)
+})
+
+check('the opening strip counts only what the row carries', () => {
+  const s = buildImmersiveScript(home(), faqs)
+  const strip = s.openingStats.map(t => `${t.value} ${t.label}`).join(' | ')
+  // The hop to campus is the first thing a student checks, so it is a numeral
+  // on the card rather than a sentence under it — but it must still be there.
+  assert(s.openingStats.some(t => t.value === '1.1' && t.label === 'mi to ASU'), `no ASU hop in: ${strip}`)
+  assert(s.openingStats.some(t => t.value === '5' && t.label === 'beds'), `no bed count in: ${strip}`)
+  assert(s.openingStats.length <= 3, `the strip stopped being glanceable: ${strip}`)
+
+  // No distance: floor area takes the third tile rather than a blank or a 0.
+  const noHop = buildImmersiveScript(home({ asu_distance: null }), faqs)
+  assert(!noHop.openingStats.some(t => t.label === 'mi to ASU'), 'a null distance became a tile')
+  assert(noHop.openingStats.some(t => t.label === 'sq ft'), 'floor area did not take the free tile')
+
+  // Nothing known: no strip at all, never "0 beds".
+  const bare = buildImmersiveScript(home({ beds: 0, baths: 0, asu_distance: null, sqft: '  ' }), faqs)
+  assert(bare.openingStats.length === 0, `invented a tile: ${JSON.stringify(bare.openingStats)}`)
+})
+
+check('a headline is a promoted row, never a second copy of it', () => {
+  const s = buildImmersiveScript(home({ price: 599, rental_mode: 'by_room' }), faqs)
+  const panels = s.beats.map(b => b.panel).filter(Boolean)
+
+  const basics = panels.find(p => p.kind === 'facts' && p.title === 'The basics')
+  assert(basics.headline.value === '$599/mo', `basics headline reads ${basics.headline?.value}`)
+  assert(
+    !basics.facts.some(f => f.value.includes('/mo')),
+    'the rent is both the headline and a row of the basics card',
+  )
+
+  const pricing = panels.find(p => p.kind === 'pricing')
+  assert(pricing.headline.value === '$599/mo', `pricing headline reads ${pricing.headline?.value}`)
+  assert(
+    !pricing.rows.some(r => r.value.includes('/mo')),
+    'the rent is both the headline and a row of the pricing card',
+  )
+
+  // The rooms card leads on the cheapest room anyone can actually take.
+  const rooms = panels.find(p => p.kind === 'rooms')
+  assert(rooms.headline.value === '$599/mo', `rooms headline reads ${rooms.headline?.value}`)
+
+  // A priceless row gets no headline rather than "$0/mo".
+  const free = buildImmersiveScript(home({ price: 0 }), faqs)
+  const freeBasics = free.beats.map(b => b.panel).find(p => p?.kind === 'facts')
+  assert(freeBasics.headline === undefined, `headline invented from no price: ${freeBasics.headline?.value}`)
+
+  // Every room filled: no "from" price for a room nobody can have.
+  const full = buildImmersiveScript(
+    home({ rooms: [{ id: 'r1', property_id: 'p1', name: 'Room 1', price: 599, is_available: false, position: 0, images: [] }] }),
+    faqs,
+  )
+  const fullRooms = full.beats.map(b => b.panel).find(p => p?.kind === 'rooms')
+  assert(fullRooms.headline === undefined, `priced a room nobody can take: ${fullRooms.headline?.value}`)
 })
 
 

@@ -3,6 +3,7 @@ import { stripeSecretKey } from '@/lib/stripeEnv'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
 import { supabaseAdmin, syncSubscription } from '@/lib/landlordPlanServer'
 import { isPlanTier } from '@/lib/landlordPlans'
+import { notifyAdminsOfPlanPayment } from '@/lib/landlordPlanNotify'
 
 /**
  * Activate the plan the moment the landlord lands back from Stripe.
@@ -51,7 +52,19 @@ export async function POST(req: Request) {
     return Response.json({ error: 'Plan could not be identified.' }, { status: 500 })
   }
 
-  await syncSubscription(supabaseAdmin(), user.id, tier, sub)
+  const db = supabaseAdmin()
+  await syncSubscription(db, user.id, tier, sub)
+
+  // Whichever of this route and the webhook lands first sends the admin notice;
+  // the other finds the claim taken. Awaited rather than fired off because a
+  // serverless invocation can be frozen the moment the response is returned.
+  await notifyAdminsOfPlanPayment(db, {
+    landlordId: user.id,
+    planType: tier,
+    stripeSubscriptionId: sub.id,
+    amountCents: session.amount_total,
+    source: 'confirm',
+  })
 
   return Response.json({ ok: true, plan: tier })
 }

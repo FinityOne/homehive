@@ -244,6 +244,42 @@ const PAID_SECTIONS: Array<{ base: string; feature: LockedFeature }> = [
     },
   },
   {
+    base: '/landlord/turns',
+    feature: {
+      title: 'Turn Board',
+      promise: 'Every gap between one tenancy ending and the next beginning, costed.',
+      points: [
+        'The week your handovers pile up, before you need the help',
+        'Make-ready work measured against the days you actually have',
+        'What a day of overrun costs, from the incoming rent',
+      ],
+    },
+  },
+  {
+    base: '/landlord/takeovers',
+    feature: {
+      title: 'Sublets & Takeovers',
+      promise: 'Mid-tenancy exits handled on paper instead of in a text thread.',
+      points: [
+        'Who owes the rent, and from when, in one sentence per request',
+        'Sublet or reassignment — the difference that decides who you can chase',
+        'A replacement screened and papered before they hold a key',
+      ],
+    },
+  },
+  {
+    base: '/landlord/compliance',
+    feature: {
+      title: 'Compliance',
+      promise: 'The licences and permits that make each property legal to let.',
+      points: [
+        'Every expiry date, with warning before the renewal window closes',
+        'Your signed tenants checked against your permitted occupancy',
+        'Insurance, safety and tax certificates in one place per property',
+      ],
+    },
+  },
+  {
     base: '/landlord/inspections',
     feature: {
       title: 'Move-out',

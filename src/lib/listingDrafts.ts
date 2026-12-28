@@ -261,6 +261,27 @@ export function milesFromCommute(mode: CommuteMode, minutes: number): number {
   return Math.round((moving / MINUTES_PER_MILE[mode]) * 10) / 10
 }
 
+// ── WHERE IT IS ──────────────────────────────────────────────────────────────
+
+/**
+ * The one location answer a listing cannot publish without.
+ *
+ * A street address if they typed one, otherwise the name of the complex —
+ * "Vista del Sol" is a location students recognise and `resolveListingGeo`
+ * puts a pin on. Only the pair of them being empty is a listing with nowhere
+ * to go, and since Dec 2026 the form publishes on submit, so this is a gate
+ * rather than a nicety: a live listing with no location is not something
+ * anybody can act on.
+ *
+ * Returns the usable string, so callers can both test and use one answer.
+ */
+export function locationOf(d: {
+  address?: string | null
+  complex_name?: string | null
+}): string {
+  return (d.address?.trim() || d.complex_name?.trim() || '')
+}
+
 // ── DRAFT → PROPERTY ─────────────────────────────────────────────────────────
 
 /**
@@ -578,6 +599,13 @@ export function validateDraft(d: DraftInput): Record<string, string> {
       : 'When does the lease you are handing off end?'
   }
 
+  // The listing publishes the moment this form is submitted, so the address
+  // cannot stay optional the way it could when the end of the form was a
+  // draft. Either answer satisfies it — the complex name is enough.
+  if (!locationOf(d)) {
+    e.address = 'Add the address, or the name of the complex.'
+  }
+
   if (!d.first_name.trim()) e.first_name = 'We need a first name to put on the post.'
   if (!EMAIL_RE.test(d.email.trim())) e.email = 'Enter an email we can send your draft to.'
 
@@ -658,9 +686,9 @@ export const STEP_TITLE: Record<StepId, string> = {
 export const STEP_SUB: Record<StepId, string> = {
   kind: 'Pick the one that fits. You can say more on the next screens.',
   space: 'How big the place is, and how much of it is going.',
-  where: 'A cross street or a complex name is fine for now.',
+  where: 'A street address, or the name of the complex — one of the two.',
   money: 'What you are asking, and what it covers.',
   dates: 'When it is free, and how long for.',
   details: 'All optional. Skip it if none of it applies.',
-  you: 'We email you the draft and a link to finish it. Nothing goes live until you say so.',
+  you: 'This is who renters reach, and the email your listing is tied to. It publishes as soon as you submit.',
 }

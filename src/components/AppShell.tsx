@@ -5,13 +5,14 @@ import { supabase } from '@/lib/supabase'
 import { loadCurrentProfile } from '@/lib/currentProfile'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { usePostHog } from 'posthog-js/react'
+import { useAnalytics } from '@/lib/analytics'
 import Icon, { type IconName } from '@/components/NavIcons'
 import { useLandlordPlan } from '@/lib/useLandlordPlan'
 import { navItemLocked } from '@/lib/landlordAccess'
 import ActivityBell from '@/components/activity/ActivityBell'
 import { useLandlordActivity, prefetchActivity } from '@/lib/useLandlordActivity'
 import { BADGE_CAP } from '@/lib/landlordActivity'
+import NavPending from '@/components/loading/NavPending'
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 function getInitials(email: string, fullName?: string): string {
@@ -77,10 +78,14 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
         // Promotion sits right after Listings, and before everything paid,
         // because it is the next thing to do once a listing is live and it is
         // free — a landlord on no plan should meet an open door here rather
-        // than four locks in a row. `exact` so the sibling below keeps its own
-        // highlight instead of both lighting up.
+        // than four locks in a row. `exact` so a deeper promote page keeps the
+        // highlight on this one item rather than lighting up two.
+        //
+        // Share links used to sit here as a sibling. It is a child of this
+        // page in every sense — Promote mints the links and links to the list
+        // of them — and a nav entry for a page you reach by doing the thing
+        // above it costs a slot and teaches nothing.
         { href: '/landlord/promote',           label: 'Promote',          icon: 'megaphone',   exact: true, primary: true },
-        { href: '/landlord/promote/links',     label: 'Share links',      icon: 'link',        short: 'Links' },
         { href: '/landlord/performance',       label: 'Performance',      icon: 'eye',         primary: true },
         { href: '/landlord/leads',             label: 'Leads',            icon: 'target',      primary: true },
         { href: '/landlord/comments',          label: 'Comments',         icon: 'message' },
@@ -90,17 +95,44 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
       ],
     },
     {
-      // Everyone already in place, through to move-out. Leases is the hub —
-      // each one owns its own tenants, rent ledger, documents and move-out.
+      // The people, and the money they owe. Leases is the hub — each one owns
+      // its own tenants, rent ledger and documents.
+      //
+      // Maintenance, Move-out and the turn board used to live here too, which
+      // was the group's real problem: four of its seven items were about a
+      // resident and three were about a building with nobody in it. A landlord
+      // looking for "who still owes me" was scanning past make-ready work to
+      // find it. The building now has its own group below.
       label: 'Residents',
       items: [
-        { href: '/landlord/leases',      label: 'Leases',      icon: 'fileText',       primary: true },
-        { href: '/landlord/renewals',    label: 'Renewals',    icon: 'refresh',        primary: true },
-        { href: '/landlord/tenants',     label: 'Tenants',     icon: 'userCheck' },
-        { href: '/landlord/financials',  label: 'Financials',  icon: 'creditCard',     primary: true },
-        { href: '/landlord/reminders',   label: 'Reminders',   icon: 'bell' },
+        { href: '/landlord/leases',     label: 'Leases',     icon: 'fileText',   primary: true },
+        { href: '/landlord/renewals',   label: 'Renewals',   icon: 'refresh',    primary: true },
+        // Next to Renewals because the two are the same kind of event seen from
+        // opposite ends: one tenant staying on, one needing out early. A
+        // landlord dealing with either is changing who is on a signed lease.
+        { href: '/landlord/takeovers',  label: 'Sublets',    icon: 'swap' },
+        { href: '/landlord/tenants',    label: 'Tenants',    icon: 'userCheck' },
+        { href: '/landlord/financials', label: 'Financials', icon: 'creditCard', primary: true },
+        // Was also 'bell', which Activity owns — two items with one glyph in a
+        // sidebar that collapses to icons only is two items a landlord cannot
+        // tell apart. Reminders sends things, so it carries the send glyph; the
+        // bell stays with the inbox that wears the unread badge.
+        { href: '/landlord/reminders',  label: 'Reminders',  icon: 'send' },
+      ],
+    },
+    {
+      // The asset itself, between and around tenancies. None of these are about
+      // a resident: they are about a building that has to be licensed, kept up,
+      // emptied and handed over.
+      label: 'Property',
+      items: [
         { href: '/landlord/maintenance', label: 'Maintenance', icon: 'wrench' },
+        // Sits between Maintenance and Move-out because that is literally where
+        // a turn sits: it is the window a move-out opens and the make-ready work
+        // that has to fit inside it.
+        { href: '/landlord/turns',       label: 'Turn Board',  icon: 'key', short: 'Turns' },
         { href: '/landlord/inspections', label: 'Move-out',    icon: 'clipboardCheck' },
+        { href: '/landlord/compliance',  label: 'Compliance',  icon: 'shield' },
       ],
     },
     {
@@ -130,7 +162,9 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
         { href: '/admin/users/tenants',   label: 'Tenants',          icon: 'user',   primary: true },
         { href: '/admin/users/landlords', label: 'Landlords',        icon: 'home',   primary: true },
         { href: '/admin/users/admins',    label: 'Admin Team',       icon: 'shield' },
-        { href: '/admin/upgrade-requests', label: 'Upgrade Requests', icon: 'arrowUpCircle', short: 'Upgrades' },
+        // There was a fourth item here, "Upgrade Requests". Landlord access is
+        // self-serve and approves itself, so there was nothing behind it to
+        // decide; who holds the role is already answered by Landlords above.
       ],
     },
     {
@@ -322,7 +356,7 @@ const PSW_LABEL = { tenant: 'Tenant',  landlord: 'Landlord', admin: 'Admin' }
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const router   = useRouter()
-  const ph       = usePostHog()
+  const ph       = useAnalytics()
 
   const [user, setUser] = useState<{
     email: string; fullName: string; role: string; avatarUrl: string | null
@@ -333,7 +367,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   /** Collapsed nav groups, keyed as `${portal}:${groupLabel}`. Persisted too. */
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [profileOpen, setProfileOpen] = useState(false)
-  const [pendingUpgradeCount, setPendingUpgradeCount] = useState(0)
   const [overduePaymentsCount, setOverduePaymentsCount] = useState(0)
   const [newUserCounts, setNewUserCounts] = useState<Record<string, number>>({ tenant: 0, landlord: 0, admin: 0 })
   const profileRef = useRef<HTMLDivElement>(null)
@@ -377,14 +410,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       setUser({ email, fullName, role, avatarUrl })
       ph?.identify(userId, { email, name: fullName, role })
 
-      // Fetch pending upgrade request count for admin badge
+      // There used to be a second request here, counting pending landlord
+      // upgrade requests for a badge. Nothing can be pending any more.
       if (role === 'admin') {
-        fetch('/api/upgrade-requests')
-          .then(r => r.json())
-          .then((data: Array<{ status: string }>) => {
-            setPendingUpgradeCount(data.filter(r => r.status === 'pending').length)
-          })
-          .catch(() => {})
         fetch('/api/admin/users/new-counts')
           .then(r => r.json())
           .then((data: Record<string, number>) => setNewUserCounts(data))
@@ -472,8 +500,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const badgeFor = (href: string): {
     count: number; color: string; prefix?: string; suffix?: string
   } | null => {
-    if (href === '/admin/upgrade-requests' && pendingUpgradeCount > 0)
-      return { count: pendingUpgradeCount, color: '#f59e0b' }
     // One badge colour per audience, all from the portal's own palette — these
     // were a violet and a navy left over from the dark admin shell, which on a
     // white rail read as three unrelated products' badges in one list.
@@ -712,6 +738,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         .sb-nav-item.active::before { content: none; }
         .sb-nav-icon { display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
         .sb-nav-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+        /* The pending dot is taken out of the row's flow entirely. In the flex
+           run it would cost every row 5px plus a 12px gap of permanent dead
+           space to hold a mark that is invisible almost always — and squeezing
+           the label to make room for a loading hint is the wrong trade. The
+           row is already position:relative, so it parks on the right edge
+           and costs nothing, railed or not. */
+        .sb-nav-item .hh-link-hint {
+          position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
+        }
         .sb-nav-badge {
           margin-left: auto; color: #fff; font-size: 11px; font-weight: 700;
           padding: 2px 8px; border-radius: 10px; flex-shrink: 0;
@@ -1007,7 +1042,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                                 </span>
                               ) : locked ? (
                                 <span className="sb-nav-lock" aria-hidden="true">🔒</span>
-                              ) : null}
+                              ) : (
+                                /* Names the row that is loading. The top bar
+                                   says a navigation is happening; this says
+                                   which one, so nobody clicks a second row
+                                   thinking the first did nothing. Fixed size
+                                   and only visible past 120ms, so a prefetched
+                                   route never shows it and the row never
+                                   reflows. */
+                                <NavPending />
+                              )}
                               <span className="sb-tip" aria-hidden="true">
                                 {locked ? `${item.label} — with a plan` : item.label}
                               </span>

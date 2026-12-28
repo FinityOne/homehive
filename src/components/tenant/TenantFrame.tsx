@@ -125,13 +125,23 @@ export function Empty({
  * 60vh. That both tells the tenant nothing and guarantees a layout jump, and on
  * the lease page it meant the most anxious question in the product ("how much
  * do I owe?") was answered by a blank screen for as long as two fetches took.
+ *
+ * The root carries `tp` as well as `tp-wrap`, and that is load-bearing. Every
+ * token this scaffolding reads — `--line-2` for the sheen, `--r` and `--r-lg`
+ * for the corners — is declared on `.tp` and nowhere else, and each caller
+ * returns this *instead of* its page, so the `.tp` root the page would have
+ * rendered does not exist yet. Without the class the gradient resolves to an
+ * invalid value and the browser drops the background entirely: the skeleton
+ * was three correctly-sized, completely invisible boxes, which is a blank
+ * screen with extra steps — exactly the state the comment above says this
+ * replaced. See `src/lib/loadingTheme.ts` for the rest of the system.
  */
 export function PageSkeleton({ panel = true, cards = 3 }: { panel?: boolean; cards?: number }) {
   return (
-    <div className="tp-wrap" aria-busy="true" aria-live="polite">
+    <div className="tp tp-wrap" role="status" aria-busy="true" aria-live="polite">
       <span style={{
         position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)',
-      }}>Loading your details</span>
+      }}>Loading your details…</span>
       <div className="tp-sk tp-sk-line" style={{ width: '42%', height: 26, marginBottom: 20 }} />
       {panel && <div className="tp-sk tp-sk-panel" />}
       {Array.from({ length: cards }).map((_, i) => (

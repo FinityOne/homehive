@@ -4,7 +4,7 @@ import { Resend } from 'resend'
 import { logEmail } from '@/lib/emailLog'
 import { notifyLandlord } from '@/lib/notifyLandlord'
 import { canReceiveLeads, hasActivePlan, type ListingStatus } from '@/lib/listingStatus'
-import { firstNameFrom } from '@/lib/names'
+import { describeListingContact } from '@/lib/listingContact'
 import { sendLeadTeaserEmail } from '@/lib/leadInterestEmails'
 import { getPlatformStats } from '@/lib/platformStats'
 
@@ -25,6 +25,7 @@ export async function POST(req: Request) {
   const body = await req.json()
   const {
     first_name, email, phone, move_in_date, property,
+    asked_for_photos,
     utm_source, utm_medium, utm_campaign, utm_content,
     landing_page, referrer, device_type, browser,
   } = body
@@ -57,6 +58,8 @@ export async function POST(req: Request) {
     .from('leads')
     .insert([{
       first_name, email, phone, move_in_date, property, status: 'new',
+      // Came from the "ask for photos" note on a listing with no photographs.
+      asked_for_photos: asked_for_photos === true,
       utm_source:   utm_source   || null,
       utm_medium:   utm_medium   || null,
       utm_campaign: utm_campaign || null,
@@ -154,8 +157,14 @@ export async function POST(req: Request) {
             .select('full_name')
             .eq('id', prop.owner_id)
             .single()
-          const ownerFirst = firstNameFrom(profile?.full_name)
-          if (ownerFirst) landlordFirstName = ownerFirst
+          // Same resolver the listing page uses, so the name in the renter's
+          // inbox is the name they just read on the listing.
+          const contact = describeListingContact({
+            ownerId: prop.owner_id,
+            ownerFullName: profile?.full_name ?? null,
+            ownerPlanActive: prop.owner_plan_active,
+          })
+          if (contact.firstName) landlordFirstName = contact.firstName
         } catch (_) {}
       }
     }
@@ -262,6 +271,11 @@ export async function POST(req: Request) {
       <tr><td style="padding:7px 0;color:#6b6b6b;font-size:12px;">Lead ID</td><td style="padding:7px 0;font-size:12px;color:#9b9b9b;">${leadId}</td></tr>
     </table>
 
+    ${asked_for_photos === true ? `
+    <div style="margin-top:18px;background:#fff8f0;border:1px solid #f0d9c0;border-left:3px solid #8C1D40;border-radius:10px;padding:14px 16px;font-size:13.5px;color:#5a3a20;">
+      <strong>They asked for photos.</strong> This listing has none uploaded yet, and that is why ${first_name} wrote. Replying with a few shots is the whole ask.
+    </div>` : ''}
+
     <div style="margin-top:20px;background:rgba(255,198,39,0.08);border:1px solid rgba(255,198,39,0.3);border-radius:10px;padding:14px 16px;font-size:13px;color:#5a4400;">
       Pre-screen link was sent to the lead:<br/>
       <a href="${prescreenUrl}" style="color:#8C1D40;font-weight:600;">${prescreenUrl}</a>
@@ -308,6 +322,7 @@ export async function POST(req: Request) {
       <tr><td style="padding:7px 0;color:#6b6b6b;border-bottom:1px solid #f4f1eb;">Phone</td><td style="padding:7px 0;border-bottom:1px solid #f4f1eb;">${phone || '—'}</td></tr>
       <tr><td style="padding:7px 0;color:#6b6b6b;border-bottom:1px solid #f4f1eb;">Property</td><td style="padding:7px 0;font-weight:600;border-bottom:1px solid #f4f1eb;">${propertyName}</td></tr>
       <tr><td style="padding:7px 0;color:#6b6b6b;border-bottom:1px solid #f4f1eb;">Move-in</td><td style="padding:7px 0;border-bottom:1px solid #f4f1eb;">${move_in_date || '—'}</td></tr>
+      ${asked_for_photos === true ? `<tr><td style="padding:7px 0;color:#6b6b6b;border-bottom:1px solid #f4f1eb;">Asked for</td><td style="padding:7px 0;font-weight:600;border-bottom:1px solid #f4f1eb;">📷 Photos (listing has none)</td></tr>` : ''}
       <tr><td style="padding:7px 0;color:#6b6b6b;">Received</td><td style="padding:7px 0;">${now} MST</td></tr>
     </table>
     <div style="margin-top:20px;display:flex;gap:10px;flex-wrap:wrap;">

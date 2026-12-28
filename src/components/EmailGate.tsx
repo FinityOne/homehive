@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { identifyVisitor } from '@/lib/visitorId'
+import { ASK_SLOT_KEY } from '@/components/LocationPrompt'
 
 // Soft, value-exchange email capture for visitors who aren't signed into Google
 // (so One Tap can't fire). Slides in once per visitor on listing pages and
@@ -20,13 +21,38 @@ export default function EmailGate() {
     if (localStorage.getItem('hh_identified_email')) return // already known
     if (localStorage.getItem('hh_gate_dismissed')) return
 
-    const t = setTimeout(() => setVisible(true), 22000) // after ~22s of browsing
+    const t = setTimeout(() => {
+      // The location card shares this corner of the screen and appears
+      // earlier. Two asks stacked on top of each other is how both get
+      // dismissed, so whichever got there first keeps the slot.
+      try {
+        if (sessionStorage.getItem(ASK_SLOT_KEY)) return
+        sessionStorage.setItem(ASK_SLOT_KEY, '1')
+      } catch {
+        /* no storage: show it anyway */
+      }
+      setVisible(true)
+    }, 22000) // after ~22s of browsing
     return () => clearTimeout(t)
   }, [onListing, pathname])
+
+  // Never leave the shared slot held by a card that has gone away.
+  useEffect(() => () => {
+    try {
+      sessionStorage.removeItem(ASK_SLOT_KEY)
+    } catch {
+      /* nothing to release */
+    }
+  }, [])
 
   function dismiss() {
     setVisible(false)
     localStorage.setItem('hh_gate_dismissed', '1')
+    try {
+      sessionStorage.removeItem(ASK_SLOT_KEY)
+    } catch {
+      /* nothing to release */
+    }
   }
 
   function submit(e: React.FormEvent) {

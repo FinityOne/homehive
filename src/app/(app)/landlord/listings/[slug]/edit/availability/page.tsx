@@ -7,6 +7,7 @@ import { getOwnerPropertyBySlug, updatePropertyCore, Property } from '@/lib/prop
 import ListingStatusControl from '@/components/listings/ListingStatusControl'
 import { schoolYearLabel, schoolYearLongLabel, schoolYearOptionsFor, schoolYearForDateString } from '@/lib/schoolYear'
 import Link from 'next/link'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 export default function EditAvailabilityPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = use(params)
@@ -61,7 +62,9 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
     const { error } = await updatePropertyCore(property.id, {
       available: parseInt(available) || 0,
       total_rooms: parseInt(totalRooms) || 0,
-      is_featured: isFeatured,
+      // `is_featured` is intentionally not written here — featuring is an
+      // editorial decision made in the admin tools, and saving it from this
+      // form would let a landlord put themselves on the home page.
       available_from: availableFrom || null,
       school_year_start: schoolYear ? Number(schoolYear) : null,
     })
@@ -79,9 +82,11 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
 
   if (loading) {
     return (
-      <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'DM Sans', sans-serif", fontSize: '14px', color: '#9b9b9b' }}>
-        Loading...
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="form" label="this listing" rows={4} />
     )
   }
 
@@ -233,15 +238,23 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
 
         <div className="section-heading">Promotion</div>
 
+        {/* Read-only on purpose. This was a switch the landlord could flip
+            themselves, which was harmless while "featured" only re-ordered
+            search results — it now decides what appears on the home page, so
+            it is an editorial decision and lives in the admin tools.
+
+            The old caption promised "3x more views". Nobody measured that, so
+            the copy here describes placement only: every claim in it can be
+            checked by opening the home page. */}
         <div className="toggle-row">
           <div className="toggle-info">
-            <div className="toggle-title">Featured Listing</div>
-            <div className="toggle-sub">Featured listings appear at the top of search results and get 3x more views</div>
+            <div className="toggle-title">Featured listing {isFeatured ? '⭐' : ''}</div>
+            <div className="toggle-sub">
+              {isFeatured
+                ? 'Featured. Your listing is on the HomeHive home page and tagged Featured in search results.'
+                : 'Not featured yet. HomeHive picks the featured homes on the home page — we email you if yours is chosen.'}
+            </div>
           </div>
-          <label className="toggle-switch">
-            <input type="checkbox" checked={isFeatured} onChange={e => setIsFeatured(e.target.checked)} />
-            <span className="toggle-slider" />
-          </label>
         </div>
 
         <div className="form-actions">

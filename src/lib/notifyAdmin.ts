@@ -14,6 +14,12 @@ export type AdminNotifyOpts = {
   ctaLabel?: string
   ctaPath?: string                                // relative path; resolved against the site URL
   accent?: string                                 // badge color (hex)
+  /**
+   * Who to tell. Defaults to the single ADMIN_EMAIL address. Pass a list to
+   * reach every admin on the platform — see `adminRecipients` in
+   * `src/lib/adminRecipients.ts`, which resolves one.
+   */
+  to?: string[]
 }
 
 function nowMST(): string {
@@ -25,8 +31,13 @@ function nowMST(): string {
 }
 
 export async function notifyAdmin(opts: AdminNotifyOpts): Promise<void> {
-  const adminEmail = process.env.ADMIN_EMAIL
-  if (!adminEmail) return // silently skip if not configured
+  // An explicit list wins; otherwise fall back to the one configured address.
+  // Either way an empty audience is a silent no-op rather than a thrown error:
+  // an admin notice must never break the flow that triggered it.
+  const recipients = opts.to?.length
+    ? Array.from(new Set(opts.to.map(e => e.trim()).filter(Boolean)))
+    : [process.env.ADMIN_EMAIL].filter((e): e is string => !!e)
+  if (recipients.length === 0) return
 
   const { event, subject, headline, rows = [], ctaLabel, ctaPath, accent = '#8C1D40' } = opts
   const allRows = [...rows, { label: 'When', value: nowMST() }]
@@ -58,7 +69,7 @@ export async function notifyAdmin(opts: AdminNotifyOpts): Promise<void> {
   try {
     await resend.emails.send({
       from: 'HomeHive <hello@homehive.live>',
-      to: adminEmail,
+      to: recipients,
       subject,
       html,
     })

@@ -6,6 +6,7 @@ import { getCurrentUser } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
 import { getPropertyByIdForAdmin } from '@/lib/properties'
 import type { Property } from '@/lib/properties'
+import PageSkeleton from '@/components/loading/PageSkeleton'
 
 type Owner = { id: string; email: string; name: string }
 type NearbyRow = { place: string; travel_time: string }
@@ -278,9 +279,11 @@ export default function AdminEditPropertyPage({ params }: { params: Promise<{ id
 
   if (loading) {
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'DM Sans', sans-serif", fontSize: '14px', color: '#9b9b9b' }}>
-        Loading listing…
-      </div>
+      // The page's own wait, once its chunk is warm and only the query is
+      // outstanding. Same scaffolding the route fallback used, so the two
+      // halves of the wait are one continuous state rather than a grey
+      // screen followed by a different grey screen.
+      <PageSkeleton variant="form" label="this listing" rows={6} />
     )
   }
 

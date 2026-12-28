@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
+import { announceFeatured } from '@/lib/featuredAnnounce'
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -53,6 +54,15 @@ export async function PATCH(
     nearby?: { place: string; travel_time: string }[]
     images?: string[]
   }
+
+  // What `is_featured` was before this save. Featuring a listing from the edit
+  // form is the same decision as starring it in the table, so it has to send
+  // the same email — an announcement that only one of two paths sends is a
+  // feature that works by luck. Read first, because the update below
+  // overwrites the answer.
+  const { data: before } = await supabaseAdmin
+    .from('properties').select('is_featured').eq('id', id).maybeSingle()
+  const wasFeatured = (before?.is_featured as boolean | null) ?? false
 
   // Update the properties row
   const { error: updateErr } = await supabaseAdmin
@@ -118,5 +128,13 @@ export async function PATCH(
       .insert(body.images.map((url, i) => ({ property_id: id, url, position: i })))
   }
 
-  return Response.json({ ok: true })
+  // Newly featured by this save → announce it. After the child-table writes,
+  // so the email's cover photo is the one the admin just set rather than the
+  // one they replaced. Never fails the save.
+  let featuredEmail: Awaited<ReturnType<typeof announceFeatured>> | null = null
+  if (!wasFeatured && body.is_featured === true) {
+    featuredEmail = await announceFeatured(supabaseAdmin, id)
+  }
+
+  return Response.json({ ok: true, ...(featuredEmail ? { featuredEmail } : {}) })
 }

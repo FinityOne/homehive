@@ -5,6 +5,13 @@
 import { createClient } from '@supabase/supabase-js'
 
 import { personKey } from './listingPulse'
+import {
+  milesFromCampus,
+  placeLabel,
+  resolveLocation,
+  type ConsentRow,
+  type LocationSource,
+} from './visitorGeography'
 
 const admin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -33,6 +40,32 @@ export type SiteVisit = {
   full_name: string | null
   identified_via: string | null
   identified_at: string | null
+
+  // ── Geography ──────────────────────────────────────────────────────────────
+  // Two sources that are never mixed: `ip_*` is the edge network's guess from
+  // the IP, `geo_*` is the browser's own answer with the visitor's permission.
+  // `src/lib/visitorGeography.ts` owns the rule for preferring one over the
+  // other and always reports which one it used.
+  ip_postal: string | null
+  ip_timezone: string | null
+  ip_continent: string | null
+  ip_latitude: number | null
+  ip_longitude: number | null
+
+  geo_lat: number | null
+  geo_lng: number | null
+  geo_accuracy_m: number | null
+  geo_captured_at: string | null
+  geo_city: string | null
+  geo_region: string | null
+  geo_country: string | null
+  geo_postal: string | null
+  geo_neighborhood: string | null
+  /** What the visitor said when asked. See `GeoStatus` in `geoConsent.ts`. */
+  geo_consent: string | null
+
+  browser_timezone: string | null
+  browser_locale: string | null
 }
 
 // A visitor = all hits sharing one anonymous_id (falls back to ip when cookie absent).
@@ -52,6 +85,24 @@ export type Visitor = {
   utm_campaign: string | null
   paths: string[]
   visits: SiteVisit[]
+
+  // ── Where this person is, as well as we know it ────────────────────────────
+  // `ip_location` above is kept as the IP's own guess, unmixed. These carry
+  // the *resolved* answer and, crucially, which source produced it — a city
+  // shown without that is an IP's opinion passing as a fact.
+  /** "Tempe, Arizona, United States", from the best source available. */
+  location: string | null
+  location_source: LocationSource
+  /** What they said when asked. Null means we have no record of asking. */
+  geo_consent: string | null
+  /** Rounded to a ~110m cell before it ever leaves the server. */
+  point: { lat: number; lng: number } | null
+  miles_from_campus: number | null
+  /** The browser's own timezone — no permission, hard to fake. */
+  timezone: string | null
+  browser_locale: string | null
+  /** Metres, and only ever from a consented fix. */
+  accuracy_m: number | null
 }
 
 // `getRecentVisits(limit)` used to live here and is deliberately gone: its one
@@ -71,6 +122,17 @@ export function groupVisitors(visits: SiteVisit[]): Visitor[] {
   for (const v of ordered) {
     const key = v.anonymous_id || `ip:${v.ip ?? 'unknown'}`
     const loc = [v.ip_city, v.ip_region, v.ip_country].filter(Boolean).join(', ') || null
+
+    // The resolved answer, which may come from the browser or from the IP.
+    const resolved = resolveLocation(v)
+    const place = placeLabel(resolved)
+    // Rounded to the same ~110m cell the map draws, here rather than in the
+    // UI: a full-precision coordinate must not be in the API response at all.
+    const point = resolved.point
+      ? { lat: Number(resolved.point.lat.toFixed(3)), lng: Number(resolved.point.lng.toFixed(3)) }
+      : null
+    const miles = resolved.point ? Math.round(milesFromCampus(resolved.point) * 10) / 10 : null
+
     const existing = map.get(key)
 
     if (!existing) {
@@ -90,6 +152,14 @@ export function groupVisitors(visits: SiteVisit[]): Visitor[] {
         utm_campaign: v.utm_campaign,
         paths: v.path ? [v.path] : [],
         visits: [v],
+        location: place,
+        location_source: resolved.source,
+        geo_consent: v.geo_consent,
+        point,
+        miles_from_campus: miles,
+        timezone: v.browser_timezone || v.ip_timezone,
+        browser_locale: v.browser_locale,
+        accuracy_m: resolved.accuracyM,
       })
     } else {
       existing.last_seen = v.created_at
@@ -105,6 +175,27 @@ export function groupVisitors(visits: SiteVisit[]): Visitor[] {
       if (v.ip) existing.ip = v.ip
       if (loc) existing.ip_location = loc
       if (v.device_type) existing.device_type = v.device_type
+
+      // A consented location replaces a network one outright, and between two
+      // of the same kind the newer wins — we are iterating oldest to newest,
+      // so "newer" is simply "later in this loop". A network guess must never
+      // overwrite a coordinate the visitor actually gave us.
+      const upgrade =
+        resolved.source === 'consented' ||
+        (resolved.source === 'network' && existing.location_source !== 'consented')
+      if (upgrade && resolved.source !== 'none') {
+        existing.location_source = resolved.source
+        if (place) existing.location = place
+        if (point) {
+          existing.point = point
+          existing.miles_from_campus = miles
+        }
+        existing.accuracy_m = resolved.accuracyM
+      }
+      // The latest answer on record, including a later refusal.
+      if (v.geo_consent) existing.geo_consent = v.geo_consent
+      if (v.browser_timezone || v.ip_timezone) existing.timezone = v.browser_timezone || v.ip_timezone
+      if (v.browser_locale) existing.browser_locale = v.browser_locale
     }
   }
 
@@ -205,4 +296,35 @@ export async function getVisitIndex(): Promise<VisitIndex> {
   }
 
   return { firstSeen, totalHits, identified: identifiedKeys.size, firstHit, truncated }
+}
+
+// ── Location consent ─────────────────────────────────────────────────────────
+//
+// One row per browser, holding what it said when asked and the last position
+// it shared. Read whole rather than windowed, because this is the denominator
+// of the consent rate and because it is small: one row per browser that has
+// ever seen the card, not one per page view.
+//
+// It is read with the service role and never leaves this process with its
+// coordinates intact — `buildVisitorGeography` rounds every point to a ~110m
+// cell before the API responds with it.
+
+export async function getConsentRows(): Promise<{ rows: ConsentRow[]; truncated: boolean }> {
+  const out: ConsentRow[] = []
+  for (let i = 0; i < MAX_CHUNKS; i++) {
+    const { data, error } = await admin
+      .from('visitor_geo_consent')
+      .select('anonymous_id, status, first_asked_at, decided_at, ask_count, last_lat, last_lng, last_accuracy_m, city, region, country, browser_timezone, email, updated_at')
+      .order('updated_at', { ascending: false })
+      .range(i * CHUNK, i * CHUNK + CHUNK - 1)
+
+    if (error) {
+      console.error('Error fetching visitor_geo_consent:', error)
+      return { rows: out, truncated: true }
+    }
+    const rows = (data ?? []) as ConsentRow[]
+    out.push(...rows)
+    if (rows.length < CHUNK) return { rows: out, truncated: false }
+  }
+  return { rows: out, truncated: true }
 }

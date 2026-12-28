@@ -54,11 +54,20 @@ export type EmailType =
   // already shared with them. Not suppressed by `email_opt_outs`, which covers
   // marketing.
   | 'maintenance_completed_tenant'
-  // The public listing form (/list-your-place). Transactional: somebody
-  // anonymous just wrote a listing, and this email is the only copy of the
-  // claim token that hands it back to them. It is also the one place that
-  // says, in a subject line, that the listing is not live yet.
+  // The public listing form (/list-your-place), which publishes on submit.
+  // Transactional both ways: somebody anonymous just posted a place.
+  //   `listing_published` is the normal one — it carries the live listing's
+  //      link and tells them the code finishes their account.
+  //   `listing_draft_saved` is the fallback, for a submission that could not
+  //      be published; it is the one place that says, in a subject line, that
+  //      the listing is not live yet, and the only copy of the claim token.
+  | 'listing_published'
   | 'listing_draft_saved'
+  // An admin featured this listing — it is now on the home page. About the
+  // reader's own property and caused by somebody acting on it, so it is sent
+  // on the toggle; the one-off backfill announcement still checks
+  // `email_opt_outs` before quietly mailing a whole audience at once.
+  | 'listing_featured'
 
 /**
  * Record an email we sent.

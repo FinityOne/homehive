@@ -2,7 +2,7 @@
  * `/honey` — the concierge's own page.
  *
  * Deliberately outside the `(marketing)` route group: the chat owns the whole
- * viewport, and the marketing shell's nav, footer and mobile tab bar would all
+ * viewport, and the marketing shell's nav and footer would both
  * be competing with a composer that has to sit at the bottom of the screen on a
  * phone. The page carries its own slim chrome back to the site instead.
  *
