@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase'
+import { serviceAreaError } from './serviceArea'
 import { computeIsActive, type ListingStatus } from './listingStatus'
 import type { LeaseLength, RoomShare } from './leaseTerms'
 
@@ -589,6 +590,15 @@ export async function updatePropertyCore(
   id: string,
   updates: Partial<Pick<Property, 'name'|'address'|'description'|'price'|'total_rooms'|'available'|'beds'|'baths'|'sqft'|'asu_distance'|'lat'|'lng'|'map_embed_url'|'asu_score'|'is_active'|'is_featured'|'security_deposit'|'utilities_included'|'rental_mode'|'available_from'|'school_year_start'|'lease_end_date'|'lease_term'|'room_share'|'roommates_count'|'listing_type'>>
 ): Promise<{ error: any }> {
+  // Moving a listing out of the service area is the same refusal as creating
+  // one outside it — otherwise the gate on /listings/new is one edit wide.
+  // Only checked when the address is part of this patch: every other caller of
+  // this function (status toggles, price, dates) must stay unaffected.
+  if (updates.address !== undefined) {
+    const outOfArea = serviceAreaError(updates.address)
+    if (outOfArea) return { error: { message: outOfArea } }
+  }
+
   const { error } = await supabase
     .from('properties')
     .update(updates)

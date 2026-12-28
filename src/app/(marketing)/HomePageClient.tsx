@@ -16,6 +16,7 @@ import {
   initialOf,
   type Testimonial,
 } from '@/lib/testimonials'
+import { SERVICE_CITIES, SERVICE_AREA_LABEL } from '@/lib/serviceArea'
 
 /*
  * ─────────────────────────────────────────────────────────────────────────────
@@ -281,6 +282,88 @@ function Voices({ items, illustrative }: { items: Testimonial[]; illustrative: b
   )
 }
 
+// ─── NEW YEAR BANNER ─────────────────────────────────────────────────────────
+/**
+ * One line at the very top of the page, for the turn of the year into 2027.
+ *
+ * It is a banner and not a band: 2027 is the year both ASU leasing waves land
+ * (the three-week Spring scramble in January, the Fall pre-lease opening in
+ * February) and the point is to hand somebody the article that explains what
+ * to do about it — not to spend a screen of a phone saying Happy New Year.
+ *
+ * Two things about it are deliberate:
+ *
+ *   • It SELF-RETIRES. `BANNER_UNTIL` is a Phoenix date and the banner is gone
+ *     the day after, because a "welcoming 2027" greeting still up in April is
+ *     the clearest possible signal that nobody is tending this page. The date
+ *     is compared against the same Phoenix `today` the listing cards use, so
+ *     the whole page agrees on what day it is.
+ *   • It is a LINK, not a decoration. The whole bar is the target, and it
+ *     lands on the article rather than on /homes, because a visitor who taps a
+ *     banner promising an explanation and gets a search results page has been
+ *     lied to in a small way.
+ *
+ * Colour: this is the dark surface, so the gold is legible here — gold on the
+ * cream bands below is 1.6:1 and is never used for text there.
+ */
+const NEW_YEAR_ARTICLE = '/blog/homehive-2027-asu-students-guide'
+/** Phoenix date, inclusive, after which the banner is gone. */
+const BANNER_UNTIL = '2027-01-31'
+
+function NewYearBanner({ today }: { today: string }) {
+  if (today > BANNER_UNTIL) return null
+
+  return (
+    <Link href={NEW_YEAR_ARTICLE} prefetch={false} className="nye-bar">
+      <span className="nye-glyph" aria-hidden="true">✦</span>
+      <span className="nye-text">
+        <strong>Happy New Year, ASU.</strong>{' '}
+        <span className="nye-sub">What HomeHive does for you in 2027 — securing a place, or listing one</span>
+      </span>
+      <span className="nye-go" aria-hidden="true">→</span>
+    </Link>
+  )
+}
+
+// ─── THE MARKET ──────────────────────────────────────────────────────────────
+/**
+ * Which market this is, said plainly, under the inventory.
+ *
+ * HomeHive covers three cities and nothing else, and since Dec 2026 that is
+ * enforced when a listing is created (`src/lib/serviceArea.ts`) rather than
+ * merely implied by the copy. A limit that is actually enforced is worth
+ * stating: it is the reason every card can carry a distance measured to the
+ * ASU Tempe campus instead of to a city centroid in an office park.
+ *
+ * It sits BELOW the shelf for the same reason the quotes do. A student arrives
+ * to see places; "here is our service area" above the listings is a band
+ * between the visitor and the inventory, which is what the phone-first rebuild
+ * of this page deleted eight of.
+ *
+ * The cities come from SERVICE_CITIES, so this section cannot claim a coverage
+ * area the listing form would refuse.
+ */
+function MarketBand() {
+  return (
+    <section className="market" aria-labelledby="market-title">
+      <div className="market-tag">The Tempe market</div>
+      <h2 className="market-title" id="market-title">
+        Built for one campus, not every city.
+      </h2>
+      <p className="market-copy">
+        HomeHive lists {SERVICE_AREA_LABEL} — the three cities around the ASU Tempe
+        campus — and nowhere else. That is why every home here carries a real distance
+        to campus, and why a listing from outside the area cannot be posted at all.
+      </p>
+      <ul className="market-cities">
+        {SERVICE_CITIES.map(city => (
+          <li key={city} className="market-city">{city}, AZ</li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 // ─── SKELETON ────────────────────────────────────────────────────────────────
 function CardSkeleton() {
   return (
@@ -362,6 +445,24 @@ function HomePageInner({
     [],
   )
 
+  /*
+   * The headline names the audience before it names the product.
+   *
+   * It used to read "Housing near ASU, found in minutes." — true, and ASU set
+   * in the same 30px as everything else, so the one word that tells a visitor
+   * this page is for *them* was the least visible thing in the band. A student
+   * landing from a group-chat link decides in about a second whether a housing
+   * site is a national catalogue or their campus; the answer should not require
+   * reading a sentence.
+   *
+   * So ASU is now the display element and the sentence is the subordinate
+   * clause under it. The three letters are an <abbr> with the expansion on it,
+   * which a screen reader and a crawler both read as "Arizona State
+   * University" while the page shows three letters at 72px.
+   *
+   * Gold, on the dark scrim only. The rule it must never break is the other
+   * direction: gold text on a light band is 1.6:1.
+   */
   const heroHead = (
     <div className="hero-head">
       <div className="hero-live">
@@ -369,7 +470,11 @@ function HomePageInner({
         {loading ? 'Verified homes near ASU · Tempe' : `${properties.length} verified ${properties.length === 1 ? 'home' : 'homes'} near ASU`}
       </div>
       <h1 className="hero-h1">
-        Housing near ASU,<br /><em>found in minutes.</em>
+        <span className="hero-for">Off-campus housing for</span>
+        <abbr className="hero-asu" title="Arizona State University">ASU</abbr>
+        <span className="hero-said">
+          Near the Tempe campus, <em>found in minutes.</em>
+        </span>
       </h1>
     </div>
   )
@@ -388,6 +493,25 @@ function HomePageInner({
         .personal-bar { background: var(--hh-surface-dark); padding: 8px 16px; display: flex; align-items: center;
           justify-content: center; gap: 7px; font-size: 12.5px; color: #F3DDE3; text-align: center; line-height: 1.4; }
         .personal-bar strong { color: var(--hh-accent); font-weight: 600; }
+
+        /* ── NEW YEAR BANNER ──────────────────────────────────────────────
+           The topmost thing on the page, and one line of it. Dark surface, so
+           the gold glyph and the arrow are legible; on a phone the subtitle
+           drops rather than wrapping the bar to three lines, because a banner
+           tall enough to push the photograph off the screen is not a banner. */
+        .nye-bar { display: flex; align-items: center; justify-content: center; gap: 10px;
+          padding: 9px 16px; background: var(--hh-surface-dark); color: #F6E6EA;
+          text-decoration: none; font-size: 13px; line-height: 1.35; text-align: center;
+          border-bottom: 1px solid rgba(255,255,255,0.08); transition: background 0.15s; }
+        .nye-bar:hover { background: var(--hh-hive-900) }
+        .nye-glyph { color: var(--hh-accent); font-size: 13px; flex-shrink: 0 }
+        .nye-text strong { color: #fff; font-weight: 700 }
+        .nye-sub { color: #E4C9D1 }
+        .nye-go { color: var(--hh-accent); font-weight: 700; flex-shrink: 0 }
+        @media (max-width: 599px) {
+          .nye-sub { display: none }
+          .nye-bar { font-size: 12.5px; padding: 8px 14px }
+        }
 
         /* ── HERO ─────────────────────────────────────────────────────────
            Sized so the top of the first listing card is visible on a 390×844
@@ -430,11 +554,29 @@ function HomePageInner({
            centred band off its optical centre. */
         .hero-h1 { font-family: var(--hh-font-display); font-size: 30px; font-weight: 350; line-height: 1.04;
           letter-spacing: -0.03em; color: #fff; margin: 0; text-wrap: balance;
-          text-shadow: 0 2px 18px rgba(28,8,16,0.4); }
+          text-shadow: 0 2px 18px rgba(28,8,16,0.4);
+          display: flex; flex-direction: column; align-items: center; gap: 2px; }
         /* Gold, not maroon: maroon italic on a dark scrim is near-invisible.
            The rule it must never break is the other direction — gold text
            never goes on a LIGHT band, where it is 1.6:1. */
         .hero-h1 em { color: var(--hh-accent); font-style: italic; }
+
+        /* ── THE AUDIENCE, NAMED ──────────────────────────────────────────
+           Three letters, as big as the band can carry. The line above is set
+           small and wide so it reads as a label rather than competing with
+           them, and the sentence below carries the actual promise.
+
+           The abbr carries no text-decoration: the default dotted underline
+           under 72px letters reads as a rendering fault, and the title
+           attribute is still there for anything that announces it. */
+        .hero-for { font-family: var(--hh-font-ui); font-size: 11.5px; font-weight: 600;
+          letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255,255,255,0.82);
+          text-shadow: none; }
+        .hero-asu { font-family: var(--hh-font-display); font-size: 72px; font-weight: 700;
+          line-height: 0.92; letter-spacing: -0.035em; color: var(--hh-accent);
+          text-decoration: none; border: none; cursor: default;
+          text-shadow: 0 3px 26px rgba(28,8,16,0.55); }
+        .hero-said { font-size: 21px; font-weight: 350; line-height: 1.12; margin-top: 4px; }
 
         /* ── HERO FOOT ── */
         .hero-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -527,6 +669,25 @@ function HomePageInner({
           font-weight: 600; letter-spacing: -0.01em; text-decoration: none; transition: border-color 0.15s, background 0.15s; }
         .all-cta:hover { border-color: var(--hh-primary); color: var(--hh-primary); background: var(--hh-hive-50) }
 
+        /* ── MARKET ───────────────────────────────────────────────────────
+           Maroon structure on cream, which is this page's palette for a thing
+           that is a statement rather than an action. No gold text: on cream it
+           is 1.6:1. The city list is a row of outlines, not filled chips —
+           they are facts, and a filled pill on this page means something is
+           tappable. */
+        .market { margin: 0 0 40px; padding: 20px; border-radius: 16px;
+          background: var(--hh-hive-50); border: 1px solid var(--hh-border-faint) }
+        .market-tag { font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em;
+          text-transform: uppercase; color: var(--hh-primary) }
+        .market-title { margin-top: 7px; font-family: var(--hh-font-display); font-size: 21px;
+          font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; color: var(--hh-text) }
+        .market-copy { margin-top: 8px; font-size: 13.5px; line-height: 1.6;
+          color: var(--hh-text-2); max-width: 62ch }
+        .market-cities { list-style: none; display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px }
+        .market-city { font-size: 12px; font-weight: 600; color: var(--hh-primary);
+          background: #fff; border: 1px solid var(--hh-accent-soft);
+          padding: 4px 11px; border-radius: 100px; white-space: nowrap }
+
         /* ── VOICES ───────────────────────────────────────────────────────
            A snap rail on a phone, a grid from 700px. Six quotes stacked
            vertically under the shelf is four screens of reading, which is how
@@ -584,6 +745,9 @@ function HomePageInner({
           .hero { min-height: min(62vh, 520px) }
           .hero-inner { padding: 48px 24px 20px; gap: 26px }
           .hero-h1 { font-size: clamp(38px, 4.6vw, 56px) }
+          .hero-for { font-size: 13px; letter-spacing: 0.2em }
+          .hero-asu { font-size: clamp(104px, 13vw, 150px) }
+          .hero-said { font-size: clamp(26px, 3vw, 36px); margin-top: 8px }
           .hero-live { font-size: 12px; margin-bottom: 16px }
           .hero-cta { height: 44px; padding: 0 24px; font-size: 15px }
           .hero-arrow { width: 36px; height: 36px; font-size: 21px }
@@ -594,6 +758,9 @@ function HomePageInner({
           .card-body { padding: 12px 14px 14px }
           .card-price { font-size: 19px }
           .all-cta { width: auto; margin: 26px auto 44px }
+          .market { padding: 26px 28px; margin-bottom: 48px }
+          .market-title { font-size: 26px }
+          .market-copy { font-size: 14.5px }
           .voices { padding: 6px 0 56px }
           .voices-title { font-size: 26px }
           /* Grid, not a rail: with room for three across there is nothing to
@@ -607,8 +774,12 @@ function HomePageInner({
         }
         @media (min-width: 1100px) {
           .hero-h1 { font-size: 56px }
+          .hero-asu { font-size: 150px }
         }
       `}</style>
+
+      {/* The turn of the year, above everything — and gone after January. */}
+      <NewYearBanner today={today} />
 
       {/* A named visitor, in one line. */}
       {guestName && (
@@ -668,6 +839,11 @@ function HomePageInner({
             </Link>
           </>
         )}
+
+        {/* Which market this is. Under the inventory, like the quotes: a
+            student came to see places, and the service area is the answer to
+            the question they ask *after* seeing them. */}
+        <MarketBand />
 
         {/* Proof, after the inventory — and on the empty state too, where it is
             the only reason to believe the request form is worth filling in. */}

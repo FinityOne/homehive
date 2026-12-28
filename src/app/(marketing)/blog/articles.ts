@@ -76,6 +76,30 @@ export const ARTICLES: ArticleMeta[] = [
     featured: true,
   },
   {
+    slug: 'homehive-2027-asu-students-guide',
+    type: 'standard',
+    category: 'Campus Life',
+    categoryColor: SEASONAL,
+    title: 'Happy New Year, ASU — Everything HomeHive Does for You in 2027',
+    subtitle: 'The whole product, both sides of it, and the four dates that decide the year',
+    date: 'December 2026',
+    dateIso: '2026-12-28',
+    readTime: '9 min read',
+    author: JORDAN,
+    excerpt: 'Two leasing waves land in 2027 — the three-week Spring scramble in January and the Fall pre-lease that opens in February. Here is every HomeHive feature for securing a place near ASU or filling one, what each costs (for students: nothing), and the calendar to work backwards from.',
+    keywords: [
+      'ASU housing 2027',
+      'off campus housing near ASU 2027',
+      'how to find housing near ASU',
+      'list your place near ASU free',
+      'ASU student housing Tempe Mesa Scottsdale',
+    ],
+    // Not `featured`: the Journal allows exactly one featured article and the
+    // flagship holds it. This one is surfaced by the home page's New Year
+    // banner instead, which is a better placement than a card on /blog.
+    audience: 'all',
+  },
+  {
     slug: 'number-one-housing-app-asu-campus',
     type: 'standard',
     category: 'Campus Life',
