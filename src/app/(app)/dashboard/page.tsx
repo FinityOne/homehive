@@ -472,10 +472,10 @@ export default function TenantDashboard() {
         {userRole !== 'landlord' && (
           <Link href="/dashboard/list" className="db-list">
             <span className="db-list-bd">
-              <span className="db-list-t">Have a place to list?</span>
-              <span className="db-list-s">Free to build · no broker fees · pre-screened ASU renters</span>
+              <span className="db-list-t">Got a room, a sublet, or a lease to pass on?</span>
+              <span className="db-list-s">Switch it on in one tap · no approval · free to build</span>
             </span>
-            <span className="tp-btn tp-btn-accent sm">Get started</span>
+            <span className="tp-btn tp-btn-accent sm">List it</span>
           </Link>
         )}
       </div>

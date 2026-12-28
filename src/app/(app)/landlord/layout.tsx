@@ -20,10 +20,12 @@ import PageSkeleton from '@/components/loading/PageSkeleton'
  *   • A locked page *renders*, as a screen that names the feature and asks for
  *     the plan. Redirecting everything to pricing threw away the only piece of
  *     information we had about intent — which feature they wanted.
- *   • Overview is the one exception. It is the portal's front door and the
- *     first URL after login, so an unpaid landlord is sent to Listings
- *     instead: landing on a paywall before seeing the product is how a signup
- *     becomes a bounce, and Listings is where their work actually is.
+ *   • Overview is the exception, and it splits in two. It is the portal's
+ *     front door and the first URL after login, so landing on a paywall there
+ *     is how a signup becomes a bounce. An unpaid landlord who has already
+ *     built something is sent to Listings, where that work is. One who has
+ *     built nothing is shown the overview, because its empty state is the
+ *     start guide — see `StartHere`.
  *
  * It renders nothing while it checks: showing a dashboard and then yanking it
  * away a tick later reads as a bug, and worse, as a bait-and-switch. Admins
@@ -69,8 +71,20 @@ export default function LandlordLayout({ children }: { children: React.ReactNode
     return () => { cancelled = true }
   }, [router])
 
-  // The front door: an unpaid landlord starts where they can work.
-  const bounceHome = auth === 'landlord' && plan?.hasAccess === false && pathname === '/landlord/dashboard'
+  // The front door, for a landlord with no plan. Two different people arrive
+  // at this URL and they need opposite answers:
+  //
+  //   • Somebody with listings already built is sent to Listings, where their
+  //     work is. A paywall in front of the overview is a bad first screen but
+  //     it is at least about something they have.
+  //   • Somebody with *nothing* is shown the start guide instead. Bouncing
+  //     them to an empty Listings page answers a question they have not asked,
+  //     and locking the overview would be charging for a report on no
+  //     properties. They just switched the account on; this is the screen
+  //     that tells them what to do with it.
+  const starting = auth === 'landlord' && plan?.hasAccess === false && plan.propertyCount === 0
+  const onOverview = pathname === '/landlord/dashboard'
+  const bounceHome = onOverview && plan?.hasAccess === false && auth === 'landlord' && !starting
   useEffect(() => {
     if (bounceHome) router.replace(FREE_LANDLORD_HOME)
   }, [bounceHome, router])
@@ -101,8 +115,10 @@ export default function LandlordLayout({ children }: { children: React.ReactNode
   }
 
   // `plan === null` means the lookup failed — never lock someone out on a blip.
+  // A landlord who is just starting gets the overview itself rather than a
+  // paywall over it: the page's own empty state is the start guide.
   const locked =
-    auth === 'landlord' && !isFree && plan != null && !plan.hasAccess
+    auth === 'landlord' && !isFree && plan != null && !plan.hasAccess && !(starting && onOverview)
       ? lockedFeature(pathname)
       : null
 

@@ -162,7 +162,9 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
         { href: '/admin/users/tenants',   label: 'Tenants',          icon: 'user',   primary: true },
         { href: '/admin/users/landlords', label: 'Landlords',        icon: 'home',   primary: true },
         { href: '/admin/users/admins',    label: 'Admin Team',       icon: 'shield' },
-        { href: '/admin/upgrade-requests', label: 'Upgrade Requests', icon: 'arrowUpCircle', short: 'Upgrades' },
+        // There was a fourth item here, "Upgrade Requests". Landlord access is
+        // self-serve and approves itself, so there was nothing behind it to
+        // decide; who holds the role is already answered by Landlords above.
       ],
     },
     {
@@ -365,7 +367,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   /** Collapsed nav groups, keyed as `${portal}:${groupLabel}`. Persisted too. */
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [profileOpen, setProfileOpen] = useState(false)
-  const [pendingUpgradeCount, setPendingUpgradeCount] = useState(0)
   const [overduePaymentsCount, setOverduePaymentsCount] = useState(0)
   const [newUserCounts, setNewUserCounts] = useState<Record<string, number>>({ tenant: 0, landlord: 0, admin: 0 })
   const profileRef = useRef<HTMLDivElement>(null)
@@ -409,14 +410,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       setUser({ email, fullName, role, avatarUrl })
       ph?.identify(userId, { email, name: fullName, role })
 
-      // Fetch pending upgrade request count for admin badge
+      // There used to be a second request here, counting pending landlord
+      // upgrade requests for a badge. Nothing can be pending any more.
       if (role === 'admin') {
-        fetch('/api/upgrade-requests')
-          .then(r => r.json())
-          .then((data: Array<{ status: string }>) => {
-            setPendingUpgradeCount(data.filter(r => r.status === 'pending').length)
-          })
-          .catch(() => {})
         fetch('/api/admin/users/new-counts')
           .then(r => r.json())
           .then((data: Record<string, number>) => setNewUserCounts(data))
@@ -504,8 +500,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const badgeFor = (href: string): {
     count: number; color: string; prefix?: string; suffix?: string
   } | null => {
-    if (href === '/admin/upgrade-requests' && pendingUpgradeCount > 0)
-      return { count: pendingUpgradeCount, color: '#f59e0b' }
     // One badge colour per audience, all from the portal's own palette — these
     // were a violet and a navy left over from the dark admin shell, which on a
     // white rail read as three unrelated products' badges in one list.

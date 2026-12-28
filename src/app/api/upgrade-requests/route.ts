@@ -1,6 +1,9 @@
 import { getSiteUrl } from '@/lib/siteUrl'
 import { createClient } from '@supabase/supabase-js'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
+import { loadPlanState } from '@/lib/landlordPlanServer'
+import { sendUpgradeApprovedEmail } from '@/lib/landlordAccessEmails'
+import { getPlatformStats } from '@/lib/platformStats'
 import { Resend } from 'resend'
 
 const supabaseAdmin = createClient(
@@ -9,63 +12,97 @@ const supabaseAdmin = createClient(
 )
 const resend = new Resend(process.env.RESEND_API_KEY!)
 
-// ── POST — Tenant submits a landlord upgrade request ──────────────────────────
-export async function POST(req: Request) {
-  const { message } = await req.json()
-
+// ── POST — Switch on a landlord account, immediately ─────────────────────────
+//
+// This used to open a review queue: a student with a room to fill asked, an
+// admin read it by hand, and somewhere between a few hours and a few days
+// later an email said yes. Almost every one of them was a yes, which means the
+// queue was not a filter — it was a delay sitting exactly where intent is
+// highest, between "I have a place" and typing it in.
+//
+// So there is no queue, and there is no longer a record of the asking either.
+// It wrote an `upgrade_requests` row for a while after the queue went; that
+// table has been dropped, because `profiles.role` already answers the only
+// question anybody asked of it — who is a landlord — and a second table
+// saying the same thing is a second thing to keep right.
+//
+// What is left is one role write and two emails.
+//
+// Three things this must get right:
+//   • **Idempotent.** A double-tap, a retried fetch or an already-landlord
+//     caller all answer yes without a second role write and without a second
+//     welcome email. This is the kind of button people press twice. The role
+//     itself is now what makes that true, which is why it is read first.
+//   • **It never demotes.** An admin calling this stays an admin — `role` only
+//     moves when it is not already `landlord` or `admin`, since admins manage
+//     landlord accounts and are not themselves customers of the plan.
+//   • **The role is the thing that matters.** The emails are best-effort and
+//     wrapped; a mail outage must not cost somebody their landlord account.
+export async function POST() {
   const supabase = await createSupabaseServerClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
 
-  // Check for existing pending or approved request
-  const { data: existing } = await supabaseAdmin
-    .from('upgrade_requests')
-    .select('id, status')
-    .eq('user_id', user.id)
-    .not('status', 'eq', 'rejected')
-    .maybeSingle()
-
-  if (existing) {
-    return Response.json({ error: 'Request already exists', status: existing.status }, { status: 409 })
-  }
-
-  // Get name from profiles
   const { data: profile } = await supabaseAdmin
     .from('profiles')
-    .select('full_name')
+    .select('role, full_name')
     .eq('id', user.id)
     .single()
 
+  // Already one. Say yes and stop — no repeat email, nothing written twice.
+  if (profile?.role === 'landlord' || profile?.role === 'admin') {
+    return Response.json({ ok: true, status: 'approved', fresh: false })
+  }
+
+  // The role. This is the whole feature, and the only part of this handler
+  // allowed to fail the request.
+  const { error: roleErr } = await supabaseAdmin
+    .from('profiles')
+    .update({ role: 'landlord' })
+    .eq('id', user.id)
+
+  if (roleErr) {
+    return Response.json(
+      { error: 'Could not switch on landlord access', detail: roleErr.message },
+      { status: 500 },
+    )
+  }
+
   const fullName = profile?.full_name || user.user_metadata?.full_name || user.email || ''
+  const firstName = (fullName || '').trim().split(' ')[0] || 'there'
 
-  const { data: request, error } = await supabaseAdmin
-    .from('upgrade_requests')
-    .insert({
-      user_id: user.id,
-      email: user.email,
-      full_name: fullName,
-      message: message?.trim() || null,
-      status: 'pending',
+  // Best-effort from here down.
+  try {
+    const [planState, stats] = await Promise.all([
+      loadPlanState(supabaseAdmin, user.id),
+      getPlatformStats(supabaseAdmin),
+    ])
+    await sendUpgradeApprovedEmail({
+      to: user.email!,
+      firstName,
+      hasPlan: planState.hasAccess,
+      stats,
     })
-    .select('id')
-    .single()
+  } catch (_) {}
 
-  if (error) return Response.json({ error: 'Failed to create request', detail: error.message }, { status: 500 })
-
-  // Notify admin
+  // Admins are told after the fact rather than asked beforehand. Still worth
+  // sending: a new landlord is the signal worth watching, and somebody who
+  // switches this on and never lists is somebody worth emailing. With the
+  // request table gone this email is the only trace of the moment, which is
+  // the right amount of trace for something `profiles.role` already records.
   const adminEmail = process.env.ADMIN_EMAIL
   const siteUrl = getSiteUrl()
 
   if (adminEmail) {
     try {
-      const now = new Date().toLocaleString('en-US', {
+      const when = new Date().toLocaleString('en-US', {
         timeZone: 'America/Phoenix', month: 'short', day: 'numeric',
         year: 'numeric', hour: 'numeric', minute: '2-digit',
       })
       await resend.emails.send({
         from: 'HomeHive <hello@homehive.live>',
         to: adminEmail,
-        subject: `Landlord access request from ${fullName}`,
+        subject: `New landlord account: ${fullName}`,
         html: `<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8" /></head>
@@ -75,16 +112,15 @@ export async function POST(req: Request) {
     <span style="font-size:18px;font-weight:700;color:#fff;">Home<em style="color:#FFC627;font-style:italic;">Hive</em></span>
   </div>
   <div style="background:#fff;border:1px solid #e8e4db;border-top:none;border-radius:0 0 12px 12px;padding:28px 24px;">
-    <div style="display:inline-block;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:4px 12px;font-size:11px;font-weight:700;color:#1d4ed8;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:16px;">Landlord Upgrade Request</div>
-    <p style="margin:0 0 20px;font-size:15px;font-weight:600;color:#1a1a1a;">A tenant is requesting landlord access.</p>
+    <div style="display:inline-block;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:4px 12px;font-size:11px;font-weight:700;color:#166534;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:16px;">Landlord account switched on</div>
+    <p style="margin:0 0 20px;font-size:15px;font-weight:600;color:#1a1a1a;">Someone just turned on landlord access. Nothing to action — it is already live.</p>
     <table style="width:100%;border-collapse:collapse;font-size:14px;">
       <tr><td style="padding:8px 0;color:#6b6b6b;border-bottom:1px solid #f5f4f0;width:100px;">Name</td><td style="padding:8px 0;color:#1a1a1a;font-weight:500;border-bottom:1px solid #f5f4f0;">${fullName}</td></tr>
       <tr><td style="padding:8px 0;color:#6b6b6b;border-bottom:1px solid #f5f4f0;">Email</td><td style="padding:8px 0;color:#1a1a1a;font-weight:500;border-bottom:1px solid #f5f4f0;">${user.email}</td></tr>
-      <tr><td style="padding:8px 0;color:#6b6b6b;">Submitted</td><td style="padding:8px 0;color:#1a1a1a;">${now} MST</td></tr>
+      <tr><td style="padding:8px 0;color:#6b6b6b;">When</td><td style="padding:8px 0;color:#1a1a1a;">${when} MST</td></tr>
     </table>
-    ${message?.trim() ? `<div style="margin-top:16px;background:#faf9f6;border:1px solid #e8e4db;border-radius:8px;padding:12px 16px;font-size:14px;color:#3a3a3a;line-height:1.6;"><div style="font-size:11px;font-weight:700;color:#9b9b9b;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Message</div>${message.trim()}</div>` : ''}
     <div style="margin-top:24px;">
-      <a href="${siteUrl}/admin/upgrade-requests" style="display:inline-block;background:#18181b;color:#fff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 20px;border-radius:8px;">Review in admin →</a>
+      <a href="${siteUrl}/admin/users/landlords" style="display:inline-block;background:#18181b;color:#fff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 20px;border-radius:8px;">See all landlords →</a>
     </div>
   </div>
 </div>
@@ -94,27 +130,5 @@ export async function POST(req: Request) {
     } catch (_) {}
   }
 
-  return Response.json({ ok: true, id: request.id })
-}
-
-// ── GET — Admin lists all upgrade requests ────────────────────────────────────
-//
-// Every row carries a requester's name and email, read over a service-role
-// client that ignores RLS, so this needs the same gate as the review route.
-export async function GET() {
-  const gate = await createSupabaseServerClient()
-  const { data: { user } } = await gate.auth.getUser()
-  if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const { data: me } = await supabaseAdmin
-    .from('profiles').select('role').eq('id', user.id).single()
-  if (me?.role !== 'admin') return Response.json({ error: 'Forbidden' }, { status: 403 })
-
-  const { data, error } = await supabaseAdmin
-    .from('upgrade_requests')
-    .select('*')
-    .order('created_at', { ascending: false })
-
-  if (error) return Response.json({ error: 'Failed to fetch' }, { status: 500 })
-  return Response.json(data ?? [])
+  return Response.json({ ok: true, status: 'approved', fresh: true })
 }
