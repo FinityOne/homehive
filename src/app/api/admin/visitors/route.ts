@@ -19,11 +19,17 @@ import { createSupabaseServerClient } from '@/lib/supabase-server'
 import {
   getVisitsSince,
   getVisitIndex,
+  getConsentRows,
   groupVisitors,
   type SiteVisit,
   type Visitor,
   type VisitIndex,
 } from '@/lib/visits'
+import {
+  buildVisitorGeography,
+  summariseConsent,
+  type ConsentRow,
+} from '@/lib/visitorGeography'
 import { phoenixDay } from '@/lib/listingPulse'
 import {
   buildVisitorAnalytics,
@@ -54,6 +60,8 @@ const TTL_MS = 60_000
 type Cached<T> = { at: number; value: T }
 const windowCache = new Map<VisitorWindow, Cached<{ visits: SiteVisit[]; truncated: boolean }>>()
 let indexCache: Cached<VisitIndex> | null = null
+/** One row per browser that has seen the location card. Window-independent. */
+let consentCache: Cached<{ rows: ConsentRow[]; truncated: boolean }> | null = null
 
 function fresh<T>(c: Cached<T> | null | undefined): T | null {
   return c && Date.now() - c.at < TTL_MS ? c.value : null
@@ -75,9 +83,22 @@ async function loadIndex() {
   return value
 }
 
+async function loadConsent() {
+  const hit = fresh(consentCache)
+  if (hit) return hit
+  const value = await getConsentRows()
+  consentCache = { at: Date.now(), value }
+  return value
+}
+
 function matchesQuery(v: Visitor, q: string): boolean {
-  return [v.email, v.full_name, v.ip, v.ip_location, v.utm_source, v.utm_campaign, ...v.paths]
-    .some(field => field?.toLowerCase().includes(q))
+  return [
+    v.email, v.full_name, v.ip, v.ip_location, v.utm_source, v.utm_campaign,
+    // Searchable by the resolved place and by timezone, so "Chicago",
+    // "America/Denver" and "California" all find the visitors behind them.
+    v.location, v.timezone, v.browser_locale, v.geo_consent,
+    ...v.paths,
+  ].some(field => field?.toLowerCase().includes(q))
 }
 
 export async function GET(req: Request) {
@@ -105,7 +126,11 @@ export async function GET(req: Request) {
   const requestedPage = Math.max(1, Math.floor(Number(params.get('page')) || 1))
 
   const now = new Date()
-  const [{ visits, truncated }, index] = await Promise.all([loadWindow(days, now), loadIndex()])
+  const [{ visits, truncated }, index, consent] = await Promise.all([
+    loadWindow(days, now),
+    loadIndex(),
+    loadConsent(),
+  ])
 
   const analytics = buildVisitorAnalytics({
     rows: visits,
@@ -119,6 +144,16 @@ export async function GET(req: Request) {
   // window (the deltas need it), so the list is cut back to the window itself.
   const windowDates = new Set(analytics.series.map(d => d.date))
   const windowVisits = visits.filter(v => windowDates.has(phoenixDay(new Date(v.created_at))))
+
+  // Geography is built from the same window as the figures above it. It is
+  // handed `visits` (which overshoots into the previous window for the deltas)
+  // plus the day set, and filters internally — see the note on that function.
+  const geography = buildVisitorGeography({
+    rows: visits,
+    consent: consent.rows,
+    days,
+    windowDays: windowDates,
+  })
 
   const all = groupVisitors(windowVisits)
   const filtered = all.filter(v => {
@@ -153,6 +188,12 @@ export async function GET(req: Request) {
   return Response.json({
     window: days,
     analytics,
+    geography,
+    // The consent picture since the card went up, which is what tells you
+    // whether the ask is working — a 30-day grant rate on a week-old feature
+    // is a rate over whoever happened to visit last week.
+    consentLifetime: summariseConsent(consent.rows),
+    consentTruncated: consent.truncated,
     lifetime: {
       hits: index.totalHits,
       visitors: index.firstSeen.size,
