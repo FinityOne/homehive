@@ -30,8 +30,6 @@ export type UpgradeApprovedEmailOpts = {
   to: string
   /** Their first name, or "there". */
   firstName: string
-  /** Optional note the reviewing admin left. */
-  note?: string | null
   /** True when they already have a paid plan — then there is nothing to sell. */
   hasPlan?: boolean
   stats?: PlatformStats
@@ -47,11 +45,6 @@ export function renderUpgradeApprovedEmail(opts: UpgradeApprovedEmailOpts): { su
   if (stats?.topListingLeads) cells.push(['Most inquiries one listing has received', formatCount(stats.topListingLeads)])
   if (stats?.distinctRenters) cells.push(['ASU & Tempe renters who have inquired', formatFloor(stats.distinctRenters)])
   if (stats?.siteVisits)      cells.push(['Listing views on HomeHive', formatFloor(stats.siteVisits)])
-
-  const note = opts.note?.trim()
-  const noteBlock = note
-    ? `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px 16px;margin-bottom:18px;font-size:13px;color:#166534;line-height:1.55;"><strong>Note from our team:</strong> ${esc(note)}</div>`
-    : ''
 
   // Already paying — send them straight to the listing form, sell nothing.
   if (opts.hasPlan) {
@@ -69,7 +62,6 @@ export function renderUpgradeApprovedEmail(opts: UpgradeApprovedEmailOpts): { su
       Nobody has to approve you and there is no queue.
     </p>
     ${emailStatRow(cells)}
-    ${noteBlock}
     <div style="margin-bottom:10px;">${emailButton({ label: 'List my place', url: `${site}/landlord/listings/new` })}</div>
     <div>${emailButton({ label: 'Open my listings', url: `${site}/landlord/listings`, secondary: true })}</div>`,
       }),
@@ -107,7 +99,6 @@ export function renderUpgradeApprovedEmail(opts: UpgradeApprovedEmailOpts): { su
         'Maintenance, move-out inspections and deposit reconciliation',
       ])}
     </div>
-    ${noteBlock}
     <div style="margin-bottom:10px;">${emailButton({ label: 'Add my place — free', url: `${site}/landlord/listings/new` })}</div>
     <div>${emailButton({ label: 'See the plans', url: `${site}/landlord/subscribe`, secondary: true })}</div>
     <p style="margin:18px 0 0;font-size:12.5px;color:#9b9b9b;line-height:1.6;">
@@ -117,7 +108,7 @@ export function renderUpgradeApprovedEmail(opts: UpgradeApprovedEmailOpts): { su
   }
 }
 
-/** Send it. Never throws — approval must not depend on the mail going out. */
+/** Send it. Never throws — the account is already live, mail or no mail. */
 export async function sendUpgradeApprovedEmail(opts: UpgradeApprovedEmailOpts): Promise<void> {
   if (!opts.to) return
   if (!process.env.RESEND_API_KEY) {

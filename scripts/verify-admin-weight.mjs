@@ -202,7 +202,9 @@ check('the shared payment helpers carry no chart code', () => {
 const ADMIN_ROUTES = [
   'admin', 'admin/payments', 'admin/visitors', 'admin/users', 'admin/properties',
   'admin/leads', 'admin/content', 'admin/promo', 'admin/marketing',
-  'admin/housing-requests', 'admin/upgrade-requests', 'admin/listings',
+  // 'admin/upgrade-requests' was here until the landlord approval queue was
+  // deleted — there is no such route to weigh any more.
+  'admin/housing-requests', 'admin/listings',
 ]
 
 /** Every chunk a prerendered route's HTML loads up front, with its size. */

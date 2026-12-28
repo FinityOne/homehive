@@ -54,13 +54,12 @@ export async function POST(req: Request) {
   const fullName = profile?.full_name || user.user_metadata?.full_name || user.email || ''
   const alreadyLandlord = profile?.role === 'landlord' || profile?.role === 'admin'
 
-  // An existing approved row means they have been here before. Answer yes and
-  // stop: no duplicate row, no duplicate welcome email.
+  // An existing row means they have been here before. Answer yes and stop: no
+  // duplicate row, no duplicate welcome email.
   const { data: existing } = await supabaseAdmin
     .from('upgrade_requests')
-    .select('id, status')
+    .select('id')
     .eq('user_id', user.id)
-    .eq('status', 'approved')
     .limit(1)
     .maybeSingle()
 
@@ -68,11 +67,10 @@ export async function POST(req: Request) {
     return Response.json({ ok: true, id: existing.id, status: 'approved', fresh: false })
   }
 
-  const now = new Date().toISOString()
-
-  // Log it as settled. Any older pending or rejected row from the days of the
-  // review queue is left alone — this new approved row is the current truth,
-  // and every reader takes the newest row first.
+  // Log who switched it on. The row carries no verdict — there is nothing to
+  // decide, so `status`, `admin_note` and `reviewed_at` were dropped from the
+  // table with the review queue. What is left is the thing still worth having:
+  // who, when, and what they said.
   const { data: request, error } = await supabaseAdmin
     .from('upgrade_requests')
     .insert({
@@ -80,9 +78,6 @@ export async function POST(req: Request) {
       email: user.email,
       full_name: fullName,
       message: message || null,
-      status: 'approved',
-      admin_note: null,
-      reviewed_at: now,
     })
     .select('id')
     .single()
@@ -160,7 +155,7 @@ export async function POST(req: Request) {
     </table>
     ${message ? `<div style="margin-top:16px;background:#faf9f6;border:1px solid #e8e4db;border-radius:8px;padding:12px 16px;font-size:14px;color:#3a3a3a;line-height:1.6;"><div style="font-size:11px;font-weight:700;color:#9b9b9b;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">They said</div>${message}</div>` : ''}
     <div style="margin-top:24px;">
-      <a href="${siteUrl}/admin/upgrade-requests" style="display:inline-block;background:#18181b;color:#fff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 20px;border-radius:8px;">See the log →</a>
+      <a href="${siteUrl}/admin/users/landlords" style="display:inline-block;background:#18181b;color:#fff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 20px;border-radius:8px;">See all landlords →</a>
     </div>
   </div>
 </div>
@@ -173,25 +168,8 @@ export async function POST(req: Request) {
   return Response.json({ ok: true, id: request.id, status: 'approved', fresh: true })
 }
 
-// ── GET — Admin reads the log ─────────────────────────────────────────────────
-//
-// Every row carries a requester's name and email, read over a service-role
-// client that ignores RLS, so this stays admin-only even though there is
-// nothing left to decide.
-export async function GET() {
-  const gate = await createSupabaseServerClient()
-  const { data: { user } } = await gate.auth.getUser()
-  if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const { data: me } = await supabaseAdmin
-    .from('profiles').select('role').eq('id', user.id).single()
-  if (me?.role !== 'admin') return Response.json({ error: 'Forbidden' }, { status: 403 })
-
-  const { data, error } = await supabaseAdmin
-    .from('upgrade_requests')
-    .select('*')
-    .order('created_at', { ascending: false })
-
-  if (error) return Response.json({ error: 'Failed to fetch' }, { status: 500 })
-  return Response.json(data ?? [])
-}
+// There was a GET here that listed every row for the admin review screen, and
+// a sibling `[id]/review` route that approved or rejected one. Both are gone
+// with the queue: the screen they served no longer exists, and an endpoint
+// that hands an admin the role of every applicant is not worth keeping alive
+// for nobody. `/admin/users/landlords` answers who holds the role.
