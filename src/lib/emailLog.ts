@@ -63,6 +63,18 @@ export type EmailType =
   //      the listing is not live yet, and the only copy of the claim token.
   | 'listing_published'
   | 'listing_draft_saved'
+  // Featured Boost. `listing_spotlight` is the student-facing blast, logged
+  // once per send rather than once per recipient — the row records the
+  // broadcast, and `featured_boosts.email_recipients` holds how many it
+  // actually reached. Non-transactional, so it is suppressed by the
+  // `listing_spotlight` opt-out category.
+  | 'listing_spotlight'
+  // The receipt for a boost. Transactional: it is the only statement of what
+  // somebody just paid for, and nobody may opt out of being told that.
+  | 'featured_boost_receipt'
+  // The offer that sells a boost to a landlord who listed recently.
+  // Non-transactional, suppressed by `featured_boost_offer`.
+  | 'featured_boost_offer'
   // An admin featured this listing — it is now on the home page. About the
   // reader's own property and caused by somebody acting on it, so it is sent
   // on the toggle; the one-off backfill announcement still checks

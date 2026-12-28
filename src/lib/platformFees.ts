@@ -44,14 +44,23 @@ export const STRIPE_RATES = {
 export type SettleMethod = 'card' | 'ach' | 'manual_zelle' | 'manual_other'
 
 /** Where a dollar of gross revenue came from. */
-export type RevenueSource = 'rent_card' | 'rent_ach' | 'subscription' | 'lifetime' | 'per_lead'
+export type RevenueSource =
+  | 'rent_card' | 'rent_ach' | 'subscription' | 'lifetime' | 'per_lead'
+  // Featured Boost: a one-off $4.99 charge for 30 days on the home page. Its
+  // own source rather than folded into `per_lead` or `subscription`, because
+  // it is the only revenue on the platform that is neither recurring nor tied
+  // to a lead — and because at a $4.99 ticket the card fee is ~9% of it, which
+  // makes it the one line where gross and net genuinely diverge. Reporting it
+  // inside another source would hide exactly the number worth watching.
+  | 'featured_boost'
 
 export const SOURCE_META: Record<RevenueSource, { label: string; short: string; color: string; group: 'rent' | 'saas' }> = {
-  rent_card:    { label: 'Rent surcharge — card', short: 'Rent (card)', color: '#a78bfa', group: 'rent' },
-  rent_ach:     { label: 'Rent surcharge — ACH',  short: 'Rent (ACH)',  color: '#38bdf8', group: 'rent' },
-  subscription: { label: 'Landlord subscriptions', short: 'Subs',       color: '#10b981', group: 'saas' },
-  lifetime:     { label: 'Lifetime deals',         short: 'Lifetime',   color: '#f59e0b', group: 'saas' },
-  per_lead:     { label: 'Lead unlocks',           short: 'Unlocks',    color: '#3b82f6', group: 'saas' },
+  rent_card:      { label: 'Rent surcharge — card', short: 'Rent (card)', color: '#a78bfa', group: 'rent' },
+  rent_ach:       { label: 'Rent surcharge — ACH',  short: 'Rent (ACH)',  color: '#38bdf8', group: 'rent' },
+  subscription:   { label: 'Landlord subscriptions', short: 'Subs',       color: '#10b981', group: 'saas' },
+  lifetime:       { label: 'Lifetime deals',         short: 'Lifetime',   color: '#f59e0b', group: 'saas' },
+  per_lead:       { label: 'Lead unlocks',           short: 'Unlocks',    color: '#3b82f6', group: 'saas' },
+  featured_boost: { label: 'Featured Boost',         short: 'Boosts',     color: '#8C1D40', group: 'saas' },
 }
 
 /**

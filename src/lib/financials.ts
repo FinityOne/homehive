@@ -86,9 +86,29 @@ export type UnlockRow = {
 }
 export type ProfileRow = { id: string; full_name: string | null; email: string | null }
 
+/**
+ * A paid Featured Boost, as the books see it.
+ *
+ * Only `status = 'paid'` rows are ever passed in — a `pending` row is an
+ * abandoned checkout and a `refunded` one is money that went back out, and
+ * counting either as revenue is how a report stops being trustworthy. The
+ * filter lives in the route's query rather than here, so the arithmetic never
+ * has to decide whether money arrived.
+ */
+export type BoostRow = {
+  id: string
+  landlord_id: string
+  property_id: string | null
+  amount_cents: number
+  paid_at: string | null
+  stripe_payment_intent_id: string | null
+  /** For the ledger line: which listing was featured. */
+  property?: PropertyRef | PropertyRef[] | null
+}
+
 export type Txn = {
   id: string
-  kind: 'rent' | 'subscription' | 'lifetime' | 'per_lead'
+  kind: 'rent' | 'subscription' | 'lifetime' | 'per_lead' | 'featured_boost'
   source: RevenueSource
   date: string
   month: string
@@ -132,6 +152,8 @@ export type FinancialsInput = {
   payers: PayerRow[]
   subs: SubRow[]
   unlocks: UnlockRow[]
+  /** Paid Featured Boosts. Optional so an existing caller/test need not pass it. */
+  boosts?: BoostRow[]
   profiles: ProfileRow[]
   /** Injectable so a test can ask what the books looked like on a given day. */
   now?: Date
@@ -140,6 +162,7 @@ export type FinancialsInput = {
 /** The whole Financials tab, computed. Pure: same rows in, same report out. */
 export function buildFinancials(input: FinancialsInput) {
   const { scheduled, specials, plans, subs, unlocks } = input
+  const boosts = input.boosts ?? []
   const now = input.now ?? new Date()
 
   const planById = new Map(plans.map(p => [p.id, p]))
@@ -291,6 +314,37 @@ export function buildFinancials(input: FinancialsInput) {
     }
   }
 
+  // ── Featured Boost: one-off, $4.99, booked on the day the card cleared ────
+  //
+  // Not amortised across the 30 days it buys. A boost is a single charge for a
+  // single piece of work, and spreading $4.99 over a month would put sixteen
+  // cents a day into the chart for no gain — unlike a subscription, which
+  // genuinely bills every month it was live and so has to be expanded.
+  //
+  // `amount_cents` is read from the row rather than the constant, so a later
+  // price change does not silently restate what past buyers were charged.
+  for (const bst of boosts) {
+    if (!bst.paid_at) continue
+    const date = String(bst.paid_at).slice(0, 10)
+    const property = Array.isArray(bst.property) ? bst.property[0] ?? null : bst.property ?? null
+    // No pass-through: the whole ticket is ours, and the card fee comes out of
+    // it. That is the honest shape of this product and the reason the pitch
+    // quotes the fee.
+    const e = economics({ passThroughCents: 0, feeCents: bst.amount_cents, method: 'card' })
+    txns.push({
+      id: `boost:${bst.id}`, kind: 'featured_boost', source: 'featured_boost',
+      date, month: monthKey(date), status: 'paid', method: 'card', onPlatform: true, ...e,
+      items: [property?.name ? `Featured Boost — ${property.name}` : 'Featured Boost'],
+      payer: landlordName(bst.landlord_id),
+      payerEmail: profileById.get(bst.landlord_id)?.email ?? null,
+      planId: null,
+      propertyId: bst.property_id ?? null,
+      propertyName: property?.name ?? null,
+      landlordId: bst.landlord_id, landlordName: landlordName(bst.landlord_id),
+      intentId: bst.stripe_payment_intent_id ?? null,
+    })
+  }
+
   for (const u of unlocks) {
     if (u.unlock_type !== 'per_lead' || !u.created_at) continue
     const date = String(u.created_at).slice(0, 10)
@@ -344,7 +398,7 @@ export function buildFinancials(input: FinancialsInput) {
     return { method: m, ...sum(list), count: list.length }
   })
 
-  const SOURCES: RevenueSource[] = ['rent_card', 'rent_ach', 'subscription', 'lifetime', 'per_lead']
+  const SOURCES: RevenueSource[] = ['rent_card', 'rent_ach', 'subscription', 'lifetime', 'per_lead', 'featured_boost']
   const bySource = SOURCES.map(s => {
     const list = txns.filter(t => t.source === s && t.onPlatform)
     return { source: s, ...sum(list), count: list.length }

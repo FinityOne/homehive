@@ -27,7 +27,7 @@ type Econ = {
 
 type Txn = Econ & {
   id: string
-  kind: 'rent' | 'subscription' | 'lifetime' | 'per_lead'
+  kind: 'rent' | 'subscription' | 'lifetime' | 'per_lead' | 'featured_boost'
   source: string
   date: string
   month: string
@@ -123,6 +123,11 @@ const SOURCE_META: Record<string, { label: string; color: string }> = {
   subscription: { label: 'Subscriptions',          color: '#0f7a43' },
   lifetime:     { label: 'Lifetime deals',         color: '#b25000' },
   per_lead:     { label: 'Lead unlocks',           color: '#0d7f82' },
+  // One-off $4.99 home-page features. Its own line because it is the only
+  // revenue here that is neither recurring nor tied to a lead, and because at
+  // that ticket size the card fee is ~9% of it — folding it into another
+  // source would hide the one number worth watching.
+  featured_boost: { label: 'Featured Boost',       color: '#8C1D40' },
 }
 
 const NET = '#0f7a43'
@@ -340,7 +345,7 @@ export default function FinancialsTab() {
   const [period, setPeriod] = useState<PeriodId>('mtd')
   const [q, setQ] = useState('')
   const [methodFilter, setMethodFilter] = useState<'all' | Txn['method']>('all')
-  const [kindFilter, setKindFilter] = useState<'all' | 'rent' | 'saas'>('all')
+  const [kindFilter, setKindFilter] = useState<'all' | 'rent' | 'saas' | 'featured_boost'>('all')
   const [limit, setLimit] = useState(25)
 
   // Shared with the other tab that reads this route, so switching between
@@ -368,6 +373,10 @@ export default function FinancialsTab() {
       if (methodFilter !== 'all' && t.method !== methodFilter) return false
       if (kindFilter === 'rent' && t.kind !== 'rent') return false
       if (kindFilter === 'saas' && t.kind === 'rent') return false
+      // A dedicated filter rather than only the 'saas' bucket: boosts are the
+      // thing an admin comes to this table to reconcile against the approval
+      // queue in /admin/featured, one purchase at a time.
+      if (kindFilter === 'featured_boost' && t.kind !== 'featured_boost') return false
       if (!needle) return true
       return [t.payer, t.payerEmail, t.propertyName, t.landlordName, t.intentId, ...t.items]
         .some(v => v && v.toLowerCase().includes(needle))
@@ -658,6 +667,7 @@ export default function FinancialsTab() {
               <option value="all">All revenue</option>
               <option value="rent">Rent only</option>
               <option value="saas">Plans &amp; unlocks</option>
+              <option value="featured_boost">Featured Boosts</option>
             </select>
             <select className="fin-select" value={methodFilter} onChange={e => setMethodFilter(e.target.value as typeof methodFilter)}>
               <option value="all">All rails</option>
@@ -688,7 +698,7 @@ export default function FinancialsTab() {
                 </td>
                 <td>
                   <div className="fin-strong">{t.payer ?? '—'}</div>
-                  <div className="fin-sub">{t.propertyName ?? (t.kind === 'rent' ? '—' : 'HomeHive plan')}</div>
+                  <div className="fin-sub">{t.propertyName ?? (t.kind === 'rent' ? '—' : t.kind === 'featured_boost' ? 'Featured Boost' : 'HomeHive plan')}</div>
                 </td>
                 <td className="fin-sub">
                   {t.items.slice(0, 2).join(', ')}{t.items.length > 2 ? ` +${t.items.length - 2}` : ''}

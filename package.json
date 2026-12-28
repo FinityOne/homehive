@@ -73,6 +73,7 @@
     "verify:welcome": "EMAIL_UNSUBSCRIBE_SECRET=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-landlord-welcome.mjs",
     "verify:roundup": "EMAIL_UNSUBSCRIBE_SECRET=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-weekly-roundup.mjs",
     "verify:promo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-promo.mjs",
+    "verify:boost": "EMAIL_UNSUBSCRIBE_SECRET=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-featured-boost.mjs",
     "verify:spotlight": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-spotlight.mjs",
     "verify:visitor-geo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-visitor-geo.mjs",
     "verify:featured": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-featured.mjs",

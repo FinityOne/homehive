@@ -209,6 +209,27 @@ export default function PromotePage() {
 
         {error && <div className="pm-err">{error}</div>}
 
+        {/* ── The paid step past this page ─────────────────────────────────
+            Everything on this page is work the landlord does themselves, and
+            it is free. Boost is the distribution they cannot do: the home page
+            shelf, our student list, and our groups. It belongs here because
+            this is where somebody is already thinking about getting the place
+            seen — and it is named with its price so nobody clicks expecting
+            another free tool. */}
+        {data.listings.length > 0 && (
+          <div className="pm-boost">
+            <div>
+              <strong>Want us to do it too?</strong> Featured Boost puts one listing on the HomeHive
+              home page for 30 days, emails the students who have told us what they are looking for,
+              and gets it posted in the ASU groups as an official HomeHive listing. $4.99 once — no
+              plan, nothing to cancel.
+            </div>
+            <Link href="/landlord/boost" className="pm-btn primary pm-boost-btn">
+              Feature a listing
+            </Link>
+          </div>
+        )}
+
         {!data.listings.length ? (
           <div className="pm-empty">
             <strong>Nothing live to promote yet.</strong>
@@ -382,6 +403,9 @@ const CSS = `
   .pm-ln { color: #0f7a43; font-weight: 600; text-decoration: none; }
   .pm-ln:hover { text-decoration: underline; }
   .pm-free { flex-shrink: 0; background: #ecfdf5; border: 1.5px solid #a7f3d0; color: #065f46; border-radius: 20px; padding: 6px 14px; font-size: 11.5px; font-weight: 700; }
+  .pm-boost { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; background: #fffafb; border: 1.5px solid #f3cdd8; border-radius: 12px; padding: 15px 17px; margin-bottom: 16px; font-size: 13px; color: #4a4a4a; line-height: 1.65; }
+  .pm-boost strong { color: #6c002a; }
+  .pm-boost-btn { flex-shrink: 0; text-decoration: none; }
 
   .pm-card { background: #fff; border: 1.5px solid #e2e8f0; border-radius: 13px; padding: 18px 20px; margin-bottom: 14px; }
   .pm-step { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.7px; color: #94a3b8; margin-bottom: 5px; }
