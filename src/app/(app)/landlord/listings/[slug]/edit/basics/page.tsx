@@ -6,6 +6,9 @@ import { useRouter } from 'next/navigation'
 import { getOwnerPropertyBySlug, updatePropertyCore, replacePropertyRooms, Property } from '@/lib/properties'
 import Link from 'next/link'
 import PageSkeleton from '@/components/loading/PageSkeleton'
+import {
+  SERVICE_CITIES, SERVICE_AREA_LABEL, composeAddress, serviceAreaError, serviceCityOf, streetPartOf,
+} from '@/lib/serviceArea'
 
 type RoomRow = { id?: string; name: string; price: string; is_available: boolean; images?: string[] }
 
@@ -255,6 +258,34 @@ export default function EditBasicsPage({ params }: { params: Promise<{ slug: str
             onChange={e => setForm(f => ({ ...f, address: e.target.value }))}
             placeholder="e.g. 820 W 9th Street, Tempe, AZ 85281"
           />
+          {/* Same three cities as the wizard, from the same list. An edit that
+              moves a listing out of the service area is refused in
+              `updatePropertyCore`, so the picker is here to make the rule
+              visible before the save rather than after it. */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 7 }} role="group" aria-label={`City — ${SERVICE_AREA_LABEL} only`}>
+            {SERVICE_CITIES.map(city => {
+              const on = serviceCityOf(form.address) === city
+              return (
+                <button
+                  key={city}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setForm(f => ({ ...f, address: composeAddress(streetPartOf(f.address), city) }))}
+                  style={{
+                    padding: '6px 13px', borderRadius: 100, cursor: 'pointer', fontSize: 13, fontWeight: 600,
+                    border: `1.5px solid ${on ? '#8C1D40' : '#ddbfc3'}`,
+                    background: on ? '#8C1D40' : '#fff',
+                    color: on ? '#fff' : '#5a4248',
+                  }}
+                >
+                  {city}
+                </button>
+              )
+            })}
+          </div>
+          {serviceAreaError(form.address) && (
+            <div style={{ marginTop: 6, fontSize: 12.5, color: '#b42318' }}>{serviceAreaError(form.address)}</div>
+          )}
         </div>
 
         <div className="form-group">

@@ -67,6 +67,9 @@ import {
   type LandlordApproval, type PreferredContact, type PostedAs,
 } from '@/lib/listingDrafts'
 import { smallestTierFor, type PlanTier } from '@/lib/landlordPlans'
+import {
+  SERVICE_CITIES, SERVICE_AREA_LABEL, serviceAreaError, serviceCityOf, type ServiceCity,
+} from '@/lib/serviceArea'
 
 const admin = () => createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -209,6 +212,28 @@ export async function POST(req: Request) {
     )
   }
 
+  // ── THE SERVICE AREA ───────────────────────────────────────────────────────
+  // This route publishes on submit, with no account and no review behind it,
+  // which makes it the one door a listing anywhere in Arizona could walk
+  // through. HomeHive sells one market, so the city is a closed set here the
+  // same way every other option list on this route is: the picker's answer if
+  // the form sent one, otherwise read out of whatever location they typed.
+  const cityPicked = oneOf<ServiceCity>(body.city, new Set<string>(SERVICE_CITIES))
+  const addressLine = str(body.address, 300)
+  const city = cityPicked
+    ?? serviceCityOf(addressLine)
+    ?? serviceCityOf(str(body.complex_name, 120))
+
+  if (!city) {
+    // Name the city they typed when we can, so a refusal is an explanation
+    // rather than a loop — see serviceArea.ts.
+    const why = serviceAreaError(addressLine) ?? serviceAreaError(str(body.complex_name, 120))
+    return Response.json(
+      { error: why ?? `HomeHive only lists homes in ${SERVICE_AREA_LABEL}.` },
+      { status: 400 },
+    )
+  }
+
   const first_name = str(body.first_name, 80)
   if (!first_name) return Response.json({ error: 'Your first name is required.' }, { status: 400 })
 
@@ -262,8 +287,9 @@ export async function POST(req: Request) {
     roommate_blurb: str(body.roommate_blurb, 600),
     gender_preference: oneOf<GenderPreference>(body.gender_preference, GENDER_VALUES),
 
-    address: str(body.address, 300),
+    address: addressLine,
     complex_name,
+    city,
     asu_distance,
     commute_mode,
     commute_minutes,

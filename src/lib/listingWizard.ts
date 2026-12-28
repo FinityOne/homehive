@@ -34,6 +34,7 @@ import {
   hasFixedTerm, leaseGaps, termOrderError,
   type LeaseLength, type RoomShare,
 } from './leaseTerms'
+import { serviceAreaError } from './serviceArea'
 
 export type ListingType = 'sublease' | 'lease_transfer' | 'standard_rental'
 export type UnitType = 'room_in_house' | 'apartment' | 'condo' | 'studio'
@@ -229,7 +230,18 @@ export function validateStep(step: StepId, form: WizardForm, rooms: RoomRow[]): 
 
   if (step === 'essentials') {
     if (!form.name.trim()) e.name = 'Give your listing a title.'
-    if (!form.address.trim()) e.address = 'Enter the street address.'
+    if (!form.address.trim()) {
+      e.address = 'Enter the street address.'
+    } else {
+      // The service-area gate. HomeHive sells one market, so an address
+      // outside it cannot be published at all — it is not a weak listing, it
+      // is a listing on the wrong platform, and letting it through puts a pin
+      // 40 miles from the campus the page is headed with. `serviceArea.ts` is
+      // the only place that decides this, so the wizard, the public form and
+      // the API route refuse exactly the same addresses.
+      const outOfArea = serviceAreaError(form.address)
+      if (outOfArea) e.address = outOfArea
+    }
     if (!form.asu_distance.trim() || isNaN(Number(form.asu_distance)) || Number(form.asu_distance) < 0) {
       e.asu_distance = 'Roughly how far is it from campus, in miles?'
     }

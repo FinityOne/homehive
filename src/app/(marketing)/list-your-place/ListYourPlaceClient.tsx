@@ -57,6 +57,7 @@ import {
   stepsFor, STEP_TITLE, STEP_SUB,
   type DraftInput, type PostKind, type StepId, type Option,
 } from '@/lib/listingDrafts'
+import { SERVICE_CITIES, SERVICE_AREA_LABEL, serviceCityOf } from '@/lib/serviceArea'
 
 // ── WHAT THE PUBLISH SCREEN RENDERS ──────────────────────────────────────────
 
@@ -724,7 +725,7 @@ function ListYourPlaceForm() {
   const FIELDS_BY_STEP: Record<StepId, string[]> = {
     kind: ['post_kind'],
     space: ['total_bedrooms', 'bedrooms_offered'],
-    where: ['address'],
+    where: ['address', 'city'],
     money: ['rent'],
     // Both ends of the term. A sublease that cannot say when it starts is
     // as unanswerable as one that cannot say when it ends, and only the
@@ -1092,6 +1093,32 @@ function ListYourPlaceForm() {
                 value={form.address}
                 onChange={e => set('address', e.target.value)}
               />
+            </Field>
+
+            {/* The service area, asked rather than inferred. Most posts on this
+                form name a complex and never type a street line, and "The Vue
+                on Apache" does not say which city it is in — so this is the
+                only field that can. Three chips, because there are three
+                cities and the answer is nearly always the first.
+
+                Pre-answered when the typed location already names one: a line
+                pasted as "…, Tempe, AZ 85281" has answered the question, and
+                `validateDraft` accepts that answer without a tap. */}
+            <Field
+              label="Which city?"
+              hint={`HomeHive lists ${SERVICE_AREA_LABEL} only — the three cities around the ASU Tempe campus.`}
+              error={fieldErrors.city}
+            >
+              <div className="lyp-chips">
+                {SERVICE_CITIES.map(city => (
+                  <Chip
+                    key={city}
+                    label={city}
+                    selected={(form.city ?? serviceCityOf(form.address) ?? serviceCityOf(form.complex_name)) === city}
+                    onClick={() => set('city', city)}
+                  />
+                ))}
+              </div>
             </Field>
 
             {/* Miles to campus is what every public surface sorts on, and

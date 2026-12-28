@@ -27,6 +27,9 @@ import {
 import {
   LEASE_TERMS, ROOM_SHARE_OPTIONS, hasFixedTerm, occupancySummary, shareChip, termSummary,
 } from '@/lib/leaseTerms'
+import {
+  SERVICE_CITIES, SERVICE_AREA_LABEL, composeAddress, serviceCityOf, streetPartOf,
+} from '@/lib/serviceArea'
 import Link from 'next/link'
 
 /**
@@ -319,6 +322,15 @@ export default function NewListingWizard() {
         .choice-chip { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; text-align: left; padding: 11px 13px; border: 1.5px solid #ddbfc3; border-radius: 9px; background: #fff; cursor: pointer; font-family: 'Inter', sans-serif; }
         .choice-chip:hover { border-color: #b98b92; }
         .choice-chip.on { border-color: #8C1D40; background: #fdf6f8; }
+
+        /* The three cities we serve. A row of pills, not a <select>: there are
+           three of them, the answer is nearly always the first, and a dropdown
+           hides two thirds of the rule behind a tap. */
+        .city-pick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+        .city-chip { padding: 6px 13px; border: 1.5px solid #ddbfc3; border-radius: 100px; background: #fff;
+          cursor: pointer; font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 600; color: #5a4248; }
+        .city-chip:hover { border-color: #b98b92; }
+        .city-chip.on { border-color: #8C1D40; background: #8C1D40; color: #fff; }
         .choice-label { font-size: 13px; font-weight: 600; color: #191c1d; }
         .choice-hint { font-size: 11px; color: #897174; line-height: 1.35; }
 
@@ -534,8 +546,27 @@ export default function NewListingWizard() {
                   value={form.address}
                   onChange={e => set('address', e.target.value)}
                 />
+                {/* The service area, as three buttons rather than a rule
+                    discovered by being refused. Tapping one writes the city
+                    into the address line — which is where the city lives on
+                    every listing, there being no city column — and
+                    `composeAddress` will not append it twice if the pasted
+                    line already named it. */}
+                <div className="city-pick" role="group" aria-label={`City — ${SERVICE_AREA_LABEL} only`}>
+                  {SERVICE_CITIES.map(city => (
+                    <button
+                      key={city}
+                      type="button"
+                      className={`city-chip${serviceCityOf(form.address) === city ? ' on' : ''}`}
+                      aria-pressed={serviceCityOf(form.address) === city}
+                      onClick={() => set('address', composeAddress(streetPartOf(form.address), city))}
+                    >
+                      {city}
+                    </button>
+                  ))}
+                </div>
                 {errors.address && <div className="field-error">{errors.address}</div>}
-                <Why>The address places your pin on the browse map, which is how students shortlist by commute.</Why>
+                <Why>The address places your pin on the browse map, which is how students shortlist by commute. HomeHive lists {SERVICE_AREA_LABEL} only, so the address has to be in one of them.</Why>
               </div>
 
               <div className="field-wrap">

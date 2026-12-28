@@ -3,6 +3,7 @@ import { supabaseAdmin, loadPlanState } from '@/lib/landlordPlanServer'
 import { formatPropertyLimit, smallestTierFor, PLANS } from '@/lib/landlordPlans'
 import { sendListingLiveEmail } from '@/lib/listingEmails'
 import { getPlatformStats } from '@/lib/platformStats'
+import { serviceAreaError } from '@/lib/serviceArea'
 
 /**
  * Create a property. Free, up to a ceiling.
@@ -92,6 +93,13 @@ export async function POST(req: Request) {
   if (!body.name?.trim() || !body.address?.trim() || !body.listing_type) {
     return Response.json({ error: 'Name, address and listing type are required.' }, { status: 400 })
   }
+
+  // The service area, enforced where it cannot be reached around. The wizard
+  // checks the same thing with the same function, but the wizard is a browser
+  // and this route is the only place a row is written — a listing outside
+  // Tempe, Mesa or Scottsdale is refused here whatever the client believed.
+  const outOfArea = serviceAreaError(body.address)
+  if (outOfArea) return Response.json({ error: outOfArea, reason: 'out_of_service_area' }, { status: 400 })
 
   const db = supabaseAdmin()
   const state = await loadPlanState(db, user.id)

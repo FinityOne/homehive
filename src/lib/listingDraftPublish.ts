@@ -30,6 +30,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { composeAddress, serviceCityOf } from './serviceArea'
 import {
   draftToPropertyInput, rentalModeFor, AMENITY_CHIPS,
   type DraftForMapping,
@@ -81,8 +82,17 @@ export function tagsFor(amenities: unknown): string[] {
  * it does not require a street number, and `complexGeo` resolves a pin from
  * the complex name for the ones that only name their building.
  */
-export function publishAddressFor(d: { address?: string | null; complex_name?: string | null }): string {
-  return (d.address || d.complex_name || '').trim()
+export function publishAddressFor(
+  d: { address?: string | null; complex_name?: string | null; city?: string | null },
+): string {
+  // The city is appended rather than asked for separately, because
+  // `properties` stores one free-text address line and that is where every
+  // existing listing's city already lives. For a post that named only its
+  // complex this is what turns "Vista del Sol" into "Vista del Sol, Tempe,
+  // AZ" — the exact shape `complexCandidates` reads a building out of, and
+  // the only thing that tells the map which of the three cities to look in.
+  const line = (d.address || d.complex_name || '').trim()
+  return composeAddress(line, serviceCityOf(d.city) ?? serviceCityOf(line))
 }
 
 /** The mapping's view of a draft row, with Postgres numerics coerced. */
@@ -107,6 +117,7 @@ export function mappingFromDraft(draft: Record<string, unknown>): DraftForMappin
     title: (draft.title as string | null) ?? null,
     address: (draft.address as string | null) ?? null,
     complex_name: (draft.complex_name as string | null) ?? null,
+    city: (draft.city as string | null) ?? null,
     description: (draft.description as string | null) ?? null,
   }
 }
