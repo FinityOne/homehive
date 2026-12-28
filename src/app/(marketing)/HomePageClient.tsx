@@ -10,6 +10,12 @@ import { QUICK_ACTION_EVENT } from '@/lib/honeyQuickActions'
 import { featuredHomes, heroSlides, moveInLabel } from '@/lib/featuredHomes'
 import PhotoPlaceholder from '@/components/listing/PhotoPlaceholder'
 import { needsPlaceholder } from '@/lib/listingPlaceholder'
+import {
+  ILLUSTRATIVE_BADGE,
+  ILLUSTRATIVE_NOTE,
+  initialOf,
+  type Testimonial,
+} from '@/lib/testimonials'
 
 /*
  * ─────────────────────────────────────────────────────────────────────────────
@@ -209,6 +215,72 @@ function HeroSlider({ homes, children }: { homes: Property[]; children: React.Re
   )
 }
 
+// ─── VOICES ──────────────────────────────────────────────────────────────────
+/**
+ * Six quotes, under the listings.
+ *
+ * Placed *after* the shelf and the "see all" button on purpose. This page sells
+ * inventory first — a student who is already scrolling past the homes is the
+ * one deciding whether to trust the site enough to message a stranger about a
+ * lease, and that is the question a quote answers. Above the shelf it would be
+ * one more band between the visitor and the listings, which is exactly what the
+ * phone-first rebuild deleted.
+ *
+ * Two states, and the difference between them is the whole design:
+ *
+ *   - **Real quotes** (`illustrative === false`) — rows from
+ *     `public.testimonials`, consent recorded, published under the author's
+ *     name. The heading says students said this, because they did.
+ *   - **Illustrative** (`illustrative === true`) — the invented set in
+ *     `src/lib/testimonials.ts`. The heading does NOT claim anyone said
+ *     anything, a badge sits in the section head, and the full note prints
+ *     under the rail. None of that is decoration: unmarked invented
+ *     testimonials are prohibited outright (FTC 16 CFR Part 465), and the
+ *     marking is the only thing between this section and that.
+ *
+ * On a phone it is a snap rail rather than six stacked cards, for the same
+ * reason the shelf is a shelf: a wall of text under the listings reads as the
+ * page being over. Flicking through quotes is optional in a way scrolling past
+ * them is not.
+ */
+function Voices({ items, illustrative }: { items: Testimonial[]; illustrative: boolean }) {
+  if (items.length === 0) return null
+
+  return (
+    <section className="voices" aria-labelledby="voices-title">
+      <div className="voices-head">
+        <h2 className="voices-title" id="voices-title">
+          {illustrative ? 'What a search here looks like' : 'What students say'}
+        </h2>
+        {illustrative && <span className="voices-badge">{ILLUSTRATIVE_BADGE}</span>}
+      </div>
+
+      <ul className="voices-rail">
+        {items.map(v => (
+          <li key={v.quote} className="voice">
+            {/* A decorative open quote, not a character in the text — it sits
+                behind the words and is hidden from a screen reader, which gets
+                the blockquote instead. */}
+            <span className="voice-mark" aria-hidden="true">&ldquo;</span>
+            <blockquote className="voice-quote">{v.quote}</blockquote>
+            <div className="voice-who">
+              {/* A monogram, not a stock headshot. A face we hold no photo
+                  release for is a worse invention than no face at all. */}
+              <span className="voice-mono" aria-hidden="true">{initialOf(v.name)}</span>
+              <span className="voice-id">
+                <span className="voice-name">{v.name}</span>
+                <span className="voice-meta">{[v.study, v.area].filter(Boolean).join(' · ')}</span>
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {illustrative && <p className="voices-note">{ILLUSTRATIVE_NOTE}</p>}
+    </section>
+  )
+}
+
 // ─── SKELETON ────────────────────────────────────────────────────────────────
 function CardSkeleton() {
   return (
@@ -236,9 +308,18 @@ type HomePageProps = {
   inquiryCount?: number
   /** Distinct renters who have inquired. Counted, never floored. */
   renterCount?: number
+  /** Quotes for the voices section — real rows, or the illustrative set. */
+  voices?: Testimonial[]
+  /** True when `voices` is the invented set, which the section must then say. */
+  voicesIllustrative?: boolean
 }
 
-function HomePageInner({ initialProperties, renterCount = 0 }: HomePageProps) {
+function HomePageInner({
+  initialProperties,
+  renterCount = 0,
+  voices = [],
+  voicesIllustrative = true,
+}: HomePageProps) {
   const searchParams = useSearchParams()
   const guestName = searchParams.get('name') || ''
 
@@ -446,6 +527,50 @@ function HomePageInner({ initialProperties, renterCount = 0 }: HomePageProps) {
           font-weight: 600; letter-spacing: -0.01em; text-decoration: none; transition: border-color 0.15s, background 0.15s; }
         .all-cta:hover { border-color: var(--hh-primary); color: var(--hh-primary); background: var(--hh-hive-50) }
 
+        /* ── VOICES ───────────────────────────────────────────────────────
+           A snap rail on a phone, a grid from 700px. Six quotes stacked
+           vertically under the shelf is four screens of reading, which is how
+           a proof section turns into the thing people scroll past to reach the
+           footer.
+
+           Colour: the monogram is maroon with cream on it, and the badge is
+           --hh-accent-strong on the accent wash. Gold is 1.6:1 on cream, so
+           the only gold here is the hairline around that badge. */
+        .voices { padding: 2px 0 40px }
+        .voices-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 0 0 12px }
+        .voices-title { font-family: var(--hh-font-display); font-size: 20px; font-weight: 400;
+          letter-spacing: -0.02em; color: var(--hh-text) }
+        .voices-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+          color: var(--hh-accent-strong); background: var(--hh-accent-wash);
+          border: 1px solid var(--hh-accent-soft); padding: 3px 9px; border-radius: 100px;
+          white-space: nowrap }
+
+        .voices-rail { list-style: none; display: flex; gap: 12px; overflow-x: auto;
+          scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch;
+          padding-bottom: 4px; scrollbar-width: none }
+        .voices-rail::-webkit-scrollbar { display: none }
+
+        .voice { position: relative; flex: 0 0 82%; scroll-snap-align: start; background: #fff;
+          border: 1px solid var(--hh-border-faint); border-radius: 14px; padding: 16px;
+          box-shadow: var(--hh-shadow-sm); display: flex; flex-direction: column; gap: 14px }
+        /* Behind the words, not in them. */
+        .voice-mark { position: absolute; top: 0; right: 12px; font-family: var(--hh-font-display);
+          font-size: 56px; line-height: 1; color: var(--hh-hive-50); user-select: none; pointer-events: none }
+        .voice-quote { position: relative; font-family: var(--hh-font-display); font-size: 16px;
+          font-weight: 400; line-height: 1.5; letter-spacing: -0.01em; color: var(--hh-text) }
+        .voice-who { display: flex; align-items: center; gap: 10px; margin-top: auto }
+        .voice-mono { flex-shrink: 0; width: 30px; height: 30px; border-radius: 50%; display: grid;
+          place-items: center; background: var(--hh-primary); color: var(--hh-cream-50);
+          font-family: var(--hh-font-ui); font-size: 13px; font-weight: 700 }
+        .voice-id { display: flex; flex-direction: column; min-width: 0 }
+        .voice-name { font-size: 12.5px; font-weight: 600; color: var(--hh-text) }
+        .voice-meta { font-size: 11.5px; line-height: 1.35; color: var(--hh-text-muted) }
+
+        /* The disclosure. Small, because it is a footnote — but present, legible
+           and directly under the quotes it is about. */
+        .voices-note { margin-top: 12px; font-size: 11.5px; line-height: 1.55;
+          color: var(--hh-text-muted); max-width: 72ch }
+
         /* ── EMPTY ── */
         .empty { text-align: center; padding: 44px 16px 52px }
         .empty-title { font-family: var(--hh-font-display); font-size: 21px; font-weight: 350; margin-bottom: 6px }
@@ -468,7 +593,17 @@ function HomePageInner({ initialProperties, renterCount = 0 }: HomePageProps) {
           .grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px }
           .card-body { padding: 12px 14px 14px }
           .card-price { font-size: 19px }
-          .all-cta { width: auto; margin: 26px auto 60px }
+          .all-cta { width: auto; margin: 26px auto 44px }
+          .voices { padding: 6px 0 56px }
+          .voices-title { font-size: 26px }
+          /* Grid, not a rail: with room for three across there is nothing to
+             flick through and a horizontal scrollbar under a desktop section
+             reads as a bug. */
+          .voices-rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+            gap: 16px; overflow: visible }
+          .voice { flex: none; padding: 20px }
+          .voice-quote { font-size: 17px }
+          .voices-note { font-size: 12px }
         }
         @media (min-width: 1100px) {
           .hero-h1 { font-size: 56px }
@@ -533,6 +668,10 @@ function HomePageInner({ initialProperties, renterCount = 0 }: HomePageProps) {
             </Link>
           </>
         )}
+
+        {/* Proof, after the inventory — and on the empty state too, where it is
+            the only reason to believe the request form is worth filling in. */}
+        <Voices items={voices} illustrative={voicesIllustrative} />
       </div>
     </>
   )
