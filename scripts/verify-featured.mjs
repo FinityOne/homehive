@@ -24,7 +24,7 @@ const check = (name, got, want) => {
 
 const home = (over = {}) => ({
   slug: 'a', name: 'A', is_featured: true, asu_score: 5,
-  listing_type: 'standard_rental', available_from: null, sublease_start_date: null,
+  listing_type: 'standard_rental', available_from: null,
   ...over,
 })
 
@@ -33,13 +33,18 @@ const home = (over = {}) => ({
 check('a standard rental moves in on available_from',
   moveInDate(home({ available_from: '2027-01-10' })), '2027-01-10')
 
-// The bug this guards: reading only `available_from` drops every sublease to
+// The bug this used to guard — reading only `available_from` and dropping
+// every sublease to the bottom — is gone by construction: a sublease's start
+// date IS `available_from` now, in one column, so there is no second column
+// left to forget. What is still worth asserting is that a sublease sorts by
+// the same date as everything else rather than falling out of the shelf.
+// Historical note: reading only `available_from` used to drop every sublease to
 // the bottom of the shelf, because subleases carry their start date in a
 // different column and leave that one null.
 check('a sublease moves in on its start date',
-  moveInDate(home({ listing_type: 'sublease', sublease_start_date: '2027-05-15' })), '2027-05-15')
+  moveInDate(home({ listing_type: 'sublease', available_from: '2027-05-15' })), '2027-05-15')
 check('a lease transfer does too',
-  moveInDate(home({ listing_type: 'lease_transfer', sublease_start_date: '2027-05-15' })), '2027-05-15')
+  moveInDate(home({ listing_type: 'lease_transfer', available_from: '2027-05-15' })), '2027-05-15')
 
 check('a timestamp is truncated to its day',
   moveInDate(home({ available_from: '2027-01-10T00:00:00+00:00' })), '2027-01-10')
@@ -52,7 +57,7 @@ check('and neither does a malformed one',
 {
   const list = [
     home({ slug: 'late', available_from: '2027-08-01' }),
-    home({ slug: 'sub', listing_type: 'sublease', sublease_start_date: '2027-02-01' }),
+    home({ slug: 'sub', listing_type: 'sublease', available_from: '2027-02-01' }),
     home({ slug: 'now', available_from: '2020-01-01' }),
     home({ slug: 'undated' }),
   ]

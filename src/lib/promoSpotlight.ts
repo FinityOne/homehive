@@ -32,6 +32,7 @@ import {
   b, blank, line, raw, t,
   type CaptionLine, type RichCaption,
 } from './richCaption'
+import { availabilitySummary, isWholePlace, shareChip, termSummary } from './leaseTerms'
 
 const pick = <T,>(rng: () => number, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length) % xs.length]
 
@@ -188,6 +189,14 @@ export function kindLine(l: SpotlightListing): string {
   // the house, which is the single most expensive misread on this page.
   if (l.unit_type === 'room_in_house') {
     return l.beds ? `Room in a ${l.beds} bd house` : 'Room in a house'
+  }
+  // Same misread, one level up: a single bedroom of a four-bedroom apartment
+  // was reading as "4 BD / 1 BA SUBLEASE" over a one-room rent. If the
+  // listing says it is offering fewer bedrooms than the place has, the
+  // descriptor has to say which of the two is for rent.
+  if (!isWholePlace(l) && l.beds && (l.available ?? 0) > 0 && (l.available ?? 0) < l.beds) {
+    const what = l.room_share === 'shared_room' ? 'Shared room' : 'Room'
+    return `${what} in a ${l.beds} bd ${noun}`
   }
   const size = [l.beds ? `${l.beds} bd` : null, l.baths ? `${l.baths} ba` : null].filter(Boolean).join(' / ')
   return size ? `${size} ${noun}` : noun.charAt(0).toUpperCase() + noun.slice(1)
@@ -349,9 +358,43 @@ export function buildSpotlight(args: {
   // card: it changes whether they should click at all.
   const facts: SpotlightFact[] = []
   if (miles !== null) facts.push({ icon: '📍', text: `${formatMiles(miles)} to ASU Tempe` })
+
+  // When it starts and how long it runs — the two questions a post about
+  // somebody else's lease exists to answer. Both come from `leaseTerms`, the
+  // one module that decides how a term is worded anywhere in the product, so
+  // the image cannot word it differently from the listing page it links to.
+  //
+  // `moveIn` is kept ahead of them for an opening still in the future, because
+  // "Opens Jan 15" is the fact that decides whether a student should click at
+  // all; `availabilitySummary` covers everything else, including "Available
+  // now" for a date that has already passed.
+  let startShown = false
+  if (moveIn) {
+    facts.push({ icon: '📅', text: moveIn })
+    startShown = true
+  } else {
+    const avail = availabilitySummary(l, today)
+    if (avail) {
+      facts.push({ icon: '📅', text: avail })
+      // "Available now" is a state, not the date — the term line may still
+      // print the start. "Available Aug 15" is the date, and it may not.
+      startShown = avail !== 'Available now'
+    }
+  }
+
+  const term = termSummary(l, { startShown })
+  if (term) facts.push({ icon: '📝', text: term })
+
+  // "1 of 4 bd" — the difference between a room and the house it is in, which
+  // a rent figure on its own cannot tell anybody.
+  const share = shareChip(l)
+  if (share) facts.push({ icon: '🚪', text: share })
+
   if (l.nearby[0]) facts.push({ icon: '🚲', text: `${l.nearby[0].travel_time} to ${l.nearby[0].place}` })
-  if (moveIn) facts.push({ icon: '📅', text: moveIn })
-  else if (l.available_from) facts.push({ icon: '📅', text: 'Available now' })
+
+  if ((l.roommates_count ?? 0) > 0) {
+    facts.push({ icon: '👥', text: `${l.roommates_count} roommate${l.roommates_count === 1 ? '' : 's'} already there` })
+  }
   if (l.rental_mode === 'by_room' && (l.available ?? 0) > 0) {
     facts.push({ icon: '🔑', text: `${l.available} room${l.available === 1 ? '' : 's'} open` })
   }

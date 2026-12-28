@@ -63,6 +63,7 @@
     "coords:write": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs --env-file=.env.local scripts/backfill-listing-coords.mjs --write",
     "verify:listing-photos": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-listing-photos.mjs",
     "verify:immersive": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-immersive-listing.mjs",
+    "verify:lease-terms": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-lease-terms.mjs",
     "verify:listing-wizard": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-listing-wizard.mjs",
     "verify:geo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-complex-geo.mjs",
     "verify:browse-map": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-browse-map.mjs",

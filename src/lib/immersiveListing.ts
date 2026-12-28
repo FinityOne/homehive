@@ -272,11 +272,11 @@ function datesPanel(home: Property): Panel | null {
   const facts: Fact[] = []
   if (home.available_from) facts.push({ label: 'Available from', value: fmt(home.available_from) })
   if (home.listing_type === 'sublease' || home.listing_type === 'lease_transfer') {
-    if (home.sublease_start_date) facts.push({ label: 'Term starts', value: fmt(home.sublease_start_date) })
-    if (home.sublease_end_date) {
+    if (home.available_from) facts.push({ label: 'Term starts', value: fmt(home.available_from) })
+    if (home.lease_end_date) {
       facts.push({
         label: home.listing_type === 'lease_transfer' ? 'Lease ends' : 'Sublease ends',
-        value: fmt(home.sublease_end_date),
+        value: fmt(home.lease_end_date),
       })
     }
   }

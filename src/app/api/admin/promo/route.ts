@@ -44,6 +44,7 @@ async function requireAdmin(): Promise<{ ok: true } | { ok: false; res: Response
 const PROMO_SELECT = `
   id, slug, name, address, price, beds, baths, sqft, asu_distance,
   rental_mode, listing_type, utilities_included, available_from, available,
+  lease_end_date, lease_term, room_share, roommates_count,
   is_featured, created_at,
   unit_type, owner_id, admin_status, is_test, owner_plan_active,
   is_active, archived_at,
@@ -90,6 +91,10 @@ function toPromoListing(row: Row, landlords: Map<string, string | null>): Spotli
     listing_type: (row.listing_type as PromoListing['listing_type']) ?? null,
     utilities_included: (row.utilities_included as boolean | null) ?? null,
     available_from: (row.available_from as string | null) ?? null,
+    lease_end_date: (row.lease_end_date as string | null) ?? null,
+    lease_term: (row.lease_term as string | null) ?? null,
+    room_share: (row.room_share as string | null) ?? null,
+    roommates_count: (row.roommates_count as number | null) ?? null,
     available: (row.available as number | null) ?? null,
     is_featured: (row.is_featured as boolean | null) ?? null,
     created_at: String(row.created_at),

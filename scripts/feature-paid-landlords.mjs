@@ -82,7 +82,7 @@ const { data: listings, error: listErr } = await db
   .select(`
     id, slug, name, price, beds, owner_id, is_featured, owner_plan_active,
     admin_status, listing_status, is_active, is_test, archived_at, marketing_enabled,
-    listing_type, available_from, sublease_start_date,
+    listing_type, available_from,
     property_images ( url, position, room_id )
   `)
   .in('owner_id', payingIds)

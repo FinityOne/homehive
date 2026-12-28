@@ -30,6 +30,11 @@
  * percentage in this copy so that claim cannot come back.
  */
 
+import {
+  hasFixedTerm, leaseGaps, termOrderError,
+  type LeaseLength, type RoomShare,
+} from './leaseTerms'
+
 export type ListingType = 'sublease' | 'lease_transfer' | 'standard_rental'
 export type UnitType = 'room_in_house' | 'apartment' | 'condo' | 'studio'
 export type RentalMode = 'whole_home' | 'by_room'
@@ -48,14 +53,30 @@ export type WizardForm = {
   beds: string
   baths: string
   price: string
+  /**
+   * How many of the bedrooms are actually on offer. `beds` is the size of the
+   * place; this is the part of it being rented, and the two together are what
+   * lets a listing say "1 of 4 bedrooms" instead of pricing a room like a
+   * house. Blank means "all of them".
+   */
+  bedrooms_offered: string
+  /**
+   * People ALREADY LIVING THERE. This used to be labelled "rooms you're
+   * subleasing", which is not what the column means on any other surface —
+   * and is how a one-room sublease of a four-bedroom house was stored as a
+   * one-bedroom home.
+   */
   roommates_count: string
-  sublease_end_date: string
+  room_share: RoomShare | ''
+  /** The move-in date — `properties.available_from`. Required on a sublease. */
+  move_in_date: string
+  lease_end_date: string
+  lease_term: LeaseLength | ''
   // Advanced — all optional, all defaulted
   description: string
   sqft: string
   security_deposit: string
   utilities_included: boolean
-  move_in_date: string
   school_year_start: string
   available: string
 }
@@ -70,13 +91,16 @@ export const INITIAL_FORM: WizardForm = {
   beds: '',
   baths: '',
   price: '',
+  bedrooms_offered: '',
   roommates_count: '',
-  sublease_end_date: '',
+  room_share: '',
+  move_in_date: '',
+  lease_end_date: '',
+  lease_term: '',
   description: '',
   sqft: '',
   security_deposit: '',
   utilities_included: false,
-  move_in_date: '',
   school_year_start: '',
   // A whole-home listing is one thing to rent, so one is the honest default and
   // the landlord never has to think about it. Only by-room listings count
@@ -90,7 +114,6 @@ export const ADVANCED_FIELDS = [
   'sqft',
   'security_deposit',
   'utilities_included',
-  'move_in_date',
   'school_year_start',
   'available',
 ] as const
@@ -211,15 +234,37 @@ export function validateStep(step: StepId, form: WizardForm, rooms: RoomRow[]): 
       e.asu_distance = 'Roughly how far is it from campus, in miles?'
     }
 
-    if (form.listing_type === 'sublease') {
-      if (!form.roommates_count || Number(form.roommates_count) < 1) {
-        e.roommates_count = 'How many rooms are you subleasing?'
-      }
-      if (!form.sublease_end_date) e.sublease_end_date = 'When does the sublease end?'
-    } else {
-      if (!form.beds || Number(form.beds) < 1) e.beds = 'Enter the number of bedrooms.'
-      if (!form.baths || Number(form.baths) < 1) e.baths = 'Enter the number of bathrooms.'
+    // Every listing type is asked how big the place is. The sublease branch
+    // used to skip bedrooms and bathrooms entirely and ask "rooms you're
+    // subleasing" into `roommates_count` instead — so a room in a 4-bedroom
+    // house was published as a 1-bedroom home with no bathroom count, and the
+    // search card had no way to tell it from the whole house at the same rent.
+    if (!form.beds || Number(form.beds) < 1) e.beds = 'How many bedrooms does the whole place have?'
+    if (!form.baths || Number(form.baths) < 1) e.baths = 'Enter the number of bathrooms.'
+
+    const offered = Number(form.bedrooms_offered)
+    if (form.bedrooms_offered && Number(form.beds) && offered > Number(form.beds)) {
+      e.bedrooms_offered =
+        `You can't offer ${offered} bedrooms of a ${form.beds}-bedroom place.`
     }
+
+    // The term. Hard requirements only — `leaseGaps` is the one place that
+    // decides what a listing of this type may not leave out, and it is the
+    // same function the public form, the edit tabs and the admin console ask.
+    for (const gap of leaseGaps({
+      listing_type: form.listing_type,
+      available_from: form.move_in_date || null,
+      lease_end_date: form.lease_end_date || null,
+      lease_term: form.lease_term || null,
+    })) {
+      e[gap.field === 'available_from' ? 'move_in_date' : gap.field] = gap.message
+    }
+
+    const order = termOrderError({
+      available_from: form.move_in_date || null,
+      lease_end_date: form.lease_end_date || null,
+    })
+    if (order) e.lease_end_date = order
 
     if (isByRoom(form)) {
       if (rooms.length === 0) e.rooms = 'Add at least one room.'
@@ -325,10 +370,24 @@ export function listingStrength(form: WizardForm, rooms: RoomRow[], photoCount: 
     },
     {
       label: 'Move-in date',
-      done: !!form.move_in_date || !!form.sublease_end_date,
+      done: !!form.move_in_date,
+      weight: 2,
+      why: 'Students search around the date their current lease ends. A listing with no move-in date is left out of that search.',
+      step: 'essentials',
+    },
+    {
+      label: 'How long the lease runs',
+      done: !!form.lease_end_date || !!form.lease_term,
       weight: 1,
-      why: 'Students search around the date their current lease ends.',
-      step: 'review',
+      why: 'A term is the second thing a student checks after the rent, and a listing without one gets asked for it by email.',
+      step: 'essentials',
+    },
+    {
+      label: 'What the renter gets',
+      done: !!form.room_share,
+      weight: 1,
+      why: 'A private bedroom and a shared one at the same rent are different listings, and a student cannot tell them apart without this.',
+      step: 'essentials',
     },
   ]
 

@@ -18,6 +18,10 @@ import type { Lead } from '@/lib/leads'
 import { LISTING_STATUS_META, isPublicStatus, type ListingStatus } from '@/lib/listingStatus'
 import { useLandlordPlan } from '@/lib/useLandlordPlan'
 import { schoolYearLabel, schoolYearLongLabel, schoolYearOptionsFor, schoolYearForDateString } from '@/lib/schoolYear'
+import {
+  LEASE_TERMS, hasFixedTerm, leaseGaps, occupancySummary, termOrderError, termSummary,
+  type LeaseLength,
+} from '@/lib/leaseTerms'
 import Link from 'next/link'
 import PageSkeleton from '@/components/loading/PageSkeleton'
 
@@ -209,8 +213,8 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
 
   // ── Type & Availability form ────────────────────────────────────────────────
   const [listingType, setListingType]           = useState<'standard_rental' | 'sublease' | 'lease_transfer'>('standard_rental')
-  const [subleaseStart, setSubleaseStart]       = useState('')
-  const [subleaseEnd, setSubleaseEnd]           = useState('')
+  const [leaseEnd, setLeaseEnd]                 = useState('')
+  const [leaseTerm, setLeaseTerm]               = useState('')
   const [availableFrom, setAvailableFrom]       = useState('')
   const [schoolYear, setSchoolYear]             = useState('')
   const [totalRooms, setTotalRooms]             = useState('')
@@ -270,8 +274,8 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
         utilities_included: found.utilities_included ?? false,
       })
       setListingType(found.listing_type || 'standard_rental')
-      setSubleaseStart(found.sublease_start_date || '')
-      setSubleaseEnd(found.sublease_end_date || '')
+      setLeaseEnd(found.lease_end_date || '')
+      setLeaseTerm(found.lease_term || '')
       setAvailableFrom(found.available_from || '')
       setSchoolYear(found.school_year_start != null ? String(found.school_year_start) : '')
       setTotalRooms(found.total_rooms?.toString() || '')
@@ -336,15 +340,35 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
   const schoolYearChoices = schoolYearOptionsFor(schoolYear ? Number(schoolYear) : null)
   const suggestedSchoolYear = schoolYearForDateString(availableFrom)
 
+  // The term, judged by the one model every door uses. `isSublease` is the
+  // landlord's own word for it; `hasFixedTerm` is the product's.
+  const termRequired = hasFixedTerm(listingType)
+  const termFacts = {
+    listing_type: listingType,
+    available_from: availableFrom || null,
+    lease_end_date: leaseEnd || null,
+    lease_term: (leaseTerm || null) as LeaseLength | null,
+  }
+  const termPreview = termSummary(termFacts)
+  const termProblems = [
+    ...leaseGaps(termFacts).map(g => g.message),
+    termOrderError(termFacts),
+  ].filter((m): m is string => !!m)
+
   async function saveType() {
     if (!property) return
     setTypeSaving(true)
 
     const baseUpdate = {
       listing_type:        listingType,
-      sublease_start_date: listingType !== 'standard_rental' ? subleaseStart || null : null,
-      sublease_end_date:   listingType !== 'standard_rental' ? subleaseEnd   || null : null,
-      available_from:      listingType === 'standard_rental' ? availableFrom || null : null,
+      // One move-in date for every type. This used to write the same fact
+      // into `available_from` for a standard rental and `sublease_start_date`
+      // for a sublease, so switching a listing's type silently blanked the
+      // date it already had — and the browse card, which only read one of the
+      // two, showed nothing either way.
+      available_from:      availableFrom || null,
+      lease_end_date:      leaseEnd || null,
+      lease_term:          leaseTerm || null,
       // Not gated on listing type: a sublease or a lease transfer is just as
       // much "for the 2027-2028 year" as a standard rental is.
       school_year_start:   schoolYear ? Number(schoolYear) : null,
@@ -637,15 +661,19 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
                     </div>
                   </div>
                 )}
-                {(property.sublease_start_date || property.sublease_end_date) && (
+                {termSummary(property) && (
                   <div className="detail-row" style={{ marginTop: '12px' }}>
                     <div className="detail-item">
-                      <div className="detail-label">Sublease Period</div>
-                      <div className="detail-value">
-                        {property.sublease_start_date ? new Date(property.sublease_start_date).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '—'}
-                        {' → '}
-                        {property.sublease_end_date ? new Date(property.sublease_end_date).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '—'}
-                      </div>
+                      <div className="detail-label">Term</div>
+                      <div className="detail-value">{termSummary(property)}</div>
+                    </div>
+                  </div>
+                )}
+                {occupancySummary(property) && (
+                  <div className="detail-row" style={{ marginTop: '12px' }}>
+                    <div className="detail-item">
+                      <div className="detail-label">What is on offer</div>
+                      <div className="detail-value">{occupancySummary(property)}</div>
                     </div>
                   </div>
                 )}
@@ -883,31 +911,51 @@ export default function ManagePropertyPage({ params }: { params: Promise<{ slug:
                 </div>
               </div>
 
-              {/* Sublease dates */}
-              {isSublease && (
-                <div className="form-row" style={{ marginTop: '4px' }}>
-                  <div className="fg">
-                    <label className="fl">Start Date</label>
-                    <input className="fi" type="date" value={subleaseStart} onChange={e => setSubleaseStart(e.target.value)} />
-                  </div>
-                  <div className="fg">
-                    <label className="fl">End Date</label>
-                    <input className="fi" type="date" value={subleaseEnd} onChange={e => setSubleaseEnd(e.target.value)} />
+              {/* ── The term ──────────────────────────────────────────
+                  One set of fields for every listing type. There used to be
+                  two — "Start Date / End Date" for a sublease and "Available
+                  From" for a standard rental — writing the same fact into two
+                  different columns, so changing a listing's type blanked the
+                  date it already had. */}
+              <div className="form-row" style={{ marginTop: '4px' }}>
+                <div className="fg">
+                  <label className="fl">
+                    Move-in date {termRequired && <span style={{ color: '#b91c1c' }}>*</span>}
+                  </label>
+                  <input className="fi" type="date" value={availableFrom} onChange={e => setAvailableFrom(e.target.value)} />
+                  <div className="form-hint">The first day they can move in.</div>
+                </div>
+                <div className="fg">
+                  <label className="fl">
+                    End date {termRequired && <span style={{ color: '#b91c1c' }}>*</span>}
+                  </label>
+                  <input className="fi" type="date" value={leaseEnd} onChange={e => setLeaseEnd(e.target.value)} />
+                  <div className="form-hint">
+                    {termRequired
+                      ? 'When the sublease or handed-off lease ends.'
+                      : 'Leave blank if the lease is open-ended.'}
                   </div>
                 </div>
-              )}
+              </div>
 
-              {/* Available from — standard rentals */}
-              {listingType === 'standard_rental' && (
-                <div className="fg" style={{ marginTop: '8px', maxWidth: 220 }}>
-                  <label className="fl">Available From</label>
-                  <input
-                    className="fi"
-                    type="date"
-                    value={availableFrom}
-                    onChange={e => setAvailableFrom(e.target.value)}
-                  />
-                  <div className="form-hint">Shown on the listing so renters know when they can move in.</div>
+              <div className="fg" style={{ marginTop: '8px', maxWidth: 280 }}>
+                <label className="fl">Lease length</label>
+                <select className="fi" value={leaseTerm} onChange={e => setLeaseTerm(e.target.value)}>
+                  <option value="">Don&apos;t show a lease length</option>
+                  {LEASE_TERMS.map(t => (
+                    <option key={t.value} value={t.value}>{t.label}</option>
+                  ))}
+                </select>
+                <div className="form-hint">
+                  {termPreview
+                    ? <>Renters will see <strong>{termPreview}</strong>.</>
+                    : 'Shown on the listing, the search card and any post we build for you.'}
+                </div>
+              </div>
+
+              {termProblems.length > 0 && (
+                <div className="alert-err" style={{ marginTop: 10 }}>
+                  {termProblems.map(m => <div key={m}>{m}</div>)}
                 </div>
               )}
 

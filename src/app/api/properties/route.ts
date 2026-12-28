@@ -43,7 +43,9 @@ type Body = {
   listing_type?: 'standard_rental' | 'sublease' | 'lease_transfer'
   unit_type?: string | null
   roommates_count?: number | null
-  sublease_end_date?: string | null
+  lease_end_date?: string | null
+  lease_term?: string | null
+  room_share?: string | null
   beds?: number
   baths?: number
   sqft?: string
@@ -130,7 +132,12 @@ export async function POST(req: Request) {
       listing_type: body.listing_type,
       unit_type: body.unit_type ?? null,
       roommates_count: body.roommates_count ?? null,
-      sublease_end_date: body.sublease_end_date ?? null,
+      lease_end_date: body.lease_end_date ?? null,
+      // The term and the share. Both are constrained in the database, so an
+      // unknown value fails the insert rather than being stored and printed
+      // back as a label nothing recognises.
+      lease_term: body.lease_term ?? null,
+      room_share: body.room_share ?? null,
       beds: body.beds ?? 1,
       baths: body.baths ?? 1,
       sqft: body.sqft ?? '',

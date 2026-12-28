@@ -50,7 +50,6 @@ const listing = (over = {}) => ({
   listing_type: 'standard_rental',
   utilities_included: false,
   available_from: null,
-  sublease_start_date: null,
   tags: [],
   images: [],
   rooms: [],

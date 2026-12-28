@@ -42,7 +42,6 @@ interface ParsedPost {
   totalRooms: string
   listingType: string
   unitType: string
-  subleaseStartDate: string
   subleaseEndDate: string
   moveInDate: string
   tags: string[]
@@ -93,16 +92,15 @@ function parseFBPost(raw: string): ParsedPost {
   if (unitType) detected.push('unitType')
 
   // Dates ──────────────────────────────────────────────────────────────────────
-  let subleaseStartDate = '', subleaseEndDate = '', moveInDate = ''
+  let subleaseEndDate = '', moveInDate = ''
   // Range: "Available: May 8, 2025 - July 31st, 2025"
   const dateRangeMatch = text.match(
     /[Aa]vailable:?\s*([A-Za-z]+\s+\d+(?:st|nd|rd|th)?,?\s*(?:\d{4})?)\s*[-–—]+\s*([A-Za-z]+\s+\d+(?:st|nd|rd|th)?,?\s*(?:\d{4})?)/i
   )
   if (dateRangeMatch) {
-    subleaseStartDate = parseMonthDate(dateRangeMatch[1])
+    moveInDate = parseMonthDate(dateRangeMatch[1])
     subleaseEndDate = parseMonthDate(dateRangeMatch[2])
-    if (subleaseStartDate) moveInDate = subleaseStartDate
-    if (subleaseEndDate) { listingType = 'sublease'; detected.push('subleaseStartDate', 'subleaseEndDate') }
+    if (subleaseEndDate) { listingType = 'sublease'; detected.push('moveInDate', 'subleaseEndDate') }
   } else {
     const singleDateMatch = text.match(/[Aa]vailable:?\s*([A-Za-z]+\s+\d+(?:st|nd|rd|th)?,?\s*(?:\d{4})?)/i)
     if (singleDateMatch) { moveInDate = parseMonthDate(singleDateMatch[1]); if (moveInDate) detected.push('moveInDate') }
@@ -185,7 +183,6 @@ function parseFBPost(raw: string): ParsedPost {
     totalRooms,
     listingType,
     unitType,
-    subleaseStartDate,
     subleaseEndDate,
     moveInDate,
     tags: dedupedTags,
@@ -226,7 +223,6 @@ export default function AdminNewPropertyPage() {
   const [totalRooms, setTotalRooms] = useState('1')
   const [available, setAvailable] = useState('1')
   const [asuDistance, setAsuDistance] = useState('')
-  const [subleaseStartDate, setSubleaseStartDate] = useState('')
   const [subleaseEndDate, setSubleaseEndDate] = useState('')
   const [moveInDate, setMoveInDate] = useState('')
   const [mapEmbedUrl, setMapEmbedUrl] = useState('')
@@ -299,7 +295,6 @@ export default function AdminNewPropertyPage() {
     if (parsed.totalRooms) setTotalRooms(parsed.totalRooms)
     if (parsed.listingType) setListingType(parsed.listingType)
     if (parsed.unitType) setUnitType(parsed.unitType)
-    if (parsed.subleaseStartDate) setSubleaseStartDate(parsed.subleaseStartDate)
     if (parsed.subleaseEndDate) setSubleaseEndDate(parsed.subleaseEndDate)
     if (parsed.moveInDate) setMoveInDate(parsed.moveInDate)
     if (parsed.tags.length > 0) setTags(parsed.tags)
@@ -359,9 +354,8 @@ export default function AdminNewPropertyPage() {
         total_rooms: Number(totalRooms) || 1,
         available: Number(available) || 1,
         asu_distance: Number(asuDistance) || 0,
-        sublease_start_date: subleaseStartDate || null,
-        sublease_end_date: subleaseEndDate || null,
-        move_in_date: moveInDate || null,
+        available_from: moveInDate || null,
+        lease_end_date: subleaseEndDate || null,
         map_embed_url: mapEmbedUrl.trim(),
         lat: Number(lat) || 0,
         lng: Number(lng) || 0,
@@ -394,7 +388,7 @@ export default function AdminNewPropertyPage() {
     setName(''); setAddress(''); setDescription(''); setPrice('')
     setBeds('1'); setBaths('1'); setTotalRooms('1'); setAvailable('1')
     setSqft(''); setSecurityDeposit(''); setAsuDistance('')
-    setSubleaseStartDate(''); setSubleaseEndDate(''); setMoveInDate('')
+    setSubleaseEndDate(''); setMoveInDate('')
     setMapEmbedUrl(''); setLat(''); setLng(''); setListingType('standard_rental'); setUnitType('')
     setTags([]); setAsuReasons([]); setNearbyRows([{ place: '', travel_time: '' }])
     setPendingFiles([]); setPreviewUrls([])
@@ -708,9 +702,9 @@ export default function AdminNewPropertyPage() {
             <div className="anp-row three" style={{ marginTop: '14px' }}>
               <div className="anp-field">
                 <label className="anp-label">
-                  Available From{isAutoFilled('subleaseStartDate') && <span className="auto-badge">auto</span>}
+                  Available From{isAutoFilled('moveInDate') && <span className="auto-badge">auto</span>}
                 </label>
-                <input className={`anp-input${isAutoFilled('subleaseStartDate') ? ' auto' : ''}`} type="date" value={subleaseStartDate} onChange={e => setSubleaseStartDate(e.target.value)} />
+                <input className={`anp-input${isAutoFilled('moveInDate') ? ' auto' : ''}`} type="date" value={moveInDate} onChange={e => setMoveInDate(e.target.value)} />
               </div>
               <div className="anp-field">
                 <label className="anp-label">

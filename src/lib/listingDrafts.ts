@@ -339,6 +339,8 @@ export type DraftForMapping = {
   utilities_included: boolean
   available_from: string | null
   term_end: string | null
+  lease_length: LeaseLength | null
+  room_share: RoomShare | null
   asu_distance: number | null
   roommates_staying: number | null
   title: string | null
@@ -378,7 +380,17 @@ export function draftToPropertyInput(d: DraftForMapping) {
     // wizard used it as "rooms you're subleasing", which is how single-room
     // subleases ended up stored as one-bedroom homes.
     roommates_count: d.roommates_staying,
-    sublease_end_date: hasFixedTerm(d.post_kind) ? d.term_end : null,
+    // The term, at last. `lease_length` and `room_share` have been on this
+    // form since it shipped and were dropped on the floor at publish, because
+    // `properties` had no column for either. They do now — see
+    // src/lib/leaseTerms.ts, which owns every label either one is printed with.
+    //
+    // The end date is kept for fixed-term posts only: a 12-month standard
+    // rental answers "how long" with `lease_term`, and writing the sublease
+    // form's `term_end` onto one would invent an end date nobody gave.
+    lease_end_date: hasFixedTerm(d.post_kind) ? d.term_end : null,
+    lease_term: d.lease_length,
+    room_share: d.room_share,
     beds: total ?? 1,
     baths: d.bathrooms ?? 1,
     sqft: d.sqft || '',
@@ -597,6 +609,20 @@ export function validateDraft(d: DraftInput): Record<string, string> {
     e.term_end = d.post_kind === 'sublease'
       ? 'When does the sublease end? A sublease with no end date gets no replies.'
       : 'When does the lease you are handing off end?'
+  }
+
+  // Both ends, or neither is much use. "Can I move in before my own lease
+  // starts" and "am I out before the fall" are the two questions a student
+  // asks of a sublease, and a post that answers only the second one gets the
+  // first one in the DMs — or gets skipped. The end date has been required
+  // here since this form shipped; the start date never was, which is why most
+  // of the subleases in the database cannot say when they begin.
+  if (hasFixedTerm(d.post_kind) && !d.available_from) {
+    e.available_from = 'When can they move in? A sublease with no start date gets no replies.'
+  }
+
+  if (d.available_from && d.term_end && d.term_end <= d.available_from) {
+    e.term_end = 'The end date has to come after the move-in date.'
   }
 
   // The listing publishes the moment this form is submitted, so the address

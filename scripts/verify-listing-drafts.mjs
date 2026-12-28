@@ -155,12 +155,12 @@ check('whole place maps to standard_rental', listingTypeFor('whole_place'), 'sta
 
 {
   const p = draftToPropertyInput(draft())
-  check('a sublease carries its end date', p.sublease_end_date, '2027-08-01')
+  check('a sublease carries its end date', p.lease_end_date, '2027-08-01')
 }
 {
   // A standard rental has no term end to carry, even if the draft holds one.
   const p = draftToPropertyInput(draft({ post_kind: 'whole_place', bedrooms_offered: 4 }))
-  check('a standard rental carries no sublease end date', p.sublease_end_date, null)
+  check('a standard rental carries no lease end date', p.lease_end_date, null)
 }
 
 // ── COMMUTE → MILES ───────────────────────────────────────────────────────────
@@ -191,6 +191,9 @@ const filled = (over = {}) => ({
   total_bedrooms: 4,
   bedrooms_offered: 1,
   rent: 650,
+  // Both ends of the term: a sublease is required to say when it starts as
+  // well as when it ends.
+  available_from: '2027-01-05',
   term_end: '2027-08-01',
   // Required since the form publishes on submit: a listing has to be
   // somewhere. Either this or `complex_name`.
@@ -224,6 +227,18 @@ checkThat('a sublease with no end date is rejected',
 checkThat('a standard rental with no end date is fine',
   !('term_end' in validateDraft(filled({ post_kind: 'whole_place', term_end: '' }))))
 
+// Both ends of the term, not just the far one. "Can I move in before my own
+// lease starts" is the other half of what a student asks a sublease, and the
+// form only ever required the answer to the second half.
+checkThat('a sublease with no move-in date is rejected',
+  'available_from' in validateDraft(filled({ available_from: '' })))
+
+checkThat('a whole-place post with no move-in date is fine',
+  !('available_from' in validateDraft(filled({ post_kind: 'whole_place', available_from: '' }))))
+
+checkThat('a term that ends before it starts is rejected',
+  'term_end' in validateDraft(filled({ available_from: '2027-08-01', term_end: '2027-01-05' })))
+
 checkThat('no rent is an error', 'rent' in validateDraft(filled({ rent: null })))
 checkThat('no name is an error', 'first_name' in validateDraft(filled({ first_name: '  ' })))
 checkThat('a bad email is an error', 'email' in validateDraft(filled({ email: 'maya@asu' })))
@@ -231,9 +246,10 @@ checkThat('a bad email is an error', 'email' in validateDraft(filled({ email: 'm
 // Everything else must advance freely. A Continue button greyed out over an
 // optional question is the most common way a form like this loses people.
 const optionalsBlank = validateDraft(filled({
+  post_kind: 'whole_place',
   place_type: null, bathrooms: null, furnished: null, room_share: null,
   complex_name: '', commute_mode: null, commute_minutes: null,
-  available_from: '', lease_length: null, title: '', description: '',
+  available_from: '', term_end: '', lease_length: null, title: '', description: '',
   amenities: [], pets_allowed: null, landlord_approval: null, phone: '',
   preferred_contact: null, school: '', photo_count: 0,
 }))
