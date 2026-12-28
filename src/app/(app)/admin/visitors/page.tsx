@@ -15,8 +15,23 @@
 //     tooltip says "people that day" for exactly that reason.
 
 import { useEffect, useState, useCallback, useRef, Fragment } from 'react'
+import dynamic from 'next/dynamic'
 import { supabase } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
+import type { VisitorGeography, ConsentLifetime, GeoBreakdown } from '@/lib/visitorGeography'
+
+// Leaflet, MapLibre and the campus geometry are a large chunk, and most visits
+// to this page are about traffic rather than geography. It loads when the
+// Geography tab is opened and not before — `verify:admin-weight` measures the
+// eager JS of this route and a static import here would show up in it.
+const VisitorMap = dynamic(() => import('@/components/admin/VisitorMap'), {
+  ssr: false,
+  loading: () => (
+    <div style={{ height: 480, background: '#faf9f6', border: '1px solid #ece9e2', borderRadius: 14, display: 'grid', placeItems: 'center', color: '#9b9b9b', fontSize: 13 }}>
+      Loading the map…
+    </div>
+  ),
+})
 
 type Visit = {
   id: string
@@ -44,6 +59,18 @@ type Visitor = {
   paths: string[]
   visits: Visit[]
   journeyTruncated?: boolean
+
+  // Geography, resolved server-side. `location_source` is not decoration: a
+  // city sourced from an IP and a city the visitor shared are different claims
+  // and the table says which one each row is.
+  location: string | null
+  location_source: 'consented' | 'network' | 'none'
+  geo_consent: string | null
+  point: { lat: number; lng: number } | null
+  miles_from_campus: number | null
+  timezone: string | null
+  browser_locale: string | null
+  accuracy_m: number | null
 }
 
 type Metric = { value: number; prev: number; deltaPct: number | null }
@@ -329,12 +356,312 @@ function BreakdownCard({
   )
 }
 
+// ─── Geography ───────────────────────────────────────────────────────────────
+//
+// Everything in this section obeys one display rule: a geographic figure is
+// never shown without the source behind it. The site has two, they are of
+// very different quality, and an admin reading "1,100 visitors in Tempe"
+// without knowing that 1,040 of those are IP guesses will act on a number
+// that is mostly their own network's opinion.
+
+/** The two sources, as the reader meets them. */
+const SOURCE_LABEL: Record<'consented' | 'network' | 'none', string> = {
+  consented: 'Shared by the visitor',
+  network: 'From their IP',
+  none: 'Unknown',
+}
+
+const TEAL = VISITORS
+
+function SourceBadge({ source }: { source: 'consented' | 'network' | 'none' }) {
+  const style: React.CSSProperties =
+    source === 'consented'
+      ? { background: '#e4f0f3', color: '#0f5564' }
+      : source === 'network'
+        ? { background: '#f1efe9', color: MUTED }
+        : { background: '#f7f6f2', color: FAINT }
+  return (
+    <span
+      style={{
+        display: 'inline-block', padding: '1px 7px', borderRadius: 999,
+        fontSize: 10.5, fontWeight: 700, letterSpacing: 0.2, whiteSpace: 'nowrap', ...style,
+      }}
+      title={
+        source === 'consented'
+          ? 'This came from the browser’s Geolocation API, with permission'
+          : source === 'network'
+            ? 'This is the edge network’s guess from the IP address. A VPN or a campus network can place it in another state.'
+            : 'No location was available for this visitor'
+      }
+    >
+      {SOURCE_LABEL[source]}
+    </span>
+  )
+}
+
+const CONSENT_LABEL: Record<string, string> = {
+  granted: 'Shared location',
+  denied: 'Blocked location',
+  dismissed: 'Dismissed the ask',
+  prompt: 'Asked, no answer',
+  unsupported: 'Cannot be asked',
+  unavailable: 'Agreed, no fix',
+}
+
+/** A share-of-whole bar that labels its own denominator. */
+function CoverageBar({ geography }: { geography: VisitorGeography }) {
+  const c = geography.coverage
+  const total = Math.max(1, c.hits)
+  const segments = [
+    { key: 'consented', label: 'Shared by the visitor', value: c.consentedHits, color: TEAL },
+    { key: 'network', label: 'IP guess only', value: c.networkHits, color: '#c9c4b9' },
+    { key: 'none', label: 'No location at all', value: c.noLocationHits, color: '#f1efe9' },
+  ].filter(s => s.value > 0)
+
+  return (
+    <div style={{ background: '#fff', border: `1px solid ${LINE}`, borderRadius: 14, padding: '16px 18px' }}>
+      <div style={{ fontSize: 13.5, fontWeight: 800, color: INK }}>How well we know where they are</div>
+      <div style={{ fontSize: 11.5, color: FAINT, margin: '2px 0 12px' }}>
+        Share of this window&apos;s {n(c.hits)} page views, by source
+      </div>
+
+      <div style={{ display: 'flex', height: 12, borderRadius: 6, overflow: 'hidden', background: '#f7f6f2', marginBottom: 12 }}>
+        {segments.map(s => (
+          <div key={s.key} style={{ width: `${(s.value / total) * 100}%`, background: s.color }} title={`${s.label}: ${n(s.value)}`} />
+        ))}
+      </div>
+
+      {segments.map(s => (
+        <div key={s.key} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 12.5, color: INK, marginBottom: 6 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <span style={{ width: 10, height: 10, borderRadius: 3, background: s.color, border: s.color === '#f1efe9' ? '1px solid #e2dfd7' : 'none' }} />
+            {s.label}
+          </span>
+          <span style={{ color: MUTED, fontVariantNumeric: 'tabular-nums' }}>
+            {n(s.value)} <span style={{ color: FAINT }}>· {Math.round((s.value / total) * 1000) / 10}%</span>
+          </span>
+        </div>
+      ))}
+
+      <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${LINE}`, fontSize: 12.5, color: MUTED, lineHeight: 1.6 }}>
+        <div>
+          <strong style={{ color: INK }}>{n(c.consentedVisitors)}</strong> of{' '}
+          <strong style={{ color: INK }}>{n(c.visitors)}</strong> visitors shared a real position
+        </div>
+        <div>
+          <strong style={{ color: INK }}>{n(c.locatedVisitors)}</strong> could be placed at all
+          {c.locatedPct !== null && ` (${c.locatedPct}%)`}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Asked → answered. The denominator is the people who saw the card. */
+function ConsentCard({
+  consent, lifetime,
+}: { consent: VisitorGeography['consent']; lifetime: ConsentLifetime | null }) {
+  const rows = [
+    { label: 'Shared their location', value: consent.granted, color: '#166534' },
+    { label: 'Blocked it in the browser', value: consent.denied, color: '#b91c1c' },
+    { label: 'Dismissed the card', value: consent.dismissed, color: '#b4791f' },
+    { label: 'Asked, never answered', value: consent.pending, color: MUTED },
+    { label: 'Agreed, but no fix arrived', value: consent.unavailable, color: MUTED },
+  ].filter(r => r.value > 0)
+
+  return (
+    <div style={{ background: '#fff', border: `1px solid ${LINE}`, borderRadius: 14, padding: '16px 18px' }}>
+      <div style={{ fontSize: 13.5, fontWeight: 800, color: INK }}>The location ask</div>
+      <div style={{ fontSize: 11.5, color: FAINT, margin: '2px 0 12px' }}>
+        What happened when we put the question to this window&apos;s visitors
+      </div>
+
+      {consent.asked === 0 ? (
+        <div style={{ fontSize: 13, color: MUTED, lineHeight: 1.6 }}>
+          Nobody in this window has been asked yet. The card appears after 9 seconds on the
+          home page, browse and listing pages, and at most twice per browser — so a figure
+          here needs a few days of traffic before it means anything.
+        </div>
+      ) : (
+        <>
+          <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', marginBottom: 14 }}>
+            <div>
+              <div style={{ fontSize: 30, fontWeight: 800, color: INK, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
+                {consent.grantRate === null ? '—' : `${consent.grantRate}%`}
+              </div>
+              <div style={{ fontSize: 11.5, color: FAINT }}>said yes, of {n(consent.asked)} asked</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 30, fontWeight: 800, color: MUTED, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
+                {consent.reach === null ? '—' : `${consent.reach}%`}
+              </div>
+              <div style={{ fontSize: 11.5, color: FAINT }}>of visitors were asked at all</div>
+            </div>
+          </div>
+
+          {rows.map(r => (
+            <div key={r.label} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 12.5, color: INK, marginBottom: 6 }}>
+              <span>{r.label}</span>
+              <span style={{ color: r.color, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{n(r.value)}</span>
+            </div>
+          ))}
+        </>
+      )}
+
+      <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${LINE}`, fontSize: 12, color: MUTED, lineHeight: 1.6 }}>
+        <div>
+          <strong style={{ color: INK }}>{n(consent.neverAsked)}</strong> visitors were never asked —
+          they only saw pages the card does not appear on, or they left first.
+        </div>
+        {consent.unsupported > 0 && (
+          <div>
+            <strong style={{ color: INK }}>{n(consent.unsupported)}</strong> use a browser that cannot
+            be asked. They are excluded from the rate above.
+          </div>
+        )}
+        {lifetime && lifetime.browsers > 0 && (
+          <div style={{ marginTop: 6, color: FAINT }}>
+            All time: {n(lifetime.granted)} of {n(lifetime.browsers)} browsers shared a location
+            {lifetime.grantRate !== null && ` (${lifetime.grantRate}% of those asked)`} ·{' '}
+            {n(lifetime.withFix)} are holding a usable position, {n(lifetime.identified)} of them with an email attached.
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** How far out people are, in the bands a housing decision turns on. */
+function DistanceCard({ geography }: { geography: VisitorGeography }) {
+  const rows = geography.distance
+  const top = Math.max(1, ...rows.map(r => r.visitors))
+  const placed = geography.coverage.locatedVisitors
+
+  return (
+    <div style={{ background: '#fff', border: `1px solid ${LINE}`, borderRadius: 14, padding: '16px 18px' }}>
+      <div style={{ fontSize: 13.5, fontWeight: 800, color: INK }}>Distance from campus</div>
+      <div style={{ fontSize: 11.5, color: FAINT, margin: '2px 0 12px' }}>
+        Straight-line miles to ASU Tempe, for the {n(placed)} visitor{placed === 1 ? '' : 's'} we could place
+        {geography.medianMilesFromCampus !== null && ` · median ${geography.medianMilesFromCampus} mi`}
+      </div>
+
+      {rows.length === 0 && <div style={{ fontSize: 13, color: FAINT }}>No located visitors in this window.</div>}
+
+      {rows.map(r => (
+        <div key={r.band} style={{ marginBottom: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 12.5, color: INK, marginBottom: 3 }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.label}</span>
+            <span style={{ color: MUTED, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+              {n(r.visitors)} <span style={{ color: FAINT }}>· {r.pct}%</span>
+            </span>
+          </div>
+          <div style={{ height: 6, background: '#f4f2ec', borderRadius: 4, overflow: 'hidden' }}>
+            <div style={{ width: `${(r.visitors / top) * 100}%`, height: '100%', background: TEAL, opacity: 0.7, borderRadius: 4 }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * A place breakdown that carries its own source mix.
+ *
+ * The small print under each row is the share of its page views that came from
+ * a consented coordinate rather than an IP. A city at 0% is a city nobody has
+ * confirmed they are in.
+ */
+function PlaceCard({
+  title, note, rows, denominator, empty,
+}: {
+  title: string
+  note: string
+  rows: GeoBreakdown[]
+  denominator: 'located views' | 'all views'
+  empty: string
+}) {
+  const top = Math.max(1, ...rows.map(r => r.hits))
+  return (
+    <div style={{ background: '#fff', border: `1px solid ${LINE}`, borderRadius: 14, padding: '16px 18px' }}>
+      <div style={{ fontSize: 13.5, fontWeight: 800, color: INK }}>{title}</div>
+      <div style={{ fontSize: 11.5, color: FAINT, margin: '2px 0 12px' }}>
+        {note} · % of {denominator}
+      </div>
+      {rows.length === 0 && <div style={{ fontSize: 13, color: FAINT }}>{empty}</div>}
+      {rows.map(r => {
+        const sharedPct = r.hits > 0 ? Math.round((r.consentedHits / r.hits) * 100) : 0
+        return (
+          <div key={r.key} style={{ marginBottom: 11 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 12.5, color: INK, marginBottom: 3 }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.label}</span>
+              <span style={{ color: MUTED, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                {n(r.visitors)} <span style={{ color: FAINT }}>· {r.pct}%</span>
+              </span>
+            </div>
+            <div style={{ height: 6, background: '#f4f2ec', borderRadius: 4, overflow: 'hidden', display: 'flex' }}>
+              {/* The confirmed part of the bar is drawn solid inside the whole,
+                  so the eye reads "how much of this do we actually know". */}
+              <div style={{ width: `${(r.hits / top) * 100}%`, height: '100%', background: '#ded9cf', borderRadius: 4, position: 'relative' }}>
+                <div style={{ width: `${sharedPct}%`, height: '100%', background: TEAL, borderRadius: 4 }} />
+              </div>
+            </div>
+            <div style={{ fontSize: 10.5, color: FAINT, marginTop: 3 }}>
+              {sharedPct === 0
+                ? 'all from IP addresses'
+                : sharedPct === 100
+                  ? 'all shared by visitors'
+                  : `${sharedPct}% shared by visitors, the rest from IP`}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Local vs not, and the honest third bucket for everyone we cannot place. */
+function HomeStateCard({ geography }: { geography: VisitorGeography }) {
+  const { inState, outOfState, unknownRegion } = geography
+  const placed = inState + outOfState
+  return (
+    <div style={{ background: '#fff', border: `1px solid ${LINE}`, borderRadius: 14, padding: '16px 18px' }}>
+      <div style={{ fontSize: 13.5, fontWeight: 800, color: INK }}>In Arizona, or not</div>
+      <div style={{ fontSize: 11.5, color: FAINT, margin: '2px 0 14px' }}>
+        By each visitor&apos;s best-known location
+      </div>
+
+      {placed === 0 ? (
+        <div style={{ fontSize: 13, color: FAINT }}>No visitor in this window could be placed in a state.</div>
+      ) : (
+        <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
+          <div>
+            <div style={{ fontSize: 32, fontWeight: 800, color: INK, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>{n(inState)}</div>
+            <div style={{ fontSize: 11.5, color: FAINT }}>in Arizona ({Math.round((inState / placed) * 100)}% of placed)</div>
+          </div>
+          <div>
+            <div style={{ fontSize: 32, fontWeight: 800, color: MUTED, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>{n(outOfState)}</div>
+            <div style={{ fontSize: 11.5, color: FAINT }}>outside it — out-of-state demand</div>
+          </div>
+        </div>
+      )}
+
+      <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${LINE}`, fontSize: 12, color: MUTED, lineHeight: 1.6 }}>
+        <strong style={{ color: INK }}>{n(unknownRegion)}</strong> visitors could not be placed in a state
+        at all. They are counted here rather than split between the two columns — a guess about
+        where somebody lives is the one thing this page will not do.
+      </div>
+    </div>
+  )
+}
+
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 export default function VisitorsPage() {
   const router = useRouter()
   const [visitors, setVisitors] = useState<Visitor[]>([])
   const [analytics, setAnalytics] = useState<Analytics | null>(null)
+  const [geography, setGeography] = useState<VisitorGeography | null>(null)
+  const [consentLifetime, setConsentLifetime] = useState<ConsentLifetime | null>(null)
   const [lifetime, setLifetime] = useState<Lifetime | null>(null)
   const [pageInfo, setPageInfo] = useState<PageInfo | null>(null)
   const [loading, setLoading] = useState(true)
@@ -342,6 +669,13 @@ export default function VisitorsPage() {
   const [error, setError] = useState<string | null>(null)
 
   const [days, setDays] = useState<Window>(30)
+  /**
+   * Which half of the page is on screen. Geography is a tab rather than more
+   * cards down the page for two reasons: the map's libraries are only loaded
+   * when it is opened, and twelve breakdown cards in one column is a screen
+   * nobody reads to the bottom of.
+   */
+  const [view, setView] = useState<'traffic' | 'geography'>('traffic')
   const [filter, setFilter] = useState<'all' | 'identified'>('all')
   const [query, setQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
@@ -379,6 +713,8 @@ export default function VisitorsPage() {
       const data = await res.json()
       setVisitors(data.visitors || [])
       setAnalytics(data.analytics || null)
+      setGeography(data.geography || null)
+      setConsentLifetime(data.consentLifetime || null)
       setLifetime(data.lifetime || null)
       setPageInfo(data.page || null)
       setExpanded(null)
@@ -439,7 +775,29 @@ export default function VisitorsPage() {
       {error && <p style={{ color: '#b91c1c', fontWeight: 600, marginTop: 20 }}>{error}</p>}
       {loading && <p style={{ color: MUTED, marginTop: 20 }}>Loading…</p>}
 
-      {!loading && !error && a && (
+      {!loading && !error && (
+        <div style={{ display: 'flex', gap: 4, background: '#f1efe9', borderRadius: 9, padding: 3, margin: '20px 0 0', width: 'fit-content' }}>
+          {([
+            ['traffic', 'Traffic'],
+            ['geography', 'Where they are'],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setView(id)}
+              style={{
+                padding: '7px 16px', borderRadius: 7, border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600,
+                background: view === id ? '#fff' : 'transparent',
+                color: view === id ? INK : MUTED,
+                boxShadow: view === id ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!loading && !error && a && view === 'traffic' && (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14, margin: '20px 0 16px' }}>
             <StatTile
@@ -497,6 +855,80 @@ export default function VisitorsPage() {
         </>
       )}
 
+      {!loading && !error && view === 'geography' && geography && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14, margin: '20px 0 16px' }}>
+            <CoverageBar geography={geography} />
+            <ConsentCard consent={geography.consent} lifetime={consentLifetime} />
+            <HomeStateCard geography={geography} />
+          </div>
+
+          <div style={{ marginBottom: 16 }}>
+            <VisitorMap points={geography.points} truncated={geography.pointsTruncated} days={days} />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14, marginBottom: 16 }}>
+            <DistanceCard geography={geography} />
+            <PlaceCard
+              title="Cities"
+              note={`Last ${days}d`}
+              rows={geography.cities}
+              denominator="located views"
+              empty="Nothing located in this window."
+            />
+            <PlaceCard
+              title="States & regions"
+              note={`Last ${days}d`}
+              rows={geography.regions}
+              denominator="located views"
+              empty="Nothing located in this window."
+            />
+            <PlaceCard
+              title="Countries"
+              note={`Last ${days}d`}
+              rows={geography.countries}
+              denominator="located views"
+              empty="Nothing located in this window."
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14, marginBottom: 22 }}>
+            <PlaceCard
+              title="Time zones"
+              note="From the browser — no permission needed, and a VPN does not change it"
+              rows={geography.timezones}
+              denominator="all views"
+              empty="No timezone reported in this window."
+            />
+            <PlaceCard
+              title="Languages"
+              note="The browser's own language setting"
+              rows={geography.languages}
+              denominator="all views"
+              empty="No language reported in this window."
+            />
+            <PlaceCard
+              title="Neighborhoods"
+              note="Only available for visitors who shared a position"
+              rows={geography.neighborhoods}
+              denominator="located views"
+              empty="No shared positions in this window yet."
+            />
+            <PlaceCard
+              title="How precise the shared positions are"
+              note="The accuracy the browser itself stated"
+              rows={geography.precision}
+              denominator="located views"
+              empty="No shared positions in this window yet."
+            />
+          </div>
+        </>
+      )}
+
+      {!loading && !error && view === 'geography' && !geography && (
+        <p style={{ color: MUTED, marginTop: 20 }}>No geography for this window.</p>
+      )}
+
       {!loading && !error && (
         <>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '0 0 12px', flexWrap: 'wrap' }}>
@@ -552,7 +984,8 @@ export default function VisitorsPage() {
                 <thead>
                   <tr style={{ background: '#faf9f6', textAlign: 'left', color: MUTED }}>
                     <th style={th}>Visitor</th>
-                    <th style={th}>IP / Location</th>
+                    <th style={th}>Location</th>
+                    <th style={th}>IP</th>
                     <th style={th}>Device</th>
                     <th style={th}>Source</th>
                     <th style={th}>Views</th>
@@ -580,8 +1013,38 @@ export default function VisitorsPage() {
                             )}
                           </td>
                           <td style={td}>
-                            <div style={{ fontFamily: 'ui-monospace, monospace' }}>{v.ip || '—'}</div>
-                            <div style={{ fontSize: 11.5, color: FAINT }}>{v.ip_location || ''}</div>
+                            {v.location ? (
+                              <>
+                                <div style={{ color: INK }}>{v.location}</div>
+                                <div style={{ marginTop: 3, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                                  <SourceBadge source={v.location_source} />
+                                  {v.miles_from_campus !== null && (
+                                    <span style={{ fontSize: 11.5, color: FAINT }}>{v.miles_from_campus} mi from campus</span>
+                                  )}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <span style={{ color: FAINT, fontStyle: 'italic' }}>Not located</span>
+                                {v.geo_consent && (
+                                  <div style={{ fontSize: 11.5, color: FAINT, marginTop: 3 }}>
+                                    {CONSENT_LABEL[v.geo_consent] || v.geo_consent}
+                                  </div>
+                                )}
+                              </>
+                            )}
+                            {v.timezone && (
+                              <div style={{ fontSize: 11, color: '#bcb8ae', marginTop: 3 }}>{v.timezone}</div>
+                            )}
+                          </td>
+                          <td style={td}>
+                            <div style={{ fontFamily: 'ui-monospace, monospace', fontSize: 12.5 }}>{v.ip || '—'}</div>
+                            {/* The IP's own guess, kept visible even when a
+                                shared position has overridden it — the two
+                                disagreeing is itself worth seeing. */}
+                            {v.ip_location && v.ip_location !== v.location && (
+                              <div style={{ fontSize: 11.5, color: FAINT }}>{v.ip_location}</div>
+                            )}
                           </td>
                           <td style={{ ...td, textTransform: 'capitalize' }}>{v.device_type || '—'}</td>
                           <td style={td}>
@@ -608,7 +1071,7 @@ export default function VisitorsPage() {
                         </tr>
                         {open && (
                           <tr>
-                            <td colSpan={7} style={{ background: '#faf9f6', padding: '4px 16px 14px' }}>
+                            <td colSpan={8} style={{ background: '#faf9f6', padding: '4px 16px 14px' }}>
                               <div style={{ fontSize: 12, color: MUTED, margin: '8px 0 6px' }}>
                                 {v.visit_count} page view{v.visit_count === 1 ? '' : 's'} in this window · first seen {fmt(v.first_seen)}
                                 {v.journeyTruncated && ' · showing the most recent 60'}
@@ -629,7 +1092,7 @@ export default function VisitorsPage() {
                     )
                   })}
                   {visitors.length === 0 && (
-                    <tr><td colSpan={7} style={{ ...td, textAlign: 'center', color: FAINT, padding: 40 }}>
+                    <tr><td colSpan={8} style={{ ...td, textAlign: 'center', color: FAINT, padding: 40 }}>
                       No visitors match this window and search.
                     </td></tr>
                   )}

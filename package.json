@@ -72,6 +72,7 @@
     "verify:roundup": "EMAIL_UNSUBSCRIBE_SECRET=placeholder node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-weekly-roundup.mjs",
     "verify:promo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-promo.mjs",
     "verify:spotlight": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-spotlight.mjs",
+    "verify:visitor-geo": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-visitor-geo.mjs",
     "verify:featured": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-featured.mjs",
     "featured:preview": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/feature-paid-landlords.mjs",
     "featured:send": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/feature-paid-landlords.mjs --send",
