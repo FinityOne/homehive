@@ -140,12 +140,19 @@ export function drawPoster(
   spec: PosterSpec,
   size: PosterSize,
   photos: Map<string, HTMLImageElement>,
+  scale = 1,
 ) {
   const { w, h } = size
-  canvas.width = w
-  canvas.height = h
+  canvas.width = Math.round(w * scale)
+  canvas.height = Math.round(h * scale)
   const ctx = canvas.getContext('2d')
   if (!ctx) return
+  // Every coordinate below is a logical pixel (1080 wide); the export
+  // resolution is applied once, here, so no layout constant had to move to
+  // get a 2× file. See the note on `ExportScale` in src/lib/promoSpotlight.ts
+  // for why 1080 is not enough to survive Facebook's re-encode.
+  ctx.setTransform(scale, 0, 0, scale, 0, 0)
+  ctx.imageSmoothingQuality = 'high'
   const t = spec.theme
 
   const PAD = 64
@@ -383,6 +390,9 @@ export function drawPoster(
       ctx.fillText(ellipsize(ctx, card.path, tw), tx, ty)
     })
   })
+
+  // Reset, so a caller reusing the context is not silently scaled.
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
 }
 
 /** "Tour any of these → homehive.live" → lead + url, for two-tone footers. */
