@@ -12,6 +12,7 @@ import BrowseMap from '@/components/listing/BrowseMap'
 import PhotoPlaceholder from '@/components/listing/PhotoPlaceholder'
 import { needsPlaceholder } from '@/lib/listingPlaceholder'
 import { moveInLabel } from '@/lib/featuredHomes'
+import { roommateLine, shareChip } from '@/lib/leaseTerms'
 
 /*
  * ─────────────────────────────────────────────────────────────────────────────
@@ -147,14 +148,16 @@ function HomeCard({ home, onHover, rank, observe, selected = false, today, eager
 }) {
   const short    = TYPE_CONFIG[home.listing_type]?.short ?? null
   const isSub    = home.listing_type === 'sublease' || home.listing_type === 'lease_transfer'
-  const start    = fmtDate(home.sublease_start_date)
-  const end      = fmtDate(home.sublease_end_date)
+  const start    = fmtDate(home.available_from)
+  const end      = fmtDate(home.lease_end_date)
   // Rented homes only reach this list when the landlord kept them up for a
   // waitlist — label them so nobody inquires expecting a move-in date.
   const isRented = home.listing_status === 'rented'
   const dist     = distanceLabel(home.asu_distance)
   const moveIn   = moveInLabel(home, today)
   const perRoom  = home.rental_mode === 'by_room'
+  const share    = shareChip(home)
+  const mates    = roommateLine(home)
 
   // When. A sublease advertises its window, a rented home its waitlist, and
   // everything else the day you can move in. Exactly one of the three.
@@ -207,14 +210,18 @@ function HomeCard({ home, onHover, rank, observe, selected = false, today, eager
           </span>
           {dist && <span className="hc2-dist">{dist}</span>}
         </div>
-        {/* 2. How much of it. */}
+        {/* 2. How much of it. The share leads, because "$650" over "4 bd"
+               reads as a four-bedroom house for $650 and the listing is one
+               bedroom of one. `shareChip` prints nothing when the place is
+               going whole, which is when "4 bd" is already the truth. */}
         <div className="hc2-facts">
           {[
-            home.beds > 0 ? `${home.beds} bd` : null,
+            share ?? (home.beds > 0 ? `${home.beds} bd` : null),
             home.baths > 0 ? `${home.baths} ba` : null,
             home.sqft ? `${home.sqft} sqft` : null,
           ].filter(Boolean).join(' · ')}
         </div>
+        {mates && <div className="hc2-facts">{mates}</div>}
         {/* 3. Which place, and where. */}
         <div className="hc2-name">{home.name}</div>
         <div className="hc2-where">{whereLine(home.address)}</div>

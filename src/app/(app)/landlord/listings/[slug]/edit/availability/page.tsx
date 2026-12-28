@@ -6,6 +6,10 @@ import { useRouter } from 'next/navigation'
 import { getOwnerPropertyBySlug, updatePropertyCore, Property } from '@/lib/properties'
 import ListingStatusControl from '@/components/listings/ListingStatusControl'
 import { schoolYearLabel, schoolYearLongLabel, schoolYearOptionsFor, schoolYearForDateString } from '@/lib/schoolYear'
+import {
+  LEASE_TERMS, ROOM_SHARE_OPTIONS, hasFixedTerm, leaseGaps, occupancySummary,
+  termAdvice, termOrderError, termSummary, type LeaseLength, type RoomShare,
+} from '@/lib/leaseTerms'
 import Link from 'next/link'
 import PageSkeleton from '@/components/loading/PageSkeleton'
 
@@ -23,6 +27,11 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
   const [totalRooms, setTotalRooms] = useState('')
   const [isFeatured, setIsFeatured] = useState(false)
   const [availableFrom, setAvailableFrom] = useState('')
+  const [leaseEnd, setLeaseEnd] = useState('')
+  const [leaseTerm, setLeaseTerm] = useState<LeaseLength | ''>('')
+  const [roomShare, setRoomShare] = useState<RoomShare | ''>('')
+  const [roommates, setRoommates] = useState('')
+  const [beds, setBeds] = useState('')
   const [schoolYear, setSchoolYear] = useState('')
 
   useEffect(() => { document.title = 'Availability — Landlord | HomeHive' }, [])
@@ -40,6 +49,11 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
       setTotalRooms(found.total_rooms?.toString() || '0')
       setIsFeatured(found.is_featured ?? false)
       setAvailableFrom(found.available_from ?? '')
+      setLeaseEnd(found.lease_end_date ?? '')
+      setLeaseTerm((found.lease_term as LeaseLength) ?? '')
+      setRoomShare((found.room_share as RoomShare) ?? '')
+      setRoommates(found.roommates_count != null ? String(found.roommates_count) : '')
+      setBeds(found.beds != null ? String(found.beds) : '')
       setSchoolYear(found.school_year_start != null ? String(found.school_year_start) : '')
       setLoading(false)
     }
@@ -51,8 +65,34 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
   const yearChoices = schoolYearOptionsFor(schoolYear ? Number(schoolYear) : null)
   const suggestedYear = schoolYearForDateString(availableFrom)
 
+  // Judged by the one model every door uses, so this form agrees with the
+  // wizard and the public form about what a sublease may not leave out.
+  const facts = {
+    listing_type: property?.listing_type ?? null,
+    available_from: availableFrom || null,
+    lease_end_date: leaseEnd || null,
+    lease_term: leaseTerm || null,
+    room_share: roomShare || null,
+    rental_mode: property?.rental_mode ?? null,
+    beds: Number(beds) || null,
+    available: Number(available) || null,
+    roommates_count: Number(roommates) || null,
+  }
+  const termRequired = hasFixedTerm(property?.listing_type)
+  const problems = [
+    ...leaseGaps(facts).map(g => g.message),
+    termOrderError(facts),
+  ].filter((m): m is string => !!m)
+  const advice = termAdvice(facts)
+  const termPreview = termSummary(facts)
+  const offerPreview = occupancySummary(facts)
+
   async function handleSave() {
     if (!property) return
+    if (problems.length > 0) {
+      setErrorMsg(problems[0])
+      return
+    }
     setSaving(true)
     setErrorMsg('')
     setSuccessMsg('')
@@ -66,6 +106,11 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
       // editorial decision made in the admin tools, and saving it from this
       // form would let a landlord put themselves on the home page.
       available_from: availableFrom || null,
+      lease_end_date: leaseEnd || null,
+      lease_term: leaseTerm || null,
+      room_share: roomShare || null,
+      roommates_count: roommates === '' ? null : Number(roommates),
+      beds: Number(beds) || property.beds,
       school_year_start: schoolYear ? Number(schoolYear) : null,
     })
 
@@ -150,20 +195,40 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
         {successMsg && <div className="alert-success">{successMsg}</div>}
         {errorMsg && <div className="alert-error">{errorMsg}</div>}
 
-        <div className="section-heading">Room Counts</div>
+        {problems.length > 0 && (
+          <div className="alert-error">
+            {problems.map(m => <div key={m}>{m}</div>)}
+          </div>
+        )}
+
+        <div className="section-heading">What&apos;s on offer</div>
 
         <div className="form-row">
           <div className="form-group">
-            <label className="form-label">Available Rooms</label>
+            <label className="form-label">Bedrooms in the whole place</label>
+            <input
+              className="form-input"
+              type="number"
+              min="0"
+              value={beds}
+              onChange={e => setBeds(e.target.value)}
+              placeholder="4"
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Bedrooms available</label>
             <input
               className="form-input"
               type="number"
               min="0"
               value={available}
               onChange={e => setAvailable(e.target.value)}
-              placeholder="2"
+              placeholder="1"
             />
           </div>
+        </div>
+
+        <div className="form-row">
           <div className="form-group">
             <label className="form-label">Total Rooms</label>
             <input
@@ -175,22 +240,95 @@ export default function EditAvailabilityPage({ params }: { params: Promise<{ slu
               placeholder="6"
             />
           </div>
-        </div>
-
-        <div className="section-heading">Move-In Date</div>
-
-        <div className="form-group">
-          <label className="form-label">Available From <span style={{ textTransform: 'none', fontWeight: 400, color: '#94a3b8' }}>(optional)</span></label>
-          <input
-            className="form-input"
-            type="date"
-            value={availableFrom}
-            onChange={e => setAvailableFrom(e.target.value)}
-          />
-          <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '5px' }}>
-            Shown prominently on your listing so renters know when they can move in.
+          <div className="form-group">
+            <label className="form-label">
+              Roommates already there <span style={{ textTransform: 'none', fontWeight: 400, color: '#94a3b8' }}>(not rooms)</span>
+            </label>
+            <input
+              className="form-input"
+              type="number"
+              min="0"
+              value={roommates}
+              onChange={e => setRoommates(e.target.value)}
+              placeholder="0"
+            />
           </div>
         </div>
+
+        <div className="form-group">
+          <label className="form-label">What the renter gets</label>
+          <select
+            className="form-input"
+            value={roomShare}
+            onChange={e => setRoomShare(e.target.value as RoomShare | '')}
+          >
+            <option value="">Not specified</option>
+            {ROOM_SHARE_OPTIONS.map(o => (
+              <option key={o.value} value={o.value}>{o.label} — {o.hint}</option>
+            ))}
+          </select>
+          {offerPreview && (
+            <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '5px' }}>
+              Renters will see <strong>{offerPreview}</strong>.
+            </div>
+          )}
+        </div>
+
+        <div className="section-heading">The term</div>
+
+        <div className="form-row">
+          <div className="form-group">
+            <label className="form-label">
+              Move-in date{termRequired
+                ? <span style={{ color: '#b91c1c' }}> *</span>
+                : <span style={{ textTransform: 'none', fontWeight: 400, color: '#94a3b8' }}> (optional)</span>}
+            </label>
+            <input
+              className="form-input"
+              type="date"
+              value={availableFrom}
+              onChange={e => setAvailableFrom(e.target.value)}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">
+              End date{termRequired
+                ? <span style={{ color: '#b91c1c' }}> *</span>
+                : <span style={{ textTransform: 'none', fontWeight: 400, color: '#94a3b8' }}> (optional)</span>}
+            </label>
+            <input
+              className="form-input"
+              type="date"
+              value={leaseEnd}
+              onChange={e => setLeaseEnd(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">Lease length</label>
+          <select
+            className="form-input"
+            value={leaseTerm}
+            onChange={e => setLeaseTerm(e.target.value as LeaseLength | '')}
+          >
+            <option value="">Not specified</option>
+            {LEASE_TERMS.map(t => (
+              <option key={t.value} value={t.value}>{t.label}</option>
+            ))}
+          </select>
+          <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '5px' }}>
+            {termPreview
+              ? <>Renters will see <strong>{termPreview}</strong>.</>
+              : 'Shown on your listing, the search card and any post we build for you.'}
+          </div>
+        </div>
+
+        {advice.length > 0 && (
+          <div style={{ fontSize: '12px', color: '#64748b', lineHeight: 1.5, margin: '-4px 0 18px' }}>
+            {advice.map(a => <div key={a}>· {a}</div>)}
+          </div>
+        )}
 
         <div className="section-heading">School Year</div>
 

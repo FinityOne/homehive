@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase'
 import { computeIsActive, type ListingStatus } from './listingStatus'
+import type { LeaseLength, RoomShare } from './leaseTerms'
 
 export type PropertyRoom = {
   id: string
@@ -34,8 +35,14 @@ export type Property = {
   created_at: string
   listing_type: 'standard_rental' | 'sublease' | 'lease_transfer'
   unit_type: 'room_in_house' | 'apartment' | 'condo' | 'studio' | null
+  /** How many people ALREADY LIVE THERE. Never a count of rooms on offer. */
   roommates_count: number | null
-  sublease_end_date: string | null
+  /** When the term ends. NULL = open-ended. See src/lib/leaseTerms.ts. */
+  lease_end_date: string | null
+  /** Named length of the term, for a listing with no fixed end date. */
+  lease_term: LeaseLength | null
+  /** What the renter gets: a private bedroom, a shared one, or the place. */
+  room_share: RoomShare | null
   is_test: boolean
   admin_status: 'pending' | 'active' | 'inactive' | 'test' | 'flagged' | 'rejected'
   /**
@@ -49,7 +56,6 @@ export type Property = {
   security_deposit: number | null
   claim_token: string | null
   is_claimable: boolean
-  sublease_start_date: string | null
   offer_amount: number | null
   offer_deadline: string | null
   offer_description: string | null
@@ -89,7 +95,9 @@ export type NewPropertyInput = {
   listing_type: 'standard_rental' | 'sublease' | 'lease_transfer'
   unit_type?: 'room_in_house' | 'apartment' | 'condo' | 'studio' | null
   roommates_count?: number | null
-  sublease_end_date?: string | null
+  lease_end_date?: string | null
+  lease_term?: LeaseLength | null
+  room_share?: RoomShare | null
   beds?: number
   baths?: number
   sqft?: string
@@ -579,7 +587,7 @@ export async function updatePropertyOffer(
 
 export async function updatePropertyCore(
   id: string,
-  updates: Partial<Pick<Property, 'name'|'address'|'description'|'price'|'total_rooms'|'available'|'beds'|'baths'|'sqft'|'asu_distance'|'lat'|'lng'|'map_embed_url'|'asu_score'|'is_active'|'is_featured'|'security_deposit'|'utilities_included'|'rental_mode'|'available_from'|'school_year_start'>>
+  updates: Partial<Pick<Property, 'name'|'address'|'description'|'price'|'total_rooms'|'available'|'beds'|'baths'|'sqft'|'asu_distance'|'lat'|'lng'|'map_embed_url'|'asu_score'|'is_active'|'is_featured'|'security_deposit'|'utilities_included'|'rental_mode'|'available_from'|'school_year_start'|'lease_end_date'|'lease_term'|'room_share'|'roommates_count'|'listing_type'>>
 ): Promise<{ error: any }> {
   const { error } = await supabase
     .from('properties')

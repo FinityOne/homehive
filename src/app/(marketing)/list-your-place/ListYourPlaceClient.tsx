@@ -726,7 +726,10 @@ function ListYourPlaceForm() {
     space: ['total_bedrooms', 'bedrooms_offered'],
     where: ['address'],
     money: ['rent'],
-    dates: ['term_end'],
+    // Both ends of the term. A sublease that cannot say when it starts is
+    // as unanswerable as one that cannot say when it ends, and only the
+    // second half was ever required here.
+    dates: ['available_from', 'term_end'],
     details: [],
     you: ['first_name', 'email'],
   }
@@ -1231,7 +1234,7 @@ function ListYourPlaceForm() {
         {/* ── STEP: DATES ─────────────────────────────────────────────────── */}
         {step === 'dates' && (
           <>
-            <Field label="When can someone move in?">
+            <Field label="When can someone move in?" error={fieldErrors.available_from}>
               <div className="lyp-chips">
                 {months.map(m => (
                   <Chip

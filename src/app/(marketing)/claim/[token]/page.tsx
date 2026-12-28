@@ -281,30 +281,30 @@ export default function ClaimPage({ params }: { params: Promise<{ token: string 
 
             {/* SUBLEASE / LEASE TRANSFER DATES */}
             {(property.listing_type === 'sublease' || property.listing_type === 'lease_transfer') &&
-              (property.sublease_start_date || property.sublease_end_date) && (
+              (property.available_from || property.lease_end_date) && (
               <div className="section" style={{ background: listingTypeCfg.bg, border: `1px solid ${listingTypeCfg.border}` }}>
                 <div className="section-label" style={{ color: listingTypeCfg.color }}>
                   {property.listing_type === 'lease_transfer' ? 'Lease Transfer Period' : 'Sublease Period'}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  {property.sublease_start_date && (
+                  {property.available_from && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <span style={{ fontSize: '10px', fontWeight: 700, color: listingTypeCfg.color, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Available From</span>
                       <span style={{ fontSize: '16px', fontWeight: 600, color: '#1F1517', fontFamily: "'DM Serif Display', serif" }}>
-                        {new Date(property.sublease_start_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+                        {new Date(property.available_from + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
                       </span>
                     </div>
                   )}
-                  {property.sublease_start_date && property.sublease_end_date && (
+                  {property.available_from && property.lease_end_date && (
                     <span style={{ fontSize: '20px', color: listingTypeCfg.color, fontWeight: 300, margin: '0 4px' }}>→</span>
                   )}
-                  {property.sublease_end_date && (
+                  {property.lease_end_date && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <span style={{ fontSize: '10px', fontWeight: 700, color: listingTypeCfg.color, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                         {property.listing_type === 'lease_transfer' ? 'Lease Ends' : 'Sublease Ends'}
                       </span>
                       <span style={{ fontSize: '16px', fontWeight: 600, color: '#1F1517', fontFamily: "'DM Serif Display', serif" }}>
-                        {new Date(property.sublease_end_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+                        {new Date(property.lease_end_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
                       </span>
                     </div>
                   )}

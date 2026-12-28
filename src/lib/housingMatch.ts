@@ -364,7 +364,7 @@ function scoreTiming(p: Property, r: HousingRequestCriteria): Dimension {
   const wanted = Date.parse(`${r.move_in_from}T12:00:00`)
   if (!Number.isFinite(wanted)) return { earned: max * 0.7, max }
 
-  const availableFrom = p.available_from ?? p.sublease_start_date
+  const availableFrom = p.available_from
   if (!availableFrom) return { earned: max * 0.7, max, reason: 'Available now' }
 
   const ready = Date.parse(`${availableFrom}T12:00:00`)

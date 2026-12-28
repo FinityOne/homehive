@@ -26,9 +26,10 @@ export async function POST(req: Request) {
     total_rooms?: number
     available?: number
     asu_distance?: number
-    sublease_start_date?: string | null
-    sublease_end_date?: string | null
-    move_in_date?: string | null
+    available_from?: string | null
+    lease_term?: string | null
+    room_share?: string | null
+    lease_end_date?: string | null
     map_embed_url?: string
     lat?: number
     lng?: number
@@ -71,8 +72,10 @@ export async function POST(req: Request) {
       total_rooms: body.total_rooms ?? 1,
       available: body.available ?? 1,
       asu_distance: body.asu_distance ?? 0,
-      sublease_start_date: body.sublease_start_date ?? null,
-      sublease_end_date: body.sublease_end_date ?? null,
+      available_from: body.available_from ?? null,
+      lease_term: body.lease_term ?? null,
+      room_share: body.room_share ?? null,
+      lease_end_date: body.lease_end_date ?? null,
       map_embed_url: body.map_embed_url ?? '',
       lat: body.lat ?? 0,
       lng: body.lng ?? 0,

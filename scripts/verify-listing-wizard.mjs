@@ -84,7 +84,7 @@ check('no advanced field is ever required', () => {
 
   // And none of them is named by any validator, under any form shape.
   const shapes = [
-    minimalForm({ listing_type: 'sublease', roommates_count: '1', sublease_end_date: '2027-05-31' }),
+    minimalForm({ listing_type: 'sublease', move_in_date: '2027-01-05', lease_end_date: '2027-05-31' }),
     minimalForm({ listing_type: 'lease_transfer' }),
     minimalForm({ rental_mode: 'by_room' }),
     { ...INITIAL_FORM },
@@ -154,13 +154,48 @@ check('a price of zero is not a price', () => {
   assert(errorsFor(minimalForm({ price: 'abc' })).includes('price'), 'a non-number passes as rent')
 })
 
-check('a sublease must say when it ends', () => {
-  const sub = minimalForm({ listing_type: 'sublease', roommates_count: '1', sublease_end_date: '' })
-  assert(errorsFor(sub).includes('sublease_end_date'), 'a sublease with no end date publishes')
+check('a sublease must say when it starts AND when it ends', () => {
+  // Both ends, because both are what a student actually asks of a sublease:
+  // "can I move in before my own lease starts" and "am I out before the
+  // fall". The end date has always been required here; the start date was
+  // not, which is why most of the subleases in the database cannot say when
+  // they begin.
+  const noEnd = minimalForm({ listing_type: 'sublease', move_in_date: '2027-01-05', lease_end_date: '' })
+  assert(errorsFor(noEnd).includes('lease_end_date'), 'a sublease with no end date publishes')
+
+  const noStart = minimalForm({ listing_type: 'sublease', move_in_date: '', lease_end_date: '2027-05-31' })
+  assert(errorsFor(noStart).includes('move_in_date'), 'a sublease with no move-in date publishes')
+
+  const backwards = minimalForm({ listing_type: 'sublease', move_in_date: '2027-05-31', lease_end_date: '2027-01-05' })
+  assert(errorsFor(backwards).includes('lease_end_date'), 'a sublease that ends before it starts publishes')
+
   assert(
-    canPublish(minimalForm({ listing_type: 'sublease', roommates_count: '1', sublease_end_date: '2027-05-31' }), ONE_ROOM),
+    canPublish(minimalForm({ listing_type: 'sublease', move_in_date: '2027-01-05', lease_end_date: '2027-05-31' }), ONE_ROOM),
     'a complete sublease is blocked',
   )
+
+  // A standard rental is nudged, never blocked: plenty are open-ended, and
+  // refusing to publish one would be a policy nobody asked for.
+  assert(
+    canPublish(minimalForm({ move_in_date: '', lease_end_date: '' }), ONE_ROOM),
+    'a standard rental with no term is blocked',
+  )
+})
+
+check('a sublease is measured in bedrooms like everything else', () => {
+  // It used to skip bedrooms and bathrooms entirely and ask "rooms you're
+  // subleasing" into `roommates_count` — so a room in a 4-bedroom house was
+  // published as a 1-bedroom home.
+  const noBeds = minimalForm({
+    listing_type: 'sublease', move_in_date: '2027-01-05', lease_end_date: '2027-05-31', beds: '', baths: '',
+  })
+  const errs = errorsFor(noBeds)
+  assert(errs.includes('beds'), 'a sublease can publish without saying how many bedrooms the place has')
+  assert(errs.includes('baths'), 'a sublease can publish without a bathroom count')
+
+  // And it cannot offer more bedrooms than the place has.
+  const tooMany = minimalForm({ beds: '4', bedrooms_offered: '5' })
+  assert(errorsFor(tooMany).includes('bedrooms_offered'), 'a listing can offer more bedrooms than it has')
 })
 
 check('a by-room listing needs every room named and priced', () => {
@@ -182,7 +217,10 @@ check('photos never block publishing', () => {
 })
 
 check('a listing with no photos is never called complete', () => {
-  const full = minimalForm({ description: 'x'.repeat(50), move_in_date: '2027-08-01', sqft: '1100' })
+  const full = minimalForm({
+    description: 'x'.repeat(50), move_in_date: '2027-08-01', sqft: '1100',
+    lease_term: 'twelve_months', room_share: 'entire_place',
+  })
   const none = listingStrength(full, ONE_ROOM, 0)
   assert(none.pct < 75, `a photoless listing scores ${none.pct}% — too close to finished`)
   assert(none.gaps.length > 0, 'a photoless listing reports no gaps')

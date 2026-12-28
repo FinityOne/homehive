@@ -100,6 +100,8 @@ export function mappingFromDraft(draft: Record<string, unknown>): DraftForMappin
     utilities_included: Boolean(draft.utilities_included),
     available_from: (draft.available_from as string | null) ?? null,
     term_end: (draft.term_end as string | null) ?? null,
+    lease_length: (draft.lease_length as DraftForMapping['lease_length']) ?? null,
+    room_share: (draft.room_share as DraftForMapping['room_share']) ?? null,
     asu_distance: num(draft.asu_distance),
     roommates_staying: draft.roommates_staying as number | null,
     title: (draft.title as string | null) ?? null,

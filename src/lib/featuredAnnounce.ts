@@ -23,7 +23,7 @@ export type AnnounceResult = {
 // cannot.
 const LISTING_SELECT = `
   id, slug, name, price, beds, owner_id,
-  listing_type, available_from, sublease_start_date,
+  listing_type, available_from,
   property_images ( url, position, room_id )
 `
 
@@ -74,7 +74,7 @@ export async function announceFeatured(
     slug: string; name: string; price: number | null; beds: number | null
     owner_id: string | null
     listing_type: 'standard_rental' | 'sublease' | 'lease_transfer'
-    available_from: string | null; sublease_start_date: string | null
+    available_from: string | null
     property_images?: ImageRow[]
   }
 

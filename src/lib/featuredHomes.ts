@@ -22,21 +22,21 @@ import type { Property } from './properties'
 /**
  * The date a student could actually move in, as a sortable `YYYY-MM-DD`.
  *
- * A sublease or lease transfer advertises `sublease_start_date`; everything
- * else advertises `available_from`. Reading only one of the two columns would
- * silently drop every sublease to the bottom of the shelf, which is the
- * opposite of what a student browsing in August wants to see.
+ * One column. This function used to read two — a sublease advertised
+ * `sublease_start_date` and everything else `available_from` — which meant
+ * every surface had to remember to check both, and the ones that forgot
+ * silently dropped every sublease to the bottom of a shelf sorted by move-in
+ * date. The two columns were the same fact and are now one; see the migration
+ * note in 20261229000000_lease_terms_and_sharing.sql.
  *
  * Returns null when the listing never said — "no date given" is not "available
  * today", and guessing one would put a home with no move-in date at the top of
  * a shelf sorted by move-in date.
  */
 export function moveInDate(
-  p: Pick<Property, 'listing_type' | 'available_from' | 'sublease_start_date'>
+  p: Pick<Property, 'listing_type' | 'available_from'>
 ): string | null {
-  const isSub = p.listing_type === 'sublease' || p.listing_type === 'lease_transfer'
-  const raw = isSub ? (p.sublease_start_date ?? p.available_from) : (p.available_from ?? p.sublease_start_date)
-  const date = (raw ?? '').slice(0, 10)
+  const date = (p.available_from ?? '').slice(0, 10)
   return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null
 }
 
@@ -100,7 +100,7 @@ export function heroSlides(list: Property[], preferredSlug?: string): Property[]
  * "Available now" instead of advertising a move-in date in the past.
  */
 export function moveInLabel(
-  p: Pick<Property, 'listing_type' | 'available_from' | 'sublease_start_date'>,
+  p: Pick<Property, 'listing_type' | 'available_from'>,
   todayIso: string
 ): string | null {
   const date = moveInDate(p)

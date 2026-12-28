@@ -24,6 +24,9 @@ import {
   type StepId,
   type WizardForm,
 } from '@/lib/listingWizard'
+import {
+  LEASE_TERMS, ROOM_SHARE_OPTIONS, hasFixedTerm, occupancySummary, shareChip, termSummary,
+} from '@/lib/leaseTerms'
 import Link from 'next/link'
 
 /**
@@ -113,7 +116,22 @@ export default function NewListingWizard() {
   }
 
   const isByRoom = isByRoomForm(form)
-  const isSubleaseType = form.listing_type === 'sublease' || form.listing_type === 'lease_transfer'
+  // A sublease or a takeover is a fixed slice of somebody else's lease, so
+  // both ends of it are required. `hasFixedTerm` is the same test the public
+  // form, the edit tabs and the admin console use.
+  const termRequired = hasFixedTerm(form.listing_type)
+  const reviewOccupancy = occupancySummary({
+    beds: Number(form.beds) || null,
+    available: Number(form.bedrooms_offered) || null,
+    room_share: form.room_share || null,
+    rental_mode: isByRoomForm(form) ? 'by_room' : 'whole_home',
+    roommates_count: Number(form.roommates_count) || null,
+  })
+  const termPreview = termSummary({
+    available_from: form.move_in_date || null,
+    lease_end_date: form.lease_end_date || null,
+    lease_term: form.lease_term || null,
+  })
 
   // Generated from the clock, so the dropdown ages forward without a release.
   const yearChoices = schoolYearOptions()
@@ -164,12 +182,20 @@ export default function NewListingWizard() {
       listing_type: form.listing_type!,
       unit_type: form.unit_type,
       roommates_count: form.roommates_count ? Number(form.roommates_count) : null,
-      sublease_end_date: form.sublease_end_date || null,
+      lease_end_date: form.lease_end_date || null,
+      lease_term: form.lease_term || null,
+      room_share: form.room_share || null,
       beds: Number(form.beds) || 1,
       baths: Number(form.baths) || 1,
       sqft: form.sqft,
-      total_rooms: isByRoom ? rooms.length : (isSubleaseType ? Number(form.roommates_count) || 1 : Number(form.beds) || 1),
-      available: isByRoom ? rooms.filter(r => r.is_available).length : Number(form.available) || 1,
+      // `total_rooms` is the size of the place and `available` is the part of
+      // it on offer. A sublease used to write `roommates_count` into
+      // `total_rooms`, so a room in a 4-bedroom house claimed to BE a
+      // 1-bedroom house.
+      total_rooms: isByRoom ? rooms.length : Number(form.beds) || 1,
+      available: isByRoom
+        ? rooms.filter(r => r.is_available).length
+        : Number(form.bedrooms_offered) || Number(form.available) || 1,
       asu_distance: Number(form.asu_distance) || 0,
       security_deposit: form.security_deposit === '' ? null : Number(form.security_deposit),
       utilities_included: form.utilities_included,
@@ -289,6 +315,13 @@ export default function NewListingWizard() {
         .field-error { font-size: 11px; color: #8C1D40; margin-top: 2px; }
         textarea.field-input { resize: vertical; min-height: 92px; }
 
+        .choice-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .choice-chip { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; text-align: left; padding: 11px 13px; border: 1.5px solid #ddbfc3; border-radius: 9px; background: #fff; cursor: pointer; font-family: 'Inter', sans-serif; }
+        .choice-chip:hover { border-color: #b98b92; }
+        .choice-chip.on { border-color: #8C1D40; background: #fdf6f8; }
+        .choice-label { font-size: 13px; font-weight: 600; color: #191c1d; }
+        .choice-hint { font-size: 11px; color: #897174; line-height: 1.35; }
+
         .rent-mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         .rent-mode-opt { border: 2px solid #ddbfc3; border-radius: 10px; padding: 14px 15px; cursor: pointer; text-align: left; background: #fff; font-family: 'Inter', sans-serif; transition: border-color 0.15s, background 0.15s; width: 100%; }
         .rent-mode-opt:hover { border-color: #897174; }
@@ -385,6 +418,7 @@ export default function NewListingWizard() {
         @media (max-width: 480px) {
           .unit-grid { grid-template-columns: 1fr; }
           .field-row { grid-template-columns: 1fr; }
+          .choice-row { grid-template-columns: 1fr; }
           .rent-mode-grid { grid-template-columns: 1fr; }
           .room-row { grid-template-columns: 1fr 90px; }
           .room-row .room-avail-btn, .room-row .room-remove-btn { display: none; }
@@ -517,34 +551,14 @@ export default function NewListingWizard() {
                 <Why>An estimate is fine. Students sort and filter by distance, and a listing without one drops out of those results.</Why>
               </div>
 
-              {form.listing_type === 'sublease' ? (
-                <div className="field-row">
+              {/* How big the place is — asked of every listing type.
+                  The sublease branch used to skip this entirely and ask
+                  "rooms you're subleasing" instead, which went into
+                  `roommates_count` and published a room in a 4-bedroom house
+                  as a 1-bedroom home. */}
+              <div className="field-row">
                   <div className="field-wrap">
-                    <label className="field-label">Rooms you&apos;re subleasing</label>
-                    <input
-                      type="number" min="1"
-                      className={`field-input${errors.roommates_count ? ' error' : ''}`}
-                      placeholder="e.g. 1"
-                      value={form.roommates_count}
-                      onChange={e => set('roommates_count', e.target.value)}
-                    />
-                    {errors.roommates_count && <div className="field-error">{errors.roommates_count}</div>}
-                  </div>
-                  <div className="field-wrap">
-                    <label className="field-label">Sublease ends</label>
-                    <input
-                      type="date"
-                      className={`field-input${errors.sublease_end_date ? ' error' : ''}`}
-                      value={form.sublease_end_date}
-                      onChange={e => set('sublease_end_date', e.target.value)}
-                    />
-                    {errors.sublease_end_date && <div className="field-error">{errors.sublease_end_date}</div>}
-                  </div>
-                </div>
-              ) : (
-                <div className="field-row">
-                  <div className="field-wrap">
-                    <label className="field-label">Bedrooms</label>
+                    <label className="field-label">Bedrooms in the whole place</label>
                     <input
                       type="number" min="1"
                       className={`field-input${errors.beds ? ' error' : ''}`}
@@ -565,8 +579,105 @@ export default function NewListingWizard() {
                     />
                     {errors.baths && <div className="field-error">{errors.baths}</div>}
                   </div>
+              </div>
+
+              {/* ── What the renter actually gets ───────────────────────── */}
+              <div className="field-row">
+                <div className="field-wrap">
+                  <label className="field-label">Bedrooms on offer</label>
+                  <input
+                    type="number" min="1"
+                    className={`field-input${errors.bedrooms_offered ? ' error' : ''}`}
+                    placeholder={form.beds ? `all ${form.beds}` : 'all of them'}
+                    value={form.bedrooms_offered}
+                    onChange={e => set('bedrooms_offered', e.target.value)}
+                  />
+                  {errors.bedrooms_offered && <div className="field-error">{errors.bedrooms_offered}</div>}
+                  <Why>
+                    Leave blank if the whole place goes to one person or group. Fill it in and
+                    the listing says {shareChip({
+                      beds: Number(form.beds) || null,
+                      available: Number(form.bedrooms_offered) || null,
+                      room_share: form.room_share || null,
+                    }) || '"1 of 4 bd"'} instead of pricing a single room like the whole house.
+                  </Why>
                 </div>
-              )}
+                <div className="field-wrap">
+                  <label className="field-label">Roommates already living there</label>
+                  <input
+                    type="number" min="0"
+                    className="field-input"
+                    placeholder="e.g. 2 — 0 if nobody"
+                    value={form.roommates_count}
+                    onChange={e => set('roommates_count', e.target.value)}
+                  />
+                  <Why>People the renter would be moving in with. Not a count of rooms.</Why>
+                </div>
+              </div>
+
+              <div className="field-wrap">
+                <label className="field-label">What the renter gets</label>
+                <div className="choice-row">
+                  {ROOM_SHARE_OPTIONS.map(o => (
+                    <button
+                      key={o.value}
+                      type="button"
+                      className={`choice-chip${form.room_share === o.value ? ' on' : ''}`}
+                      onClick={() => set('room_share', form.room_share === o.value ? '' : o.value)}
+                    >
+                      <span className="choice-label">{o.label}</span>
+                      <span className="choice-hint">{o.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* ── The term ────────────────────────────────────────────── */}
+              <div className="field-row">
+                <div className="field-wrap">
+                  <label className="field-label">
+                    Move-in date{termRequired ? '' : ' (optional)'}
+                  </label>
+                  <input
+                    type="date"
+                    className={`field-input${errors.move_in_date ? ' error' : ''}`}
+                    value={form.move_in_date}
+                    onChange={e => set('move_in_date', e.target.value)}
+                  />
+                  {errors.move_in_date && <div className="field-error">{errors.move_in_date}</div>}
+                </div>
+                <div className="field-wrap">
+                  <label className="field-label">
+                    {termRequired ? 'Ends' : 'End date (optional)'}
+                  </label>
+                  <input
+                    type="date"
+                    className={`field-input${errors.lease_end_date ? ' error' : ''}`}
+                    value={form.lease_end_date}
+                    onChange={e => set('lease_end_date', e.target.value)}
+                  />
+                  {errors.lease_end_date && <div className="field-error">{errors.lease_end_date}</div>}
+                </div>
+              </div>
+
+              <div className="field-wrap">
+                <label className="field-label">Lease length</label>
+                <select
+                  className="field-input"
+                  value={form.lease_term}
+                  onChange={e => set('lease_term', e.target.value as typeof form.lease_term)}
+                >
+                  <option value="">Not specified</option>
+                  {LEASE_TERMS.map(t => (
+                    <option key={t.value} value={t.value}>{t.label}</option>
+                  ))}
+                </select>
+                <Why>
+                  {termPreview
+                    ? `Students will see "${termPreview}" on the listing, the search card and any post we build for you.`
+                    : 'Students filter on how long a lease runs. A listing with no term answers that question in the DMs instead.'}
+                </Why>
+              </div>
 
               {/* ── Rent ── */}
               {isByRoom ? (
@@ -802,16 +913,13 @@ export default function NewListingWizard() {
                 <div className="review-row"><span>Title</span><span className="review-val">{form.name}</span></div>
                 <div className="review-row"><span>Address</span><span className="review-val" style={{ maxWidth: '60%' }}>{form.address}</span></div>
                 <div className="review-row"><span>Distance to ASU</span><span className="review-val">{form.asu_distance} mi</span></div>
-                {form.listing_type === 'sublease' ? (
-                  <>
-                    <div className="review-row"><span>Rooms subleasing</span><span className="review-val">{form.roommates_count}</span></div>
-                    <div className="review-row"><span>Sublease ends</span><span className="review-val">{form.sublease_end_date}</span></div>
-                  </>
-                ) : (
-                  <>
-                    <div className="review-row"><span>Beds</span><span className="review-val">{form.beds}</span></div>
-                    <div className="review-row"><span>Baths</span><span className="review-val">{form.baths}</span></div>
-                  </>
+                <div className="review-row"><span>Beds</span><span className="review-val">{form.beds}</span></div>
+                <div className="review-row"><span>Baths</span><span className="review-val">{form.baths}</span></div>
+                {reviewOccupancy && (
+                  <div className="review-row"><span>On offer</span><span className="review-val">{reviewOccupancy}</span></div>
+                )}
+                {termPreview && (
+                  <div className="review-row"><span>Term</span><span className="review-val">{termPreview}</span></div>
                 )}
                 {isByRoom && (
                   <div className="review-row">
@@ -956,17 +1064,6 @@ export default function NewListingWizard() {
                           <div style={{ width: '18px', height: '18px', borderRadius: '50%', background: '#fff', position: 'absolute', top: '3px', transition: 'left 0.2s', left: form.utilities_included ? '21px' : '3px', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }} />
                         </div>
                       </div>
-                    </div>
-
-                    <div className="field-wrap">
-                      <label className="field-label">Available from {optionalTag}</label>
-                      <input
-                        type="date"
-                        className="field-input"
-                        value={form.move_in_date}
-                        onChange={e => set('move_in_date', e.target.value)}
-                      />
-                      <Why>Students search around the date their current lease ends.</Why>
                     </div>
 
                     <div className="field-wrap">

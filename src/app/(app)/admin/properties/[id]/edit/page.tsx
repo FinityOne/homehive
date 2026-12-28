@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { LEASE_TERMS, ROOM_SHARE_OPTIONS, termSummary } from '@/lib/leaseTerms'
 import { use, useEffect, useRef, useState } from 'react'
 import { getCurrentUser } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
@@ -54,8 +55,10 @@ export default function AdminEditPropertyPage({ params }: { params: Promise<{ id
   const [totalRooms, setTotalRooms] = useState('1')
   const [available, setAvailable] = useState('1')
   const [asuDistance, setAsuDistance] = useState('')
-  const [subleaseStartDate, setSubleaseStartDate] = useState('')
+  const [availableFrom, setAvailableFrom] = useState('')
   const [subleaseEndDate, setSubleaseEndDate] = useState('')
+  const [leaseTerm, setLeaseTerm] = useState('')
+  const [roomShare, setRoomShare] = useState('')
   const [mapEmbedUrl, setMapEmbedUrl] = useState('')
   const [lat, setLat] = useState('')
   const [lng, setLng] = useState('')
@@ -120,8 +123,10 @@ export default function AdminEditPropertyPage({ params }: { params: Promise<{ id
       setTotalRooms(String(prop.total_rooms ?? 1))
       setAvailable(String(prop.available ?? 1))
       setAsuDistance(prop.asu_distance != null ? String(prop.asu_distance) : '')
-      setSubleaseStartDate(prop.sublease_start_date || '')
-      setSubleaseEndDate(prop.sublease_end_date || '')
+      setAvailableFrom(prop.available_from || '')
+      setLeaseTerm(prop.lease_term || '')
+      setRoomShare(prop.room_share || '')
+      setSubleaseEndDate(prop.lease_end_date || '')
       setMapEmbedUrl(prop.map_embed_url || '')
       setLat(prop.lat != null ? String(prop.lat) : '')
       setLng(prop.lng != null ? String(prop.lng) : '')
@@ -247,8 +252,10 @@ export default function AdminEditPropertyPage({ params }: { params: Promise<{ id
         total_rooms: Number(totalRooms) || 1,
         available: Number(available) || 1,
         asu_distance: Number(asuDistance) || 0,
-        sublease_start_date: subleaseStartDate || null,
-        sublease_end_date: subleaseEndDate || null,
+        available_from: availableFrom || null,
+        lease_term: leaseTerm || null,
+        room_share: roomShare || null,
+        lease_end_date: subleaseEndDate || null,
         map_embed_url: mapEmbedUrl.trim(),
         lat: Number(lat) || 0,
         lng: Number(lng) || 0,
@@ -527,16 +534,43 @@ export default function AdminEditPropertyPage({ params }: { params: Promise<{ id
                   <input className="anp-input" type="text" placeholder="e.g. 850" value={sqft} onChange={e => setSqft(e.target.value)} />
                 </div>
               </div>
-              {(listingType === 'sublease' || listingType === 'lease_transfer') && (
-                <div className="anp-row" style={{ marginBottom: '0' }}>
-                  <div className="anp-field">
-                    <label className="anp-label">Available From</label>
-                    <input className="anp-input" type="date" value={subleaseStartDate} onChange={e => setSubleaseStartDate(e.target.value)} />
-                  </div>
-                  <div className="anp-field">
-                    <label className="anp-label">Sublease Ends</label>
-                    <input className="anp-input" type="date" value={subleaseEndDate} onChange={e => setSubleaseEndDate(e.target.value)} />
-                  </div>
+              <div className="anp-row">
+                <div className="anp-field">
+                  <label className="anp-label">Available From</label>
+                  <input className="anp-input" type="date" value={availableFrom} onChange={e => setAvailableFrom(e.target.value)} />
+                </div>
+                <div className="anp-field">
+                  <label className="anp-label">Lease Ends</label>
+                  <input className="anp-input" type="date" value={subleaseEndDate} onChange={e => setSubleaseEndDate(e.target.value)} />
+                </div>
+              </div>
+              <div className="anp-row" style={{ marginBottom: '0' }}>
+                <div className="anp-field">
+                  <label className="anp-label">Lease Length</label>
+                  <select className="anp-input" value={leaseTerm} onChange={e => setLeaseTerm(e.target.value)}>
+                    <option value="">Not specified</option>
+                    {LEASE_TERMS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                  </select>
+                </div>
+                <div className="anp-field">
+                  <label className="anp-label">What The Renter Gets</label>
+                  <select className="anp-input" value={roomShare} onChange={e => setRoomShare(e.target.value)}>
+                    <option value="">Not specified</option>
+                    {ROOM_SHARE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </div>
+              </div>
+              {termSummary({
+                available_from: availableFrom || null,
+                lease_end_date: subleaseEndDate || null,
+                lease_term: leaseTerm || null,
+              }) && (
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 8 }}>
+                  Renters will see <strong>{termSummary({
+                    available_from: availableFrom || null,
+                    lease_end_date: subleaseEndDate || null,
+                    lease_term: leaseTerm || null,
+                  })}</strong>.
                 </div>
               )}
             </div>

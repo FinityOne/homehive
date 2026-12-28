@@ -113,8 +113,17 @@ export type PromoListing = {
   rental_mode: 'whole_home' | 'by_room' | null
   listing_type: 'standard_rental' | 'sublease' | 'lease_transfer' | null
   utilities_included: boolean | null
+  /** Move-in date, and the start of the term. See src/lib/leaseTerms.ts. */
   available_from: string | null
-  /** Rooms still open — `properties.available`. Only meaningful by-room. */
+  /** When the term ends. NULL = open-ended. */
+  lease_end_date: string | null
+  /** Named length, for a listing with no fixed end date. */
+  lease_term: string | null
+  /** Private bedroom, shared bedroom, or the whole place. */
+  room_share: string | null
+  /** How many people already live there. Never a count of rooms. */
+  roommates_count: number | null
+  /** Bedrooms on offer — `properties.available`. With `beds`: "1 of 4". */
   available: number | null
   is_featured: boolean | null
   created_at: string

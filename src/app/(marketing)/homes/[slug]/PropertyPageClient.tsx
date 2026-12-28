@@ -1,5 +1,7 @@
 'use client'
 
+import { hasFixedTerm, termSummary } from '@/lib/leaseTerms'
+
 import '@/styles/brand-tokens.css'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useAnalytics } from '@/lib/analytics'
@@ -543,13 +545,12 @@ export default function PropertyPageClient({
   // The label says which end of the window the date is, because "Sublease
   // Jul 31" next to a "Sublease" type chip reads as a start date to anyone
   // who has not already read the row.
-  const leaseWindow = (home.listing_type === 'sublease' || home.listing_type === 'lease_transfer')
-    && (home.sublease_start_date || home.sublease_end_date)
-    ? home.sublease_start_date && home.sublease_end_date
-      ? { label: 'Lease runs', text: `${fmtDate(home.sublease_start_date)} → ${fmtDate(home.sublease_end_date)}` }
-      : home.sublease_end_date
-        ? { label: 'Ends', text: fmtDate(home.sublease_end_date) }
-        : { label: 'Starts', text: fmtDate(home.sublease_start_date!) }
+  // Every listing type, not only the transfers: a 12-month standard rental
+  // has a term too, and `termSummary` is the one place that decides how a
+  // term is worded on any surface (see src/lib/leaseTerms.ts).
+  const term = termSummary(home)
+  const leaseWindow = term
+    ? { label: hasFixedTerm(home.listing_type) ? 'Lease runs' : 'Term', text: term }
     : null
   const missingFields = [
     !formData.first_name.trim() && 'name',

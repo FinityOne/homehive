@@ -237,8 +237,8 @@ export default function AdminPropertyDetailPage({ params }: { params: Promise<{ 
                 <InfoRow label="Rooms" value={property.total_rooms ? `${property.available} of ${property.total_rooms} available` : undefined} />
                 <InfoRow label="ASU Distance" value={property.asu_distance != null ? `${property.asu_distance} min walk` : undefined} />
                 <InfoRow label="ASU Score" value={property.asu_score != null ? `${property.asu_score}/100` : undefined} />
-                <InfoRow label="Sublease start" value={property.sublease_start_date ?? undefined} />
-                <InfoRow label="Sublease end" value={property.sublease_end_date ?? undefined} />
+                <InfoRow label="Available from" value={property.available_from ?? undefined} />
+                <InfoRow label="Sublease end" value={property.lease_end_date ?? undefined} />
                 <InfoRow label="Owner ID" value={property.owner_id ?? 'Unclaimed'} mono />
                 <InfoRow label="Slug" value={property.slug} mono />
                 <InfoRow label="Created" value={new Date(property.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} />
