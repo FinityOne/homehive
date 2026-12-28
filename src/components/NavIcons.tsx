@@ -33,6 +33,10 @@ export type IconName =
   // a chain link, a printer, a paper plane — rather than a borrowed glyph,
   // same 24×24 grid and 1.75 stroke as everything above.
   | 'link' | 'printer' | 'send'
+  // Featured Boost. The same star /admin/properties has always drawn as ⭐ for
+  // the editorial feature toggle, which is the thing being sold — so the nav
+  // item and the toggle read as one idea rather than two.
+  | 'star'
 
 const PATHS: Record<IconName, React.ReactNode> = {
   grid: <><rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" /></>,
@@ -104,6 +108,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
   link: <><path d="M10 13.5a4 4 0 0 0 5.66 0l3-3A4 4 0 0 0 13 4.84l-1.5 1.5" /><path d="M14 10.5a4 4 0 0 0-5.66 0l-3 3A4 4 0 0 0 11 19.16l1.5-1.5" /></>,
   printer: <><path d="M7 8.5V4.5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v4" /><rect x="3.5" y="8.5" width="17" height="7.5" rx="2" /><path d="M7 13.5h10v6.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5Z" /><path d="M17 11.5h.75" /></>,
   send: <><path d="M20.5 3.5 10 14" /><path d="M20.5 3.5 14 20.5l-3.5-6.5L4 10.5Z" /></>,
+  star: <><path d="m12 3.5 2.6 5.65 6.15.75-4.55 4.2 1.2 6.1L12 17.25 6.6 20.2l1.2-6.1-4.55-4.2 6.15-.75Z" /></>,
 }
 
 export default function Icon({
