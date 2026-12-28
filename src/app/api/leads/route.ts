@@ -7,6 +7,7 @@ import { canReceiveLeads, hasActivePlan, type ListingStatus } from '@/lib/listin
 import { describeListingContact } from '@/lib/listingContact'
 import { sendLeadTeaserEmail } from '@/lib/leadInterestEmails'
 import { getPlatformStats } from '@/lib/platformStats'
+import { formatPhoneDisplay, isCompletePhone, toE164 } from '@/lib/phone'
 
 // One service-role client for the whole route. The insert below used to run
 // on the anon key, which worked only because `leads` had RLS switched off.
@@ -24,11 +25,17 @@ const resend = new Resend(process.env.RESEND_API_KEY!)
 export async function POST(req: Request) {
   const body = await req.json()
   const {
-    first_name, email, phone, move_in_date, property,
+    first_name, email, phone: rawPhone, move_in_date, property,
     asked_for_photos,
     utm_source, utm_medium, utm_campaign, utm_content,
     landing_page, referrer, device_type, browser,
   } = body
+
+  // Whatever shape the client posted — "(480) 555-1234", "480-555-1234",
+  // "+1 480 555 1234" — the column holds one shape: E.164. Anything that is
+  // not a dialable 10-digit US number is kept verbatim so nothing is silently
+  // mangled, and emails render it through formatPhoneDisplay.
+  const phone = isCompletePhone(rawPhone) ? toE164(rawPhone) : (rawPhone || null)
 
   console.log('Incoming lead:', JSON.stringify({ first_name, email, phone, move_in_date, property, utm_source, utm_campaign }, null, 2))
 
@@ -266,7 +273,7 @@ export async function POST(req: Request) {
     <table style="width:100%;font-size:14px;border-collapse:collapse;">
       <tr><td style="padding:7px 0;color:#6b6b6b;width:130px;">Name</td><td style="padding:7px 0;font-weight:600;">${first_name}</td></tr>
       <tr><td style="padding:7px 0;color:#6b6b6b;">Email</td><td style="padding:7px 0;"><a href="mailto:${email}" style="color:#8C1D40;text-decoration:none;">${email}</a></td></tr>
-      <tr><td style="padding:7px 0;color:#6b6b6b;">Phone</td><td style="padding:7px 0;">${phone || '—'}</td></tr>
+      <tr><td style="padding:7px 0;color:#6b6b6b;">Phone</td><td style="padding:7px 0;">${formatPhoneDisplay(phone) || '—'}</td></tr>
       <tr><td style="padding:7px 0;color:#6b6b6b;">Move-in</td><td style="padding:7px 0;">${move_in_date || '—'}</td></tr>
       <tr><td style="padding:7px 0;color:#6b6b6b;font-size:12px;">Lead ID</td><td style="padding:7px 0;font-size:12px;color:#9b9b9b;">${leadId}</td></tr>
     </table>
@@ -319,7 +326,7 @@ export async function POST(req: Request) {
     <table style="width:100%;border-collapse:collapse;font-size:14px;">
       <tr><td style="padding:7px 0;color:#6b6b6b;width:110px;border-bottom:1px solid #f4f1eb;">Name</td><td style="padding:7px 0;font-weight:600;border-bottom:1px solid #f4f1eb;">${first_name}</td></tr>
       <tr><td style="padding:7px 0;color:#6b6b6b;border-bottom:1px solid #f4f1eb;">Email</td><td style="padding:7px 0;border-bottom:1px solid #f4f1eb;"><a href="mailto:${email}" style="color:#8C1D40;text-decoration:none;">${email}</a></td></tr>
-      <tr><td style="padding:7px 0;color:#6b6b6b;border-bottom:1px solid #f4f1eb;">Phone</td><td style="padding:7px 0;border-bottom:1px solid #f4f1eb;">${phone || '—'}</td></tr>
+      <tr><td style="padding:7px 0;color:#6b6b6b;border-bottom:1px solid #f4f1eb;">Phone</td><td style="padding:7px 0;border-bottom:1px solid #f4f1eb;">${formatPhoneDisplay(phone) || '—'}</td></tr>
       <tr><td style="padding:7px 0;color:#6b6b6b;border-bottom:1px solid #f4f1eb;">Property</td><td style="padding:7px 0;font-weight:600;border-bottom:1px solid #f4f1eb;">${propertyName}</td></tr>
       <tr><td style="padding:7px 0;color:#6b6b6b;border-bottom:1px solid #f4f1eb;">Move-in</td><td style="padding:7px 0;border-bottom:1px solid #f4f1eb;">${move_in_date || '—'}</td></tr>
       ${asked_for_photos === true ? `<tr><td style="padding:7px 0;color:#6b6b6b;border-bottom:1px solid #f4f1eb;">Asked for</td><td style="padding:7px 0;font-weight:600;border-bottom:1px solid #f4f1eb;">📷 Photos (listing has none)</td></tr>` : ''}

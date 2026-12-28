@@ -14,7 +14,7 @@ import { notFound, useSearchParams } from 'next/navigation'
 // replace each cost a full document load - new bundle, root layout re-run - to
 // move between two pages the router already had.
 import Link from 'next/link'
-import PhoneInput from '@/components/ui/PhoneInput'
+import PhoneInput, { isCompletePhone, toE164 } from '@/components/ui/PhoneInput'
 import SaveButton from '@/components/SaveButton'
 import ListingContactCard from '@/components/listing/ListingContactCard'
 import { shareSenderName, type ListingContact } from '@/lib/listingContact'
@@ -527,7 +527,9 @@ export default function PropertyPageClient({
   const minMoveIn  = home.available_from && home.available_from > todayStr ? home.available_from : todayStr
   const availFromLabel = home.available_from ? fmtDate(home.available_from) : null
   const effectivePhone = loggedInUser?.phone || formData.phone.trim()
-  const canSubmit  = formData.first_name.trim() !== '' && formData.email.trim() !== '' && effectivePhone !== '' && formData.move_in_date !== '' && formData.move_in_date >= minMoveIn
+  // A phone we cannot dial is as good as no phone: demand all ten digits.
+  const phoneOk    = isCompletePhone(effectivePhone)
+  const canSubmit  = formData.first_name.trim() !== '' && formData.email.trim() !== '' && phoneOk && formData.move_in_date !== '' && formData.move_in_date >= minMoveIn
 
   // What kind of lease this is reads as a fact, not a warning, so it wears
   // the page's ink like every other fact on the strip.
@@ -552,7 +554,7 @@ export default function PropertyPageClient({
   const missingFields = [
     !formData.first_name.trim() && 'name',
     !formData.email.trim() && 'email',
-    !effectivePhone && 'phone',
+    !phoneOk && 'phone',
     !formData.move_in_date && 'move-in date',
   ].filter(Boolean)
   const waitlistMode = acceptsWaitlist(home)
@@ -602,7 +604,9 @@ export default function PropertyPageClient({
       const res = await fetch('/api/leads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, property: slug, asked_for_photos: photoRequested, ...attribution }),
+        // phone is normalised here too: a profile-prefilled number may arrive
+        // in any shape, and every lead surface reads it back as E.164.
+        body: JSON.stringify({ ...formData, phone: toE164(effectivePhone), property: slug, asked_for_photos: photoRequested, ...attribution }),
       })
       if (res.ok) {
         const data = await res.json()
@@ -869,8 +873,10 @@ export default function PropertyPageClient({
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {/* Phone — only show if not on profile */}
-            {!loggedInUser.phone && (
+            {/* Phone — hidden only when the profile already holds a dialable
+                one. A half-saved number has to stay editable, or submit is
+                blocked by a field nobody can see. */}
+            {!isCompletePhone(loggedInUser.phone) && (
               <PhoneInput
                 value={formData.phone}
                 onChange={e164 => setFormData(prev => ({ ...prev, phone: e164 }))}
