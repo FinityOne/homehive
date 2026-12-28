@@ -3,10 +3,12 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import {
   PLANS,
   type PlanTier,
+  isPlanTier,
   propertyLimitFor,
   planGrantsAccess,
 } from '@/lib/landlordPlans'
 import { FREE_PROPERTY_LIMIT } from '@/lib/landlordAccess'
+import { notifyAdminPurchase } from '@/lib/purchaseNotify'
 
 /**
  * Server-side plumbing for landlord plans: reading the plan a landlord is on,
@@ -198,6 +200,10 @@ export async function syncSubscription(
     (sub as unknown as { current_period_end?: number }).current_period_end ??
     sub.items.data[0]?.current_period_end
 
+  // What the row said *before* this write, which is the only way to tell a sale
+  // from the second copy of one. Read before the upsert, used after it.
+  const prior = await readPlanRow(db, landlordId)
+
   await db.from('landlord_plans').upsert({
     landlord_id: landlordId,
     plan_type: tier,
@@ -210,4 +216,138 @@ export async function syncSubscription(
     property_limit: null,
     updated_at: new Date().toISOString(),
   }, { onConflict: 'landlord_id' })
+
+  await announceSubscription(db, { landlordId, tier, sub, status, periodEnd, prior })
+}
+
+/** Which kind of money event this write represents, if any. */
+export type SubscriptionEvent = 'new' | 'changed' | 'renewed' | 'past_due'
+
+/**
+ * Decide what the admin should be told, from the row before and after.
+ *
+ * Everything here is a comparison rather than a Stripe event type, because both
+ * callers arrive with `customer.subscription.updated`-shaped data and neither
+ * can say on its own whether this is a first purchase, an upgrade, a renewal or
+ * simply the other caller repeating itself. Returning null is the common case:
+ * most syncs restate what the row already said.
+ */
+export function subscriptionEvent(
+  prior: PlanRow | null,
+  next: { tier: string; status: string; periodEnd?: number | null; subId: string },
+): SubscriptionEvent | null {
+  if (next.status === 'past_due') return 'past_due'
+  if (next.status !== 'active') return null   // a cancellation is not a purchase
+
+  const wasActive = prior?.status === 'active' && prior.stripe_subscription_id === next.subId
+  if (!wasActive) return 'new'
+  if (prior.plan_type !== next.tier) return 'changed'
+
+  // Same tier, same subscription: a renewal is the period moving on. Stripe
+  // sends the updated subscription with the next period's end, so an advancing
+  // end date is the charge, and an unchanged one is the duplicate call.
+  const priorEnd = prior.current_period_end ? Date.parse(prior.current_period_end) : null
+  const nextEnd = next.periodEnd ? next.periodEnd * 1000 : null
+  if (priorEnd != null && nextEnd != null && nextEnd > priorEnd) return 'renewed'
+  return null
+}
+
+/**
+ * Tell the admin about a subscription, exactly once.
+ *
+ * The claim is a conditional update on the plan row: two callers racing with
+ * the same key are serialised by Postgres, the second re-reads the row under
+ * READ COMMITTED, finds the key already there and matches no rows. See the
+ * `admin_notified_key` migration for why this lives on the row rather than in a
+ * table of its own.
+ */
+async function announceSubscription(
+  db: SupabaseClient,
+  input: {
+    landlordId: string
+    tier: string
+    sub: Stripe.Subscription
+    status: string
+    periodEnd?: number | null
+    prior: PlanRow | null
+  },
+): Promise<void> {
+  const { landlordId, tier, sub, status, periodEnd, prior } = input
+
+  const event = subscriptionEvent(prior, { tier, status, periodEnd, subId: sub.id })
+  if (!event) return
+
+  // Only ever colons and alphanumerics, so it is safe inside a PostgREST `or`
+  // filter — a comma in here would be read as another filter.
+  const key = `${event}:${sub.id}:${periodEnd ?? 0}:${tier}`
+
+  const { data: claimed, error: claimErr } = await db
+    .from('landlord_plans')
+    .update({ admin_notified_key: key })
+    .eq('landlord_id', landlordId)
+    .or(`admin_notified_key.is.null,admin_notified_key.neq.${key}`)
+    .select('landlord_id')
+    .maybeSingle()
+
+  if (claimErr) {
+    // A database that has not run the migration yet must not swallow a sale.
+    // Announcing it twice is a worse email and a better outcome than silence.
+    if (claimErr.code === '42703') {
+      console.warn('[plans] landlord_plans.admin_notified_key is missing — run the migration; the admin notice may double')
+    } else {
+      console.error('[plans] admin notice claim failed', landlordId, claimErr.message)
+      return
+    }
+  } else if (!claimed) {
+    return   // somebody else announced this one
+  }
+
+  const def = isPlanTier(tier) ? PLANS[tier] : null
+  const priorDef = prior?.plan_type && isPlanTier(prior.plan_type) ? PLANS[prior.plan_type] : null
+  // What Stripe is actually charging, which is the honest figure even if the
+  // catalogue has moved on since they subscribed.
+  const amountCents = sub.items.data[0]?.price?.unit_amount ?? def?.priceCents ?? null
+  const planName = def?.name ?? tier
+
+  const { data: profile } = await db
+    .from('profiles').select('full_name, email').eq('id', landlordId).maybeSingle()
+
+  const renews = periodEnd
+    ? new Date(periodEnd * 1000).toLocaleDateString('en-US', {
+        timeZone: 'America/Phoenix', month: 'short', day: 'numeric', year: 'numeric',
+      })
+    : '—'
+
+  const { count: propertyCount } = await db
+    .from('properties').select('id', { count: 'exact', head: true })
+    .eq('owner_id', landlordId).is('archived_at', null)
+
+  await notifyAdminPurchase({
+    kind:
+      event === 'new' ? 'Landlord plan'
+      : event === 'changed' ? 'Plan change'
+      : event === 'renewed' ? 'Plan renewal'
+      : 'Plan past due',
+    flavour: event === 'past_due' ? 'failed' : 'received',
+    what:
+      event === 'changed' && priorDef && priorDef.tier !== tier
+        ? `${priorDef.name} → ${planName}`
+        : event === 'renewed' ? `another month of ${planName}`
+        : `${planName}, monthly`,
+    amountCents,
+    buyer: {
+      role: 'Landlord',
+      name: (profile?.full_name as string | null) ?? null,
+      email: (profile?.email as string | null) ?? null,
+      id: landlordId,
+    },
+    rows: [
+      { label: 'Plan', value: planName },
+      { label: 'Properties', value: String(propertyCount ?? 0) },
+      { label: event === 'past_due' ? 'Period ends' : 'Renews', value: renews },
+    ],
+    reference: sub.id,
+    ctaLabel: 'Open the landlord books',
+    ctaPath: '/admin/payments?tab=landlords',
+  })
 }
