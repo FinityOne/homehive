@@ -83,6 +83,12 @@ export default function Nav() {
   const [savedCount,   setSavedCount]   = useState(0)
 
   const pathname = usePathname() ?? '/'
+  // The home page was deliberately stripped back to the listings themselves:
+  // no search field, no filter chips, just the featured slider and the way
+  // into a listing. The nav's own search field would put one straight back
+  // on that page, so it is suppressed there and there only — every other
+  // route keeps it, and /homes carries the real search either way.
+  const hideNavSearch = pathname === '/'
 
   useEffect(() => {
     const sync = () => setSavedCount(getShortlist().length)
@@ -809,6 +815,7 @@ export default function Nav() {
         {/* Center links */}
         <div className="nav-center">
           {/* Minimal search — routes to the browse page */}
+          {!hideNavSearch && (
           <form className="nav-search" onSubmit={submitSearch} role="search">
             <Icon name="search" size={16} strokeWidth={2.1} />
             <input
@@ -819,6 +826,7 @@ export default function Nav() {
               aria-label="Search homes"
             />
           </form>
+          )}
           {NAV_LINKS.map(({ href, label }) => {
             const current = pathname === href
             return (
@@ -975,10 +983,12 @@ export default function Nav() {
             Search stays a labelled pill rather than a bare glyph — the
             placeholder is what tells a student the search is for homes near
             ASU — and everything else lives behind the hamburger. */}
-        <Link href="/homes" className="mob-searchpill" aria-label="Search homes near ASU">
-          <Icon name="search" size={17} strokeWidth={2.1} />
-          <span>Search homes near ASU</span>
-        </Link>
+        {!hideNavSearch && (
+          <Link href="/homes" className="mob-searchpill" aria-label="Search homes near ASU">
+            <Icon name="search" size={17} strokeWidth={2.1} />
+            <span>Search homes near ASU</span>
+          </Link>
+        )}
         <button
           className={`mob-burger${mobileOpen ? ' is-open' : ''}`}
           onClick={() => setMobileOpen(o => !o)}

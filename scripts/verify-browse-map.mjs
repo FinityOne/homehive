@@ -269,6 +269,36 @@ check('a pin raised by hover goes back to its own resting height', () => {
   )
 })
 
+console.log('\nThe way back out of the map\n')
+
+// A map that covers the only button back to the list is the exact bug this
+// section exists for: Leaflet numbers its own panes 200–700, its controls 800
+// and its corner containers 1000, and *none* of that is contained unless the
+// element wrapping the map is a stacking context. Without that, the floating
+// Map/List pill paints underneath the tile pane — visible in a screenshot,
+// untappable in a browser, which is the worst way for this to fail.
+check('the map cannot paint over the page around it', () => {
+  const rule = map.match(/\.browse-map \{[^}]*\}/)?.[0] ?? ''
+  assert(/isolation:\s*isolate/.test(rule),
+    'the browse map is not an isolated stacking context, so Leaflet\'s panes ' +
+      'escape it and cover whatever the page has floating over the map')
+})
+
+check('the pane holding the map is isolated too', () => {
+  assert((browse.match(/\.homes-map[^{]*\{[^}]*isolation:\s*isolate/g) || []).length >= 2,
+    'the .homes-map pane stopped containing the map on one of its two layouts')
+})
+
+check('the pill back to the list outranks everything under it', () => {
+  const fab = browse.match(/\.map-fab \{[^}]*\}/)?.[0] ?? ''
+  const z = Number(fab.match(/z-index:\s*(\d+)/)?.[1] ?? 0)
+  const toolbar = Number(
+    browse.match(/position: sticky; top: 58px; z-index: (\d+)/)?.[1] ?? 0)
+  assert(z > toolbar && z >= 150,
+    `the Map/List pill sits at z-index ${z}, which is not clear of the page ` +
+      'chrome it has to float above')
+})
+
 console.log(
   failures === 0 ? '\nAll browse-map checks passed.\n' : `\n${failures} browse-map check(s) FAILED.\n`,
 )

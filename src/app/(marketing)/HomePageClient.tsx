@@ -3,7 +3,7 @@
 import '@/styles/brand-tokens.css'
 import { Suspense, useState, useEffect, useCallback, useMemo } from 'react'
 import Link from 'next/link'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { getProperties, type Property } from '@/lib/properties'
 import SaveButton from '@/components/SaveButton'
 import { QUICK_ACTION_EVENT } from '@/lib/honeyQuickActions'
@@ -23,11 +23,19 @@ import { needsPlaceholder } from '@/lib/listingPlaceholder'
  * a 390px screen they were eight scrolls of reading between the visitor and
  * the inventory.
  *
- * What is left, in order, is what Zillow/Redfin/Apartments.com all converge
- * on for a phone: a photograph with a search field on it, one hairline of
- * proof, a row of one-tap searches, then the homes — with the first card
- * breaking the fold on a 390×844 screen so the page visibly *has* listings
- * before anybody scrolls. Three thumb-flicks gets to the end of the shelf.
+ * What is left, in order, is the inventory and nothing else: a slider of the
+ * featured homes with the current one named and a button into it, one
+ * hairline of proof, then the shelf — with the first card breaking the fold
+ * on a 390×844 screen so the page visibly *has* listings before anybody
+ * scrolls. Three thumb-flicks gets to the end of the shelf.
+ *
+ * There is deliberately no search field and no filter chips here. Both were
+ * asked to be removed: on a page whose whole body is listings they were a
+ * second and third thing to decide before seeing anything, and /homes — which
+ * every route out of here lands on — carries the real search and the real
+ * filters. The hero's single action is "View details" on the home you are
+ * already looking at, which is why that button, and nothing else in the band,
+ * wears the honey fill.
  *
  * The landlord side is not deleted from the site, only from this page: the
  * hamburger menu's second group and the footer both carry it. This page sells
@@ -59,19 +67,6 @@ function ProofLine({ homeCount, renterCount }: { homeCount: number; renterCount:
     </div>
   )
 }
-
-// ─── ONE-TAP SEARCHES ────────────────────────────────────────────────────────
-// Each chip is a real, linkable browse query — the five params `/homes` reads.
-// `?q=` matches a listing's name and address only, so nothing here is a word
-// like "furnished" that would land on a guaranteed-empty page.
-const QUICK_SEARCHES: { href: string; label: string }[] = [
-  { href: '/homes?price_max=800',   label: 'Under $800' },
-  { href: '/homes?distance_max=0.6', label: 'Walk to campus' },
-  { href: '/homes?beds=2',          label: '2+ beds' },
-  { href: '/homes?type=sublease',   label: 'Subleases' },
-  { href: '/homes?type=lease_transfer', label: 'Lease takeovers' },
-  { href: '/homes',                 label: 'See everything' },
-]
 
 // ─── LISTING CARD ────────────────────────────────────────────────────────────
 // The same card the browse page draws, so a student learns one object once.
@@ -119,49 +114,6 @@ function ListingCard({ h, today, eager = false }: { h: Property; today: string; 
         {moveIn && <div className="card-movein">{moveIn}</div>}
       </div>
     </Link>
-  )
-}
-
-// ─── HERO SEARCH ─────────────────────────────────────────────────────────────
-// One white pill on the photograph: where, and Search. Beds and budget are NOT
-// in here on a phone — they are two taps that answer nothing until there are
-// results on screen, and the chips below plus the browse filters cover them.
-//
-// Deliberately not a native GET form: a document load would throw away the
-// prerendered browse page. The param names match HomesPageClient's.
-function HeroSearch({ loading }: { loading: boolean }) {
-  const router = useRouter()
-  const [q, setQ] = useState('')
-
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault()
-    const term = q.trim()
-    router.push(term ? `/homes?q=${encodeURIComponent(term)}` : '/homes')
-  }
-
-  return (
-    <form className="hs" onSubmit={submit} role="search">
-      <label className="hs-sr" htmlFor="hs-q">Search homes near ASU</label>
-      <div className="hs-bar">
-        <span className="hs-icon" aria-hidden="true">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
-            <circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 20.5 20.5" />
-          </svg>
-        </span>
-        <input
-          id="hs-q"
-          type="search"
-          value={q}
-          onChange={e => setQ(e.target.value)}
-          placeholder="Complex, street or area"
-          autoComplete="off"
-        />
-        <button type="submit" className="hs-go" disabled={loading}>
-          <span className="hs-go-full">Search</span>
-          <span className="hs-go-short" aria-hidden="true">→</span>
-        </button>
-      </div>
-    </form>
   )
 }
 
@@ -217,26 +169,38 @@ function HeroSlider({ homes, children }: { homes: Property[]; children: React.Re
       <div className="hero-inner">
         {children}
 
-        {/* The home in the photograph, named. One line, because the card for
-            it is a few hundred pixels below and says everything else. */}
+        {/* The home in the photograph, named — and the one thing to do with
+            it. With no search field and no filter chips in the band, this
+            button is the hero's single action, so it wears the honey fill. */}
         <div className="hero-foot">
-          <Link href={`/homes/${current.slug}`} className="hero-credit">
+          <div className="hero-credit">
             <span className="hero-credit-name">{current.name}</span>
             <span className="hero-credit-price">${current.price?.toLocaleString()}/mo</span>
+          </div>
+          <Link href={`/homes/${current.slug}`} prefetch className="hero-cta">
+            <span>View details</span>
             <span aria-hidden="true">→</span>
           </Link>
           {count > 1 && (
-            <div className="hero-dots" role="group" aria-label="Featured homes">
-              {homes.map((h, i) => (
-                <button
-                  key={h.slug}
-                  type="button"
-                  className={`hero-dot${i === index ? ' is-current' : ''}`}
-                  aria-label={`Show ${h.name}`}
-                  aria-current={i === index}
-                  onClick={() => go(i)}
-                />
-              ))}
+            <div className="hero-steps">
+              <button type="button" className="hero-arrow" aria-label="Previous featured home" onClick={() => go(index - 1)}>
+                <span aria-hidden="true">‹</span>
+              </button>
+              <div className="hero-dots" role="group" aria-label="Featured homes">
+                {homes.map((h, i) => (
+                  <button
+                    key={h.slug}
+                    type="button"
+                    className={`hero-dot${i === index ? ' is-current' : ''}`}
+                    aria-label={`Show ${h.name}`}
+                    aria-current={i === index}
+                    onClick={() => go(i)}
+                  />
+                ))}
+              </div>
+              <button type="button" className="hero-arrow" aria-label="Next featured home" onClick={() => go(index + 1)}>
+                <span aria-hidden="true">›</span>
+              </button>
             </div>
           )}
         </div>
@@ -326,7 +290,6 @@ function HomePageInner({ initialProperties, renterCount = 0 }: HomePageProps) {
       <h1 className="hero-h1">
         Housing near ASU,<br /><em>found in minutes.</em>
       </h1>
-      <HeroSearch loading={loading} />
     </div>
   )
 
@@ -381,42 +344,46 @@ function HomePageInner({ initialProperties, renterCount = 0 }: HomePageProps) {
         @keyframes livePulse { 0% { transform: scale(0.6); opacity: 0.9 } 70%,100% { transform: scale(1.5); opacity: 0 } }
         @media (prefers-reduced-motion: reduce) { .hero-live-dot::after { animation: none; opacity: 0.35 } }
 
+        /* No bottom margin: with the search field gone the headline is the last
+           thing in the head block, and a trailing margin would push the whole
+           centred band off its optical centre. */
         .hero-h1 { font-family: var(--hh-font-display); font-size: 30px; font-weight: 350; line-height: 1.04;
-          letter-spacing: -0.03em; color: #fff; margin: 0 0 16px; text-wrap: balance;
+          letter-spacing: -0.03em; color: #fff; margin: 0; text-wrap: balance;
           text-shadow: 0 2px 18px rgba(28,8,16,0.4); }
         /* Gold, not maroon: maroon italic on a dark scrim is near-invisible.
            The rule it must never break is the other direction — gold text
            never goes on a LIGHT band, where it is 1.6:1. */
         .hero-h1 em { color: var(--hh-accent); font-style: italic; }
 
-        /* ── HERO SEARCH ── */
-        .hs { width: 100%; max-width: 560px; }
-        .hs-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-        .hs-bar { display: flex; align-items: center; gap: 8px; background: #fff; border-radius: 100px;
-          padding: 5px 5px 5px 15px; box-shadow: 0 18px 42px -16px rgba(28,8,16,0.6), 0 2px 6px rgba(28,8,16,0.16); }
-        .hs-icon { display: flex; color: var(--hh-ink-400); flex-shrink: 0; }
-        .hs-bar input { flex: 1; min-width: 0; border: none; outline: none; background: none;
-          /* 16px or iOS Safari zooms the whole page on focus. */
-          font-size: 16px; font-family: var(--hh-font-ui); color: var(--hh-text); letter-spacing: -0.01em; }
-        .hs-bar input::placeholder { color: var(--hh-text-placeholder); }
-        .hs-bar input::-webkit-search-cancel-button { -webkit-appearance: none }
-        /* The one honey element in the band. Gold FILLS, with ink on top —
-           never gold text. */
-        .hs-go { flex-shrink: 0; height: 42px; min-width: 42px; padding: 0 20px; border: none; border-radius: 100px;
-          background: var(--hh-accent); color: var(--hh-ink-900); font-family: var(--hh-font-ui);
-          font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; cursor: pointer;
-          display: inline-flex; align-items: center; justify-content: center;
-          transition: background 0.15s, transform 0.12s; }
-        .hs-go:hover { background: var(--hh-accent-strong); color: #fff }
-        .hs-go:active { transform: scale(0.97) }
-        .hs-go:disabled { opacity: 0.7; cursor: default }
-        .hs-go-short { display: none }
-
         /* ── HERO FOOT ── */
-        .hero-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .hero-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
         .hero-credit { display: inline-flex; align-items: center; gap: 8px; min-width: 0;
           background: rgba(22,14,18,0.55); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(10px);
           border-radius: 100px; padding: 7px 14px; color: #fff; text-decoration: none; font-size: 12.5px; }
+
+        /* The band's one action. Gold FILLS with ink on top — never gold text,
+           and never a second filled thing beside it. */
+        .hero-cta { flex-shrink: 0; display: inline-flex; align-items: center; gap: 7px;
+          height: 38px; padding: 0 18px; border-radius: 100px; background: var(--hh-accent);
+          color: var(--hh-ink-900); font-family: var(--hh-font-ui); font-size: 14px; font-weight: 700;
+          letter-spacing: -0.01em; text-decoration: none; white-space: nowrap;
+          box-shadow: 0 10px 26px -12px rgba(28,8,16,0.7);
+          transition: background 0.15s, transform 0.12s; }
+        .hero-cta:hover { background: var(--hh-accent-strong); color: #fff }
+        .hero-cta:active { transform: scale(0.98) }
+
+        /* Stepping the slider without having to hit a 7px dot. Glass, not
+           gold: moving between photographs is navigation, not the action.
+           Beside the dots rather than halfway up the photo, where at phone
+           width an arrow lands on top of the headline. */
+        .hero-steps { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
+        .hero-arrow { width: 32px; height: 32px; padding: 0; border-radius: 50%; cursor: pointer;
+          display: grid; place-items: center;
+          background: rgba(22,14,18,0.5); border: 1px solid rgba(255,255,255,0.26);
+          backdrop-filter: blur(8px); color: #fff; font-size: 19px; line-height: 1;
+          transition: background 0.15s; }
+        .hero-arrow:hover { background: rgba(22,14,18,0.76) }
+        .hero-arrow:focus-visible { outline: 2px solid #fff; outline-offset: 2px }
         .hero-credit-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .hero-credit-price { color: var(--hh-accent-soft); font-weight: 600; flex-shrink: 0; }
         .hero-dots { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
@@ -430,19 +397,6 @@ function HomePageInner({ initialProperties, renterCount = 0 }: HomePageProps) {
           padding: 11px 16px 2px; font-size: 12px; color: var(--hh-text-muted); line-height: 1.5; text-align: center; }
         .proof-bit { white-space: nowrap }
         .proof-sep { padding: 0 6px; color: var(--hh-ink-300) }
-
-        /* ── ONE-TAP SEARCHES ──
-           A single row that scrolls sideways on a phone, the way every app
-           store and marketplace does it — a wrapping grid of six chips was
-           three rows of the first screen. */
-        .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none;
-          padding: 12px 16px 14px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
-        .chips::-webkit-scrollbar { display: none }
-        .chip { flex-shrink: 0; scroll-snap-align: start; display: inline-flex; align-items: center; height: 36px;
-          padding: 0 15px; border-radius: 100px; border: 1px solid var(--hh-border-faint); background: #fff;
-          font-size: 13px; font-weight: 500; color: var(--hh-text-2); text-decoration: none;
-          white-space: nowrap; transition: border-color 0.15s, color 0.15s, background 0.15s; }
-        .chip:hover { border-color: var(--hh-primary); color: var(--hh-primary); background: var(--hh-hive-50) }
 
         /* ── SHELF HEAD ── */
         .shelf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
@@ -504,12 +458,11 @@ function HomePageInner({ initialProperties, renterCount = 0 }: HomePageProps) {
           .wrap { padding: 0 24px }
           .hero { min-height: min(62vh, 520px) }
           .hero-inner { padding: 48px 24px 20px; gap: 26px }
-          .hero-h1 { font-size: clamp(38px, 4.6vw, 56px); margin-bottom: 22px }
+          .hero-h1 { font-size: clamp(38px, 4.6vw, 56px) }
           .hero-live { font-size: 12px; margin-bottom: 16px }
-          .hs-bar { padding: 6px 6px 6px 18px }
-          .hs-go { height: 46px; font-size: 15px }
+          .hero-cta { height: 44px; padding: 0 24px; font-size: 15px }
+          .hero-arrow { width: 36px; height: 36px; font-size: 21px }
           .proof { padding: 16px 24px 4px; font-size: 13px }
-          .chips { padding: 14px 24px 18px; flex-wrap: wrap; overflow: visible; justify-content: center }
           .shelf-head { padding: 10px 0 16px }
           .shelf-title { font-size: 26px }
           .grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px }
@@ -543,12 +496,6 @@ function HomePageInner({ initialProperties, renterCount = 0 }: HomePageProps) {
       )}
 
       <ProofLine homeCount={loading ? 0 : properties.length} renterCount={renterCount} />
-
-      <div className="chips">
-        {QUICK_SEARCHES.map(c => (
-          <Link key={c.href} href={c.href} className="chip">{c.label}</Link>
-        ))}
-      </div>
 
       <div className="wrap">
         {/* Honey's "View Photos" target. */}
