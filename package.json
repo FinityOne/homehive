@@ -75,7 +75,8 @@
     "verify:featured": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-featured.mjs",
     "featured:preview": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/feature-paid-landlords.mjs",
     "featured:send": "node --experimental-strip-types --no-warnings --env-file=.env.local --import ./scripts/ts-resolve.mjs scripts/feature-paid-landlords.mjs --send",
-    "verify:loading": "node --no-warnings scripts/verify-loading.mjs"
+    "verify:loading": "node --no-warnings scripts/verify-loading.mjs",
+    "verify:roommates": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-roommate-match.mjs"
   },
   "dependencies": {
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",

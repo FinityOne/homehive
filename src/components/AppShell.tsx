@@ -52,6 +52,7 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
         { href: '/dashboard',       label: 'Overview',        icon: 'grid',       exact: true, primary: true },
         { href: '/dashboard/lease', label: 'My Lease & Rent', icon: 'home',       primary: true, short: 'Lease' },
         { href: '/homes',           label: 'Browse Homes',    icon: 'search',     primary: true, short: 'Browse' },
+        { href: '/dashboard/roommates', label: 'Roommate match', icon: 'heart',   primary: true, short: 'Match' },
         { href: '/groups',          label: 'My Groups',       icon: 'users',      primary: true, short: 'Groups' },
         { href: '/dashboard/list',  label: 'List your place', icon: 'plusCircle', primary: true, short: 'List' },
       ],
