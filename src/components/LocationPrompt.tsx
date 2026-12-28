@@ -320,8 +320,11 @@ const CARD_CSS = `
     left: 14px;
     right: 14px;
     max-width: none;
-    /* Clear the mobile bottom tab bar. */
-    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    /* The bottom tab bar this used to clear was deleted in PR #139 — mobile is
+       one door now, the right-hand hamburger — so the card sits at the bottom
+       edge. Honey's launcher is bottom-RIGHT at 18px and this is a full-width
+       band, so it is lifted just clear of it. */
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
   }
 }
 .hh-loc-title {
