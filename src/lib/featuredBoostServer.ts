@@ -20,6 +20,7 @@ import {
   type BoostListing,
 } from '@/lib/featuredBoostEmails'
 import { buildCommunityAudience } from '@/lib/communityAudience'
+import { notifyAdminPurchase } from '@/lib/purchaseNotify'
 import { firstNameOf } from '@/lib/emailDeliverability'
 
 /** The service-role client every boost write goes through. */
@@ -114,6 +115,15 @@ export async function ensureBoostPrice(stripe: Stripe): Promise<string> {
     metadata: { homehive_product: 'featured_boost' },
   })
   return price.id
+}
+
+/** The end of a boost window, in the timezone the platform bills in. */
+function boostUntilLabel(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleDateString('en-US', {
+    timeZone: 'America/Phoenix', month: 'short', day: 'numeric', year: 'numeric',
+  })
 }
 
 export type ActivationResult =
@@ -218,6 +228,24 @@ export async function activateBoost(
     // The money is recorded and the slot is not. Loud: this is the one failure
     // that needs a human, and the receipt email must not claim otherwise.
     console.error('[boost] PAID BUT NOT FEATURED', claimed.id, claimed.property_id, featureErr.message)
+    // "We have been alerted" is a promise, so keep it. The landlord's own
+    // receipt is never sent down this path, which makes this email the only
+    // thing standing between a paid boost and nobody noticing.
+    await notifyAdminPurchase({
+      kind: 'Featured Boost',
+      flavour: 'failed',
+      what: 'a Featured Boost that was paid for but could not be featured',
+      amountCents: Number(existing.amount_cents ?? BOOST_PRICE_CENTS),
+      buyer: { role: 'Landlord' },
+      rows: [
+        { label: 'Property', value: claimed.property_id },
+        { label: 'Boost', value: claimed.id },
+        { label: 'Needs', value: `is_featured could not be set — ${featureErr.message}` },
+      ],
+      reference: opts.paymentIntentId ?? opts.sessionId,
+      ctaLabel: 'Open the boost queue',
+      ctaPath: '/admin/featured',
+    })
     return { ok: false, error: 'The payment went through but the listing could not be featured. We have been alerted.' }
   }
 
@@ -251,25 +279,37 @@ export async function fulfilBoost(
   if (!activation.ok || activation.alreadyActive) return activation
 
   let receiptSent = false
+  // Hoisted so the admin notice below can name the landlord and the listing
+  // even when the landlord's own receipt could not be sent — "paid but we could
+  // not write to them" is exactly the case an admin needs told about.
+  let landlord: { email: string | null; full_name: string | null } | null = null
+  let listing: BoostListing | null = null
+  let paidCents: number | null = null
+
   try {
     const [{ data: boost }, audience] = await Promise.all([
       db.from('featured_boosts')
-        .select('id, landlord_id, featured_until, property_id')
+        .select('id, landlord_id, featured_until, property_id, amount_cents')
         .eq('id', activation.boostId).single(),
       buildCommunityAudience(db, BOOST_SPOTLIGHT_CATEGORY),
     ])
     if (!boost) throw new Error('boost row vanished between activation and receipt')
+    paidCents = Number(boost.amount_cents ?? BOOST_PRICE_CENTS)
 
     const [{ data: property }, { data: profile }] = await Promise.all([
       db.from('properties').select(BOOST_PROPERTY_SELECT).eq('id', boost.property_id).single(),
       db.from('profiles').select('email, full_name').eq('id', boost.landlord_id).maybeSingle(),
     ])
+    landlord = {
+      email: (profile?.email as string | null) ?? null,
+      full_name: (profile?.full_name as string | null) ?? null,
+    }
+    listing = toBoostListing(property ?? {})
 
     const to = ((profile?.email as string | null) ?? '').trim().toLowerCase()
     if (!to) throw new Error('no address on the landlord profile')
     if (!process.env.RESEND_API_KEY) throw new Error('email is not configured')
 
-    const listing = toBoostListing(property ?? {})
     const { subject, html } = renderBoostReceiptEmail({
       to,
       firstName: firstNameOf(profile?.full_name as string | null, to),
@@ -291,6 +331,26 @@ export async function fulfilBoost(
   } catch (err) {
     console.error('[boost] receipt email failed for', activation.boostId, err)
   }
+
+  // The admin's copy of the sale. Sent from here rather than from either route
+  // because this is the one place that runs exactly once per boost — the claim
+  // in `activateBoost` already decided which caller got this far.
+  await notifyAdminPurchase({
+    kind: 'Featured Boost',
+    what: `${BOOST_DAYS} days on the home page for ${listing?.name ?? 'a listing'}`,
+    amountCents: paidCents ?? BOOST_PRICE_CENTS,
+    buyer: { role: 'Landlord', name: landlord?.full_name ?? null, email: landlord?.email ?? null },
+    rows: [
+      { label: 'Listing', value: listing?.slug ? `/homes/${listing.slug}` : activation.propertyId },
+      { label: 'Featured until', value: boostUntilLabel(activation.featuredUntil) },
+      // The admin queue has a post to write and an email to approve, so say
+      // whether the landlord has already been told what they bought.
+      { label: 'Receipt', value: receiptSent ? 'Sent to the landlord' : 'NOT sent — see the log' },
+    ],
+    reference: opts.paymentIntentId ?? opts.sessionId,
+    ctaLabel: 'Open the boost queue',
+    ctaPath: '/admin/featured',
+  })
 
   return { ...activation, receiptSent }
 }
