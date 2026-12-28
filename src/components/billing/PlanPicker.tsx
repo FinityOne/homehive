@@ -8,6 +8,8 @@ import {
   formatUsd,
   formatPropertyLimit,
 } from '@/lib/landlordPlans'
+import { INTRO_OFFER, introPriceCents } from '@/lib/landlordIntroOffer'
+import { useIntroOffer } from '@/lib/useIntroOffer'
 
 /**
  * The three tiers, side by side, with a button that charges a card.
@@ -44,6 +46,20 @@ export default function PlanPicker({
   const [busy, setBusy] = useState<PlanTier | null>(null)
   const [error, setError] = useState('')
 
+  // Asked of the server, not of the calendar: the dates can say the offer is on
+  // in an environment where Stripe has never heard of the code. See
+  // `/api/landlord/offer`. Null until confirmed, so the price shown is the list
+  // price until we know the discount is real.
+  const offer = useIntroOffer()
+
+  // `!currentTier` is the other half of it. An existing subscriber changing tier
+  // goes down the other path in `/api/stripe/checkout` — the subscription's
+  // price is swapped in place and prorated, which no promotion code touches. So
+  // this component is shown on the billing page too, and quoting a discounted
+  // price to somebody whose card is about to be charged the full one would be a
+  // straightforward lie about their next invoice.
+  const offerOpen = !!offer && !currentTier
+
   const choose = async (tier: PlanTier) => {
     setBusy(tier)
     setError('')
@@ -51,7 +67,11 @@ export default function PlanPicker({
       const res = await fetch('/api/stripe/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: tier }),
+        // While the founding rate is open it is applied for everyone who buys
+        // here, not only the people who were emailed the code. A discount that
+        // is real but hidden from whoever did not get the email is the kind of
+        // thing a landlord finds out about later and resents.
+        body: JSON.stringify({ plan: tier, promo: offerOpen ? INTRO_OFFER.code : undefined }),
       })
       const data = await res.json().catch(() => ({}))
 
@@ -94,6 +114,8 @@ export default function PlanPicker({
         .pp-flag.yours { background: #10b981; color: #fff; }
         .pp-name { font-size: 15px; font-weight: 700; color: #1a1a1a; }
         .pp-limit { font-size: 12px; color: #9b9b9b; margin-top: 2px; }
+        .pp-was { font-size: 14px; color: #9b9b9b; text-decoration: line-through; margin: 14px 0 -8px; }
+        .pp-intro { font-size: 11.5px; color: #047857; line-height: 1.5; margin-top: 4px; }
         .pp-price { font-size: 32px; font-weight: 800; color: #1a1a1a; letter-spacing: -1.2px; margin: 14px 0 0; }
         .pp-price span { font-size: 13px; font-weight: 500; color: #9b9b9b; letter-spacing: 0; }
         .pp-audience { font-size: 12px; color: #6b6b6b; line-height: 1.55; margin: 10px 0 16px; min-height: 36px; }
@@ -123,6 +145,18 @@ export default function PlanPicker({
         </div>
       )}
 
+      {offerOpen && (
+        <div style={{
+          background: '#1a1a1a', borderRadius: 10, padding: '11px 16px', marginBottom: 14,
+          fontSize: 13, color: '#fff', textAlign: 'center', lineHeight: 1.6,
+          fontFamily: "'DM Sans', sans-serif",
+        }}>
+          <strong style={{ color: '#FFC627' }}>{offer!.name}</strong> — {offer!.percentOff}% off
+          your first {offer!.months} months on any plan, applied automatically.
+          Ends {offer!.endsLabel}.
+        </div>
+      )}
+
       <div className="pp-grid">
         {PLAN_ORDER.map(tier => {
           const def = PLANS[tier]
@@ -149,7 +183,18 @@ export default function PlanPicker({
                 {formatPropertyLimit(def.propertyLimit)}{' '}
                 {def.propertyLimit === 1 ? 'property' : 'properties'}
               </div>
-              <div className="pp-price">{formatUsd(def.priceCents)}<span> /month</span></div>
+              {offerOpen ? (
+                <>
+                  <div className="pp-was">{formatUsd(def.priceCents)}/month</div>
+                  <div className="pp-price">{formatUsd(introPriceCents(tier))}<span> /month</span></div>
+                  <div className="pp-intro">
+                    for {INTRO_OFFER.months} months with <strong>{INTRO_OFFER.code}</strong>,
+                    then {formatUsd(def.priceCents)}/month
+                  </div>
+                </>
+              ) : (
+                <div className="pp-price">{formatUsd(def.priceCents)}<span> /month</span></div>
+              )}
               <p className="pp-audience">{def.audience}</p>
 
               <ul className="pp-features">
