@@ -71,6 +71,8 @@ type Candidate = {
   firstName: string
   listing: BoostListing
   otherListings: number
+  /** Whole days since they put this listing up. Decides the opening line. */
+  listedDaysAgo: number | null
 }
 
 export async function GET(req: NextRequest) {
@@ -160,6 +162,11 @@ export async function GET(req: NextRequest) {
     const newest = [...listings].sort((a, b) =>
       String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))[0]
 
+    const listedAt = newest.created_at ? new Date(String(newest.created_at)) : null
+    const listedDaysAgo = listedAt && !Number.isNaN(listedAt.getTime())
+      ? Math.floor((now.getTime() - listedAt.getTime()) / 86_400_000)
+      : null
+
     candidates.push({
       landlordId,
       propertyId: newest.id as string,
@@ -167,6 +174,7 @@ export async function GET(req: NextRequest) {
       firstName: firstNameOf(profile?.full_name as string | null, email),
       listing: toBoostListing(newest),
       otherListings: listings.length - 1,
+      listedDaysAgo,
     })
   }
 
@@ -200,6 +208,9 @@ export async function GET(req: NextRequest) {
           email: c.email,
           firstName: c.firstName,
           listing: c.listing.name,
+          // Surfaced so a dry run shows which opener each recipient gets
+          // without having to read every rendered body.
+          listedDaysAgo: c.listedDaysAgo,
           otherListings: c.otherListings,
           subject,
           bytes: html.length,

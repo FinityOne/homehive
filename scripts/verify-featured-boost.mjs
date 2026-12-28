@@ -214,6 +214,35 @@ check('the offer email names the listing and links straight to checkout', () => 
   assert.ok(html.includes('card processor'), 'the price justification was dropped')
 })
 
+check('the offer never tells a months-old listing that it was listed "recently"', () => {
+  // The opener is the one line that has to be true about the reader rather
+  // than about the product. A landlord who listed in August and is told they
+  // listed recently has no reason to believe the figures underneath it.
+  const recent = renderBoostOfferEmail({
+    to: 'a@b.com', firstName: 'Sam', listing: LISTING, otherListings: 0,
+    site: SITE, stats: EMPTY_STATS, listedDaysAgo: 3,
+  }).html
+  assert.ok(recent.includes('recently'), 'a genuinely new listing should get the "recently" opener')
+
+  for (const days of [31, 126, 281]) {
+    const old = renderBoostOfferEmail({
+      to: 'a@b.com', firstName: 'Sam', listing: LISTING, otherListings: 0,
+      site: SITE, stats: EMPTY_STATS, listedDaysAgo: days,
+    }).html
+    assert.ok(!old.includes('recently'), `a ${days}-day-old listing was called "recently"`)
+    assert.ok(old.includes('is live on HomeHive'), 'the older-listing opener went missing')
+  }
+
+  // Unknown age takes the wording that is true either way.
+  for (const unknown of [null, undefined]) {
+    const html = renderBoostOfferEmail({
+      to: 'a@b.com', firstName: 'Sam', listing: LISTING, otherListings: 0,
+      site: SITE, stats: EMPTY_STATS, listedDaysAgo: unknown,
+    }).html
+    assert.ok(!html.includes('recently'), 'an unknown listing age claimed "recently"')
+  }
+})
+
 check('every non-transactional email carries a working unsubscribe', () => {
   process.env.EMAIL_UNSUBSCRIBE_SECRET ??= 'placeholder'
   const offer = renderBoostOfferEmail({
