@@ -11,17 +11,25 @@
  * every decision below follows from it:
  *
  *   • No login to write it. The form does not know who you are and does not
- *     ask until the last screen, where it asks for a name and an email so the
- *     draft can be handed back. The account and the card come after.
- *   • It does not publish. The screen at the end says so in those words, and
- *     so does the subject line of the email. A person who believes they have
- *     posted their room and has not is the worst outcome this flow can
- *     produce — worse than not finishing at all.
+ *     ask until the last screen, where it asks for a name and an email — which
+ *     is also the address the listing is tied to and the account is made from.
+ *   • It publishes on submit. Since Dec 2026 the last screen is not a
+ *     to-do list, it is the live listing: the route provisions an account from
+ *     that email, publishes the listing against it, and this screen hands back
+ *     the URL plus a code box to finish the account with. The old order —
+ *     draft, email, signup, callback, claim — put three redirects between a
+ *     finished listing and the students it was written for, and every one of
+ *     them leaked people.
+ *   • It never claims more than happened. A screen that says "live" when the
+ *     publish failed is the worst outcome this flow can produce, worse than
+ *     not finishing at all, so the live screen renders only on a `slug` the
+ *     server actually returned. Everything else falls back to the draft screen
+ *     and says plainly that students cannot see it yet.
  *   • Tap, don't type. Phone-first: big targets, chips instead of dropdowns (a
  *     <select> on iOS is a modal wheel, the slowest control on the device),
  *     one idea per screen, numbers as chips because every answer is 1–5.
  *   • The progress bar is honest. It counts eight screens because there are
- *     eight, the payment one included — hiding it until the end is how a form
+ *     eight, the last one included — hiding it until the end is how a form
  *     earns the "bait and switch" reply it will then get on Reddit.
  *   • It asks the two bedroom numbers separately. "How many bedrooms does the
  *     whole place have" and "how many are you renting out" are different
@@ -38,6 +46,7 @@ import { Suspense, useState, useMemo, useRef, useEffect } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { getAnonId, getSessionId } from '@/lib/visitorId'
+import { DEFAULT_CODE_LENGTH, normalizeCodeLength, sanitizeCode } from '@/lib/authCode'
 import { PLANS, PLAN_ORDER, formatMonthly, formatPropertyLimit, type PlanTier } from '@/lib/landlordPlans'
 import {
   POST_KINDS, PLACE_TYPES, ROOM_SHARES, FURNISHED_OPTIONS, GENDER_PREFERENCES,
@@ -58,6 +67,15 @@ type SaveResponse = {
   summary: string
   emailSent: boolean
   suggestedPlan: PlanTier
+  /** True only when a `properties` row exists and students can see it. */
+  published: boolean
+  /** The live listing. Null on the fallback path — never guessed from the title. */
+  slug: string | null
+  listingUrl: string | null
+  /** Whether that email already had an account, which changes what the code does. */
+  accountExisted: boolean
+  /** Why it is still a draft: 'limit_reached', 'no_account', … */
+  publishBlockedBy: string | null
 }
 
 /** A draft picked back up from an email link. */
@@ -214,41 +232,222 @@ function monthChips(count = 12): { value: string; label: string }[] {
   return out
 }
 
-// ── THE PUBLISH SCREEN ───────────────────────────────────────────────────────
+// ── THE LIVE SCREEN ──────────────────────────────────────────────────────────
 
 /**
- * Where the form ends: the draft is saved, and one free step puts it live.
+ * Where the form ends when the listing published: on the listing itself.
  *
- * The order of this screen used to be plan-then-account, because a plan was
- * what published a listing. Since Dec 2026 it is not — publishing is free and
- * the plan buys the leads — so the account comes FIRST and alone: it is the
- * only thing standing between what they just wrote and students seeing it.
+ * Two things matter about the order here, and they are the whole screen:
  *
- * The plans stay on the screen, below, as the honest answer to "and then what
- * costs money". Starter is preselected because one property is what almost
- * everybody arriving here has, and the choice is still recorded as a
- * preference so the funnel can be read later — it just no longer gates
- * anything.
+ *   1. The first thing they read is that it is live, with a link to it. They
+ *      came to post a room; it is posted. Nothing is asked of them before they
+ *      are told that.
+ *   2. The account is finished in a code box ON THIS SCREEN, not behind a link
+ *      to /signup. The listing is already theirs — the code is what lets them
+ *      into the portal to edit it, add photos and read inquiries — so bouncing
+ *      them to a signup form with a role picker would be asking them to prove
+ *      something that has already happened.
  *
- * Nothing on this screen charges a card. The button hands off to the existing
- * signup flow with the draft token in `next=`, and Stripe is reached from
- * /landlord/subscribe afterwards — one checkout path for the whole product,
- * not a second one that only this form uses.
+ * The code is requested once, on mount, with `mode: 'login'`: the account was
+ * provisioned server-side in the same request that published the listing, so
+ * there is nothing left to create, and a signup-mode request would come back
+ * 409. Verification is the same `verifyOtp` the signup form uses — one auth
+ * path for the whole product. supabase-js is imported lazily so a prerendered
+ * public page does not carry an auth client in its first chunk.
  */
-function PublishScreen({ saved, email, onRestart }: {
-  saved: SaveResponse; email: string; onRestart: () => void
+function LiveScreen({ saved, email, onRestart }: {
+  saved: SaveResponse & { slug: string }; email: string; onRestart: () => void
 }) {
+  const [code, setCode] = useState('')
+  const [codeLength, setCodeLength] = useState(DEFAULT_CODE_LENGTH)
+  const [sending, setSending] = useState(true)
+  const [sendError, setSendError] = useState<string | null>(null)
+  const [verifying, setVerifying] = useState(false)
+  const [verifyError, setVerifyError] = useState<string | null>(null)
+  const [cooldown, setCooldown] = useState(0)
+  const requested = useRef(false)
+  const codeRef = useRef<HTMLInputElement | null>(null)
+
+  const listingPath = `/homes/${saved.slug}`
+
+  const requestCode = async (isResend = false) => {
+    setSending(true)
+    setSendError(null)
+    try {
+      const res = await fetch('/api/auth/send-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, mode: 'login', purpose: 'finish_listing' }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setSendError(data.error || 'We could not send your code. Try again in a moment.')
+        return
+      }
+      setCodeLength(normalizeCodeLength(data.codeLength))
+      setCooldown(30)
+      if (isResend) setVerifyError(null)
+    } catch {
+      setSendError('We could not reach the server. Check your connection and try again.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  // Once, on mount. The ref — not the dependency array — is what stops React's
+  // development double-effect mailing two codes and tripping the 30s throttle
+  // on the first one.
+  useEffect(() => {
+    if (requested.current) return
+    requested.current = true
+    void requestCode()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const t = setInterval(() => setCooldown(c => (c <= 1 ? 0 : c - 1)), 1000)
+    return () => clearInterval(t)
+  }, [cooldown])
+
+  const verify = async () => {
+    if (code.length < codeLength) {
+      setVerifyError(`Enter the ${codeLength}-digit code from your email.`)
+      return
+    }
+    setVerifying(true)
+    setVerifyError(null)
+    try {
+      const { supabase } = await import('@/lib/supabase')
+      const { data, error } = await supabase.auth.verifyOtp({
+        email, token: code, type: 'email',
+      })
+      if (error || !data.user) {
+        const msg = error?.message?.toLowerCase() || ''
+        setVerifyError(
+          msg.includes('expired') || msg.includes('invalid')
+            ? 'That code is invalid or expired. Send a new one below.'
+            : msg.includes('too many') || msg.includes('rate limit')
+              ? 'Too many attempts. Wait a few minutes and try again.'
+              : 'That code is not right. Double-check and try again.',
+        )
+        return
+      }
+      // Into the portal, at the listing they just published. A full navigation
+      // rather than a router push: the session cookie was only just written,
+      // and the portal shell reads it on the server.
+      window.location.href = `/landlord/listings/${saved.slug}?claimed=1`
+    } catch {
+      setVerifyError('We could not reach the server. Try that code again.')
+    } finally {
+      setVerifying(false)
+    }
+  }
+
+  return (
+    <div className="lyp-done">
+      <div className="lyp-done-head">
+        <div className="lyp-done-tick is-live" aria-hidden="true">✓</div>
+        <h1 className="lyp-done-h1">It&rsquo;s <em>live</em>.</h1>
+        <p className="lyp-done-sub">
+          Students can find your place right now — posting it cost nothing and there is no
+          review queue. We tied it to <strong>{email}</strong>.
+        </p>
+      </div>
+
+      <div className="lyp-draft-card is-live">
+        <div className="lyp-draft-tag is-live">Live listing</div>
+        <div className="lyp-draft-name">{saved.title}</div>
+        {saved.summary && <div className="lyp-draft-sum">{saved.summary}</div>}
+        <div className="lyp-cta-row" style={{ marginTop: 14 }}>
+          <a href={listingPath} className="lyp-btn is-primary" target="_blank" rel="noopener">
+            See it the way students do →
+          </a>
+        </div>
+      </div>
+
+      <section className="lyp-group">
+        <h2 className="lyp-group-h">
+          {saved.accountExisted
+            ? 'Sign in to manage it'
+            : 'One code finishes your account'}
+        </h2>
+        <p className="lyp-group-note">
+          {saved.accountExisted
+            ? <>That email already has a HomeHive account and the listing is in it. Enter the code
+              we just sent to <strong>{email}</strong> to open it.</>
+            : <>We made your account from <strong>{email}</strong> — no password to invent.
+              Enter the 6-digit code we just sent there to confirm it and get into your portal,
+              where you add photos, edit the listing and read your inquiries.</>}
+        </p>
+
+        <div className="lyp-code-row">
+          <input
+            ref={codeRef}
+            className="lyp-code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            aria-label={`${codeLength}-digit code`}
+            placeholder={'0'.repeat(codeLength)}
+            value={code}
+            onChange={e => {
+              setCode(sanitizeCode(e.target.value, codeLength))
+              setVerifyError(null)
+            }}
+            onKeyDown={e => { if (e.key === 'Enter') void verify() }}
+          />
+          <button
+            type="button"
+            className="lyp-btn is-primary"
+            onClick={() => void verify()}
+            disabled={verifying || code.length < codeLength}
+          >
+            {verifying ? 'Checking…' : 'Confirm & open my portal →'}
+          </button>
+        </div>
+
+        {(verifyError || sendError) && (
+          <div className="lyp-error" role="alert">{verifyError || sendError}</div>
+        )}
+
+        <p className="lyp-fine">
+          {sending ? 'Sending your code…' : `Code sent to ${email}.`}{' '}
+          <button
+            type="button"
+            className="lyp-btn is-text"
+            onClick={() => void requestCode(true)}
+            disabled={sending || cooldown > 0}
+          >
+            {cooldown > 0 ? `Send another in ${cooldown}s` : 'Send another code'}
+          </button>
+          <br />
+          Not urgent — your listing stays live either way. You can do this from{' '}
+          <Link href="/login">the sign-in page</Link> whenever you like.
+        </p>
+      </section>
+
+      <PlanStrip saved={saved} />
+
+      <div className="lyp-done-foot">
+        <Link href="/homes" className="lyp-btn is-ghost">See what else is listed near ASU</Link>
+        <button type="button" onClick={onRestart} className="lyp-btn is-text">List another place</button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * What costs money, under what does not.
+ *
+ * Shown on both end screens, and on neither of them does it gate anything: the
+ * listing is free and already live. Starter is preselected because one
+ * property is what almost everybody arriving here has, and the choice is
+ * recorded as a preference so that a drop-off between "chose Growth" and
+ * "paid" is a number we can see.
+ */
+function PlanStrip({ saved }: { saved: SaveResponse }) {
   const [plan, setPlan] = useState<PlanTier>(saved.suggestedPlan)
 
-  const claimPath = `/landlord/listings/claim?draft=${encodeURIComponent(saved.token)}&plan=${plan}`
-  const signupHref =
-    `/signup?role=landlord&next=${encodeURIComponent(claimPath)}` +
-    (email ? `&email=${encodeURIComponent(email)}` : '')
-  const loginHref = `/login?next=${encodeURIComponent(claimPath)}`
-
-  // The plan a person picked before paying for it. Recorded as a preference so
-  // that a drop-off between "chose Growth" and "paid" is a number we can see,
-  // and so coming back through the email link reopens on their choice.
   const choose = (tier: PlanTier) => {
     setPlan(tier)
     fetch(`/api/listing-drafts/${encodeURIComponent(saved.token)}`, {
@@ -259,18 +458,97 @@ function PublishScreen({ saved, email, onRestart }: {
   }
 
   return (
+    <section className="lyp-group">
+      <h2 className="lyp-group-h">Later — when a student inquires</h2>
+      <p className="lyp-group-note">
+        Your free listing collects real inquiries and we email you about every one, with the
+        student&rsquo;s name, email and phone masked. A plan unlocks those details and the rest of
+        the portal — screening, tours, leases, rent collection. Priced by how many properties
+        you list, nothing else. Cancel any time.
+      </p>
+
+      <div className="lyp-plans">
+        {PLAN_ORDER.map(tier => {
+          const def = PLANS[tier]
+          return (
+            <button
+              key={tier}
+              type="button"
+              onClick={() => choose(tier)}
+              aria-pressed={plan === tier}
+              className={`lyp-plan${plan === tier ? ' is-on' : ''}`}
+            >
+              <div className="lyp-plan-top">
+                <span className="lyp-plan-name">{def.name}</span>
+                {tier === saved.suggestedPlan && <span className="lyp-plan-flag">Fits one place</span>}
+              </div>
+              <div className="lyp-plan-price">{formatMonthly(def.priceCents)}</div>
+              <div className="lyp-plan-limit">
+                {formatPropertyLimit(def.propertyLimit)} propert{def.propertyLimit === 1 ? 'y' : 'ies'} unlocked
+              </div>
+              <div className="lyp-plan-audience">{def.audience}</div>
+              <span className="lyp-plan-tick" aria-hidden="true">✓</span>
+            </button>
+          )
+        })}
+      </div>
+
+      <p className="lyp-fine">
+        Nothing here charges a card. {PLANS[plan].name} is the one your place fits today; you
+        start it from your dashboard whenever the first inquiry is worth answering.
+      </p>
+    </section>
+  )
+}
+
+// ── THE PUBLISH SCREEN (THE FALLBACK) ────────────────────────────────────────
+
+/**
+ * Where the form ends when the listing could NOT be published: a saved draft,
+ * and the signup → claim path that used to be the only one.
+ *
+ * Reached in three cases, all of them rare: an account already at its property
+ * ceiling (the only legitimate one — publishing a fourth free listing is the
+ * thing the free tier does not do), a deployment with no service-role key, and
+ * a database error on the property insert. `publishBlockedBy` says which, and
+ * the screen says the true thing in each case.
+ *
+ * What it must never do is imply the listing is live. The heading, the card
+ * tag and the first line all say the opposite, in those words, because a
+ * person who closes this tab believing they have posted their room will wait a
+ * week for messages that were never coming.
+ */
+function PublishScreen({ saved, email, onRestart }: {
+  saved: SaveResponse; email: string; onRestart: () => void
+}) {
+  const claimPath = `/landlord/listings/claim?draft=${encodeURIComponent(saved.token)}&plan=${saved.suggestedPlan}`
+  const signupHref =
+    `/signup?role=landlord&next=${encodeURIComponent(claimPath)}` +
+    (email ? `&email=${encodeURIComponent(email)}` : '')
+  const loginHref = `/login?next=${encodeURIComponent(claimPath)}`
+
+  // The one blocked case with its own answer: they own as many places as a
+  // free account may, so the next step is their plan, not another account.
+  const atLimit = saved.publishBlockedBy === 'limit_reached'
+
+  return (
     <div className="lyp-done">
       <div className="lyp-done-head">
         <div className="lyp-done-tick" aria-hidden="true">✓</div>
-        <h1 className="lyp-done-h1">Saved. <em>One free step from live.</em></h1>
+        <h1 className="lyp-done-h1">Saved. <em>One step from live.</em></h1>
         <p className="lyp-done-sub">
-          We have your listing written down and nobody can see it yet. Make your account and it
-          publishes to students straight away — free, no card, no review queue.
+          {atLimit
+            ? <>We have your listing written down and <strong>nobody can see it yet</strong>.
+              That email is already using every listing a free account gets, so this one
+              publishes as soon as you open it from your dashboard.</>
+            : <>We have your listing written down and <strong>nobody can see it yet</strong>.
+              Sign in with that email and it publishes to students straight away — free, no card,
+              no review queue.</>}
         </p>
       </div>
 
       <div className="lyp-draft-card">
-        <div className="lyp-draft-tag">Your draft</div>
+        <div className="lyp-draft-tag">Your draft — not published</div>
         <div className="lyp-draft-name">{saved.title}</div>
         {saved.summary && <div className="lyp-draft-sum">{saved.summary}</div>}
         <div className="lyp-draft-note">
@@ -282,16 +560,20 @@ function PublishScreen({ saved, email, onRestart }: {
       </div>
 
       <section className="lyp-group">
-        <h2 className="lyp-group-h">Step 1 — make your account, and it goes live</h2>
+        <h2 className="lyp-group-h">
+          {atLimit ? 'Sign in and publish it' : 'Make your account, and it goes live'}
+        </h2>
         <p className="lyp-group-note">
           Email and a 6-digit code. No password to invent, no card. Your draft comes with you
-          and publishes to students as soon as the account exists.
+          and publishes to students as soon as you are in.
         </p>
         <div className="lyp-cta-row">
-          <a href={signupHref} className="lyp-btn is-primary">
-            Create account &amp; publish — free &rarr;
+          <a href={atLimit ? loginHref : signupHref} className="lyp-btn is-primary">
+            {atLimit ? 'Sign in & publish →' : 'Create account & publish — free →'}
           </a>
-          <a href={loginHref} className="lyp-btn is-ghost">I already have an account</a>
+          <a href={atLimit ? signupHref : loginHref} className="lyp-btn is-ghost">
+            {atLimit ? 'Use a different email' : 'I already have an account'}
+          </a>
         </div>
         <p className="lyp-fine">
           Photos, the exact address and the description are all editable afterwards — the draft
@@ -299,46 +581,7 @@ function PublishScreen({ saved, email, onRestart }: {
         </p>
       </section>
 
-      <section className="lyp-group">
-        <h2 className="lyp-group-h">Later — when a student inquires</h2>
-        <p className="lyp-group-note">
-          Your free listing collects real inquiries and we email you about every one, with the
-          student&rsquo;s name, email and phone masked. A plan unlocks those details and the rest of
-          the portal — screening, tours, leases, rent collection. Priced by how many properties
-          you list, nothing else. Cancel any time.
-        </p>
-
-        <div className="lyp-plans">
-          {PLAN_ORDER.map(tier => {
-            const def = PLANS[tier]
-            return (
-              <button
-                key={tier}
-                type="button"
-                onClick={() => choose(tier)}
-                aria-pressed={plan === tier}
-                className={`lyp-plan${plan === tier ? ' is-on' : ''}`}
-              >
-                <div className="lyp-plan-top">
-                  <span className="lyp-plan-name">{def.name}</span>
-                  {tier === saved.suggestedPlan && <span className="lyp-plan-flag">Fits one place</span>}
-                </div>
-                <div className="lyp-plan-price">{formatMonthly(def.priceCents)}</div>
-                <div className="lyp-plan-limit">
-                  {formatPropertyLimit(def.propertyLimit)} propert{def.propertyLimit === 1 ? 'y' : 'ies'} unlocked
-                </div>
-                <div className="lyp-plan-audience">{def.audience}</div>
-                <span className="lyp-plan-tick" aria-hidden="true">✓</span>
-              </button>
-            )
-          })}
-        </div>
-
-        <p className="lyp-fine">
-          Nothing here charges a card. {PLANS[plan].name} is the one your place fits today; you
-          start it from your dashboard whenever the first inquiry is worth answering.
-        </p>
-      </section>
+      <PlanStrip saved={saved} />
 
       <div className="lyp-done-foot">
         <Link href="/homes" className="lyp-btn is-ghost">See what else is listed near ASU</Link>
@@ -444,6 +687,14 @@ function ListYourPlaceForm() {
             // just sent again would be a second, false, claim.
             emailSent: true,
             suggestedPlan: (json.intendedPlan as PlanTier) || 'starter',
+            // A row that comes back as `draft` is one the instant publish
+            // could not finish. The claim path is what is left, so this
+            // reopens on the fallback screen — never on "it's live".
+            published: false,
+            slug: null,
+            listingUrl: null,
+            accountExisted: false,
+            publishBlockedBy: null,
           })
           if (json.email) setForm(f => ({ ...f, email: json.email }))
         }
@@ -473,7 +724,7 @@ function ListYourPlaceForm() {
   const FIELDS_BY_STEP: Record<StepId, string[]> = {
     kind: ['post_kind'],
     space: ['total_bedrooms', 'bedrooms_offered'],
-    where: [],
+    where: ['address'],
     money: ['rent'],
     dates: ['term_end'],
     details: [],
@@ -610,11 +861,24 @@ function ListYourPlaceForm() {
           <div className="lyp-prog-bar" style={{ width: '100%' }} />
           <div className="lyp-prog-meta">
             <span>Step {totalScreens} of {totalScreens}</span>
-            <span className="lyp-prog-name">Publish</span>
+            <span className="lyp-prog-name">{saved.published ? 'Live' : 'Publish'}</span>
           </div>
         </div>
         <div className="lyp-wrap">
-          <PublishScreen saved={saved} email={form.email.trim()} onRestart={restart} />
+          {/* The live screen renders only on a slug the server returned. A
+              listing that did not publish must never be shown as one that
+              did. */}
+          {saved.published && saved.slug
+            ? <LiveScreen
+                saved={{ ...saved, slug: saved.slug }}
+                email={(resumed?.email || form.email).trim()}
+                onRestart={restart}
+              />
+            : <PublishScreen
+                saved={saved}
+                email={(resumed?.email || form.email).trim()}
+                onRestart={restart}
+              />}
         </div>
         <ListYourPlaceStyles />
       </main>
@@ -815,7 +1079,8 @@ function ListYourPlaceForm() {
 
             <Field
               label="Address or cross streets"
-              hint="A cross street is fine for now — the exact address is only needed before it goes live."
+              hint="Cross streets are fine. You can sharpen it later — but one of these two is what puts your place on the map."
+              error={fieldErrors.address}
             >
               <input
                 className="lyp-input"
@@ -1121,7 +1386,7 @@ function ListYourPlaceForm() {
                 two bedroom numbers are the thing most worth checking. */}
             {reviewLine && (
               <div className="lyp-review">
-                <div className="lyp-review-tag">What we will save</div>
+                <div className="lyp-review-tag">What students will see</div>
                 <div className="lyp-review-name">{form.title.trim() || suggestedTitle}</div>
                 <div className="lyp-review-sum">{reviewLine}</div>
                 <button type="button" className="lyp-btn is-text" onClick={() => { setTouched(true); setIndex(1) }}>
@@ -1153,7 +1418,7 @@ function ListYourPlaceForm() {
 
             <Field
               label="Email"
-              hint="Where we send the draft and the link back to it. This becomes your login."
+              hint="Your listing is tied to this address, and it becomes your login. We send the link to it."
               error={fieldErrors.email}
             >
               <input
@@ -1195,9 +1460,10 @@ function ListYourPlaceForm() {
             </Field>
 
             <p className="lyp-fine">
-              Pressing save does not publish anything. We store your listing as a draft, email you
-              a link back to it, and show you what a plan costs — nothing goes live until you say
-              so, and we never post on your behalf.
+              Pressing publish puts your listing in front of students straight away — free, no
+              card, no review queue. We make your account from the email above and send a 6-digit
+              code to confirm it; photos, the address and the wording are all editable afterwards,
+              and you can take it down whenever you like.
             </p>
           </>
         )}
@@ -1215,7 +1481,7 @@ function ListYourPlaceForm() {
           {step !== 'kind' && (
             isLast ? (
               <button type="button" onClick={submit} disabled={submitting} className="lyp-btn is-primary">
-                {submitting ? 'Saving…' : 'Save my listing →'}
+                {submitting ? 'Publishing…' : 'Publish my listing — free →'}
               </button>
             ) : (
               <button type="button" onClick={advance} className="lyp-btn is-primary">Continue →</button>
@@ -1393,6 +1659,23 @@ function ListYourPlaceStyles() {
                      text-transform: uppercase; margin: 0 0 6px; color: var(--hh-hive-800); }
       .lyp-group-note { font-size: 13.5px; line-height: 1.6; color: var(--hh-text-muted); margin: 0 0 16px;
                         max-width: 60ch; }
+
+      /* ── FINISH THE ACCOUNT ── */
+      .lyp-done-tick.is-live { background: var(--hh-status-verified); }
+      .lyp-draft-card.is-live { border-color: var(--hh-status-verified); }
+      .lyp-draft-tag.is-live { color: var(--hh-status-verified); }
+
+      .lyp-code-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: stretch; }
+      .lyp-code { flex: 0 0 auto; width: 9ch; box-sizing: border-box;
+                  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+                  font-size: 22px; font-weight: 700; letter-spacing: 0.22em; text-align: center;
+                  padding: 14px 10px; color: var(--hh-text); background: #fff;
+                  border: 1.5px solid var(--hh-border); border-radius: 12px; outline: none; }
+      .lyp-code:focus { border-color: var(--hh-hive-800); }
+      .lyp-code-row .lyp-btn { flex: 1 1 220px; }
+      @media (max-width: 480px) {
+        .lyp-code { width: 100%; flex: 1 1 100%; }
+      }
 
       /* ── PLANS ── */
       .lyp-plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }

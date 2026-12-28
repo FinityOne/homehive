@@ -25,7 +25,7 @@
 
 const {
   draftToPropertyInput, rentalModeFor, listingTypeFor, milesFromCommute,
-  validateDraft, summarizeDraft, suggestTitle, EMPTY_DRAFT,
+  validateDraft, summarizeDraft, suggestTitle, EMPTY_DRAFT, locationOf,
   isPartialPost, isTenantPost, hasFixedTerm, stepsFor,
   POST_KINDS, AMENITY_CHIPS,
 } = await import('../src/lib/listingDrafts.ts')
@@ -192,6 +192,9 @@ const filled = (over = {}) => ({
   bedrooms_offered: 1,
   rent: 650,
   term_end: '2027-08-01',
+  // Required since the form publishes on submit: a listing has to be
+  // somewhere. Either this or `complex_name`.
+  address: '123 E Apache Blvd, Tempe',
   first_name: 'Maya',
   email: 'maya@asu.edu',
   ...over,
@@ -229,12 +232,35 @@ checkThat('a bad email is an error', 'email' in validateDraft(filled({ email: 'm
 // optional question is the most common way a form like this loses people.
 const optionalsBlank = validateDraft(filled({
   place_type: null, bathrooms: null, furnished: null, room_share: null,
-  address: '', complex_name: '', commute_mode: null, commute_minutes: null,
+  complex_name: '', commute_mode: null, commute_minutes: null,
   available_from: '', lease_length: null, title: '', description: '',
   amenities: [], pets_allowed: null, landlord_approval: null, phone: '',
   preferred_contact: null, school: '', photo_count: 0,
 }))
 check('every optional answer may be blank', Object.keys(optionalsBlank), [])
+
+// ── WHERE IT IS ───────────────────────────────────────────────────────────────
+// The form publishes on submit (Dec 2026), so the location stopped being
+// optional: a live listing with nowhere on it is not something a student can
+// act on, and it was the one answer that could otherwise hold a submission
+// back from going live. Either field satisfies it — a complex name is a place
+// students recognise and `resolveListingGeo` puts a pin on.
+
+checkThat('no address and no complex is an error',
+  'address' in validateDraft(filled({ address: '', complex_name: '' })))
+checkThat('a complex name alone is enough',
+  !('address' in validateDraft(filled({ address: '', complex_name: 'Vista del Sol' }))))
+checkThat('a street address alone is enough',
+  !('address' in validateDraft(filled({ address: '123 E Apache Blvd', complex_name: '' }))))
+checkThat('whitespace is not a location',
+  'address' in validateDraft(filled({ address: '   ', complex_name: ' ' })))
+
+check('locationOf prefers the street address',
+  locationOf({ address: '123 E Apache Blvd', complex_name: 'Vista del Sol' }),
+  '123 E Apache Blvd')
+check('locationOf falls back to the complex',
+  locationOf({ address: '  ', complex_name: 'Vista del Sol' }), 'Vista del Sol')
+check('locationOf on nothing is empty', locationOf({}), '')
 
 // ── KIND PREDICATES ───────────────────────────────────────────────────────────
 

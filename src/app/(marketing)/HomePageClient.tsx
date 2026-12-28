@@ -787,7 +787,7 @@ function ListYourPlaceCta() {
         </div>
         <div className="list-cta-sub">
           Subleasing a semester, handing off a lease, or renting out one room — no account
-          needed to write it, nothing goes live until you say so, and posting it costs
+          needed to write it, it goes live the moment you submit it, and posting it costs
           nothing at all.
         </div>
         <div className="list-cta-chips">
