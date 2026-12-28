@@ -108,11 +108,9 @@ export default function ListYourPlacePage() {
     setWorking(true)
     setError('')
     try {
-      const res = await fetch('/api/upgrade-requests', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      })
+      // No body: there is nothing to tell it. The route reads the session for
+      // who is asking and moves their role; it stores nothing else.
+      const res = await fetch('/api/upgrade-requests', { method: 'POST' })
       if (res.ok) {
         window.location.assign('/landlord/dashboard')
         return

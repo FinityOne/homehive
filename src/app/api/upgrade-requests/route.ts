@@ -20,27 +20,25 @@ const resend = new Resend(process.env.RESEND_API_KEY!)
 // queue was not a filter — it was a delay sitting exactly where intent is
 // highest, between "I have a place" and typing it in.
 //
-// So there is no queue. Asking *is* the approval. The row is still written,
-// because the log of who switched this on and when is worth keeping, but it is
-// written `approved` and the role moves in the same request. Building the
-// listing that follows is free; nothing here takes a card.
+// So there is no queue, and there is no longer a record of the asking either.
+// It wrote an `upgrade_requests` row for a while after the queue went; that
+// table has been dropped, because `profiles.role` already answers the only
+// question anybody asked of it — who is a landlord — and a second table
+// saying the same thing is a second thing to keep right.
+//
+// What is left is one role write and two emails.
 //
 // Three things this must get right:
 //   • **Idempotent.** A double-tap, a retried fetch or an already-landlord
-//     caller all answer `approved` without writing a second row or sending a
-//     second email. This is the kind of button people press twice.
+//     caller all answer yes without a second role write and without a second
+//     welcome email. This is the kind of button people press twice. The role
+//     itself is now what makes that true, which is why it is read first.
 //   • **It never demotes.** An admin calling this stays an admin — `role` only
 //     moves when it is not already `landlord` or `admin`, since admins manage
 //     landlord accounts and are not themselves customers of the plan.
-//   • **The role is the thing that matters.** The email and the admin ping are
-//     best-effort and wrapped; a mail outage must not cost somebody their
-//     landlord account.
-export async function POST(req: Request) {
-  // Optional and no longer asked for in the UI — kept because a stored first
-  // message is useful context and costs nothing to accept.
-  const body = await req.json().catch(() => ({} as { message?: string }))
-  const message = typeof body?.message === 'string' ? body.message.trim() : ''
-
+//   • **The role is the thing that matters.** The emails are best-effort and
+//     wrapped; a mail outage must not cost somebody their landlord account.
+export async function POST() {
   const supabase = await createSupabaseServerClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
@@ -51,60 +49,26 @@ export async function POST(req: Request) {
     .eq('id', user.id)
     .single()
 
-  const fullName = profile?.full_name || user.user_metadata?.full_name || user.email || ''
-  const alreadyLandlord = profile?.role === 'landlord' || profile?.role === 'admin'
-
-  // An existing row means they have been here before. Answer yes and stop: no
-  // duplicate row, no duplicate welcome email.
-  const { data: existing } = await supabaseAdmin
-    .from('upgrade_requests')
-    .select('id')
-    .eq('user_id', user.id)
-    .limit(1)
-    .maybeSingle()
-
-  if (existing && alreadyLandlord) {
-    return Response.json({ ok: true, id: existing.id, status: 'approved', fresh: false })
+  // Already one. Say yes and stop — no repeat email, nothing written twice.
+  if (profile?.role === 'landlord' || profile?.role === 'admin') {
+    return Response.json({ ok: true, status: 'approved', fresh: false })
   }
 
-  // Log who switched it on. The row carries no verdict — there is nothing to
-  // decide, so `status`, `admin_note` and `reviewed_at` were dropped from the
-  // table with the review queue. What is left is the thing still worth having:
-  // who, when, and what they said.
-  const { data: request, error } = await supabaseAdmin
-    .from('upgrade_requests')
-    .insert({
-      user_id: user.id,
-      email: user.email,
-      full_name: fullName,
-      message: message || null,
-    })
-    .select('id')
-    .single()
+  // The role. This is the whole feature, and the only part of this handler
+  // allowed to fail the request.
+  const { error: roleErr } = await supabaseAdmin
+    .from('profiles')
+    .update({ role: 'landlord' })
+    .eq('id', user.id)
 
-  if (error) {
+  if (roleErr) {
     return Response.json(
-      { error: 'Could not switch on landlord access', detail: error.message },
+      { error: 'Could not switch on landlord access', detail: roleErr.message },
       { status: 500 },
     )
   }
 
-  // The role. Everything the portal unlocks hangs off this one write, so it is
-  // the only part of this handler allowed to fail the request.
-  if (!alreadyLandlord) {
-    const { error: roleErr } = await supabaseAdmin
-      .from('profiles')
-      .update({ role: 'landlord' })
-      .eq('id', user.id)
-
-    if (roleErr) {
-      return Response.json(
-        { error: 'Could not switch on landlord access', detail: roleErr.message },
-        { status: 500 },
-      )
-    }
-  }
-
+  const fullName = profile?.full_name || user.user_metadata?.full_name || user.email || ''
   const firstName = (fullName || '').trim().split(' ')[0] || 'there'
 
   // Best-effort from here down.
@@ -123,7 +87,9 @@ export async function POST(req: Request) {
 
   // Admins are told after the fact rather than asked beforehand. Still worth
   // sending: a new landlord is the signal worth watching, and somebody who
-  // switches this on and never lists is somebody worth emailing.
+  // switches this on and never lists is somebody worth emailing. With the
+  // request table gone this email is the only trace of the moment, which is
+  // the right amount of trace for something `profiles.role` already records.
   const adminEmail = process.env.ADMIN_EMAIL
   const siteUrl = getSiteUrl()
 
@@ -153,7 +119,6 @@ export async function POST(req: Request) {
       <tr><td style="padding:8px 0;color:#6b6b6b;border-bottom:1px solid #f5f4f0;">Email</td><td style="padding:8px 0;color:#1a1a1a;font-weight:500;border-bottom:1px solid #f5f4f0;">${user.email}</td></tr>
       <tr><td style="padding:8px 0;color:#6b6b6b;">When</td><td style="padding:8px 0;color:#1a1a1a;">${when} MST</td></tr>
     </table>
-    ${message ? `<div style="margin-top:16px;background:#faf9f6;border:1px solid #e8e4db;border-radius:8px;padding:12px 16px;font-size:14px;color:#3a3a3a;line-height:1.6;"><div style="font-size:11px;font-weight:700;color:#9b9b9b;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">They said</div>${message}</div>` : ''}
     <div style="margin-top:24px;">
       <a href="${siteUrl}/admin/users/landlords" style="display:inline-block;background:#18181b;color:#fff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 20px;border-radius:8px;">See all landlords →</a>
     </div>
@@ -165,11 +130,5 @@ export async function POST(req: Request) {
     } catch (_) {}
   }
 
-  return Response.json({ ok: true, id: request.id, status: 'approved', fresh: true })
+  return Response.json({ ok: true, status: 'approved', fresh: true })
 }
-
-// There was a GET here that listed every row for the admin review screen, and
-// a sibling `[id]/review` route that approved or rejected one. Both are gone
-// with the queue: the screen they served no longer exists, and an endpoint
-// that hands an admin the role of every applicant is not worth keeping alive
-// for nobody. `/admin/users/landlords` answers who holds the role.
