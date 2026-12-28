@@ -14,7 +14,7 @@ import { notFound, useSearchParams } from 'next/navigation'
 // replace each cost a full document load - new bundle, root layout re-run - to
 // move between two pages the router already had.
 import Link from 'next/link'
-import PhoneInput from '@/components/ui/PhoneInput'
+import PhoneInput, { isCompletePhone, toE164 } from '@/components/ui/PhoneInput'
 import SaveButton from '@/components/SaveButton'
 import ListingContactCard from '@/components/listing/ListingContactCard'
 import { shareSenderName, type ListingContact } from '@/lib/listingContact'
@@ -70,13 +70,29 @@ function tagIcon(tag: string): string {
   return '✓'
 }
 
-// Availability urgency config
+/**
+ * Availability, said once and said quietly.
+ *
+ * This page used to carry five palettes at once — a purple listing type, a
+ * blue trust badge, a green room count, an amber "popular", a red scarcity —
+ * and a reader cannot tell which of five coloured things is the one that
+ * matters. So the conventional read keeps exactly ONE status colour, for
+ * scarcity, and spends it only when the shortage is real: one or two rooms.
+ * Everything else is ink on cream, and the gold belongs to the CTA alone.
+ */
 function availabilityConfig(available: number, total: number) {
-  if (available === 0) return { color: '#6b7280', bg: '#f3f4f6', text: 'Join waitlist', urgent: false }
-  if (available === 1) return { color: '#dc2626', bg: '#fef2f2', text: '⚡ Last room — act fast', urgent: true }
-  if (available === 2) return { color: '#d97706', bg: '#fffbeb', text: `⚠ Only 2 rooms left`, urgent: true }
-  return { color: '#16a34a', bg: '#f0fdf4', text: `${available} of ${total} rooms available`, urgent: false }
+  if (available === 0) return { text: 'Waitlist only', urgent: false }
+  if (available === 1) return { text: 'Last room', urgent: true }
+  if (available === 2) return { text: '2 rooms left', urgent: true }
+  return { text: `${available} of ${total} rooms open`, urgent: false }
 }
+
+/**
+ * Dates read the same way everywhere on this page: short month, no weekday,
+ * parsed at noon so a date-only string never slips a day across a timezone.
+ */
+const fmtDate = (d: string) =>
+  new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
 /** The unzoomed viewer. Module-level so effects can reset to it freely. */
 const ZOOM_OFF = { scale: 1, x: 0, y: 0 }
@@ -113,7 +129,6 @@ export default function PropertyPageClient({
 
   // ── All hooks unconditionally at the top ─────────────────────────────────
   const [home, setHome] = useState<Property | null | undefined>(initialProperty)
-  const [activePhoto, setActivePhoto] = useState(0)
   const [formData, setFormData] = useState({ first_name: '', email: '', phone: '', move_in_date: '' })
   const [loggedInUser, setLoggedInUser] = useState<{ id: string; name: string; email: string; phone: string; avatarUrl: string | null } | null>(null)
   const [submitted, setSubmitted] = useState(false)
@@ -147,6 +162,9 @@ export default function PropertyPageClient({
   const [submittingComment, setSubmittingComment] = useState(false)
   const [commentError, setCommentError] = useState<string | null>(null)
   const [faqs] = useState<PropertyFaq[]>(initialFaqs)
+  // A long description gets five lines and a "Read more" rather than the
+  // page's whole first screen.
+  const [descOpen, setDescOpen] = useState(false)
   // Starts on the default for everyone so the first paint matches the
   // server's; `?view=` is applied in an effect below.
   const [view, setView] = useState<ListingView>('classic')
@@ -491,7 +509,8 @@ export default function PropertyPageClient({
 
   // ── Derived values ────────────────────────────────────────────────────────
   const allImages  = home.images.filter(Boolean)
-  const mainImage  = allImages[activePhoto] ?? ''
+  // The mosaic shows five; the rest live one click away in the viewer.
+  const shownPhotos = allImages.slice(0, 5)
   // One decider for every surface on this page, so the hero, the note under it
   // and the immersive stage can never disagree about whether photos exist.
   const noPhotos   = needsPlaceholder(home.images)
@@ -499,29 +518,43 @@ export default function PropertyPageClient({
   // A rented home has no rooms to offer — override the urgency badge so the page
   // never advertises availability the landlord has switched off.
   const avail      = home.listing_status === 'rented'
-    ? { text: 'Currently rented', color: '#1e40af', bg: '#eff6ff', urgent: false }
+    ? { text: 'Currently rented', urgent: false }
     : availabilityConfig(home.available, home.total_rooms)
-  const isPopular  = (home.asu_score ?? 0) >= 8
 
   // Earliest selectable move-in: the listing's available_from if it's set and in
   // the future, otherwise today. Locks out every date before the home is ready.
   const todayStr   = new Date().toISOString().split('T')[0]
   const minMoveIn  = home.available_from && home.available_from > todayStr ? home.available_from : todayStr
-  const availFromLabel = home.available_from
-    ? new Date(home.available_from + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
-    : null
+  const availFromLabel = home.available_from ? fmtDate(home.available_from) : null
   const effectivePhone = loggedInUser?.phone || formData.phone.trim()
-  const canSubmit  = formData.first_name.trim() !== '' && formData.email.trim() !== '' && effectivePhone !== '' && formData.move_in_date !== '' && formData.move_in_date >= minMoveIn
+  // A phone we cannot dial is as good as no phone: demand all ten digits.
+  const phoneOk    = isCompletePhone(effectivePhone)
+  const canSubmit  = formData.first_name.trim() !== '' && formData.email.trim() !== '' && phoneOk && formData.move_in_date !== '' && formData.move_in_date >= minMoveIn
 
-  const listingTypeCfg = home.listing_type === 'sublease'
-    ? { label: 'Sublease', color: '#6d28d9', bg: '#f5f3ff', border: '#ddd6fe' }
+  // What kind of lease this is reads as a fact, not a warning, so it wears
+  // the page's ink like every other fact on the strip.
+  const listingTypeLabel = home.listing_type === 'sublease'
+    ? 'Sublease'
     : home.listing_type === 'lease_transfer'
-      ? { label: 'Lease Transfer', color: '#0f766e', bg: '#f0fdfa', border: '#99f6e4' }
-      : { label: 'Whole Home', color: '#1e40af', bg: '#eff6ff', border: '#bfdbfe' }
+      ? 'Lease transfer'
+      : 'Whole home'
+  // A sublease or transfer window, folded into the fact strip instead of
+  // claiming a whole tinted card of its own.
+  // The label says which end of the window the date is, because "Sublease
+  // Jul 31" next to a "Sublease" type chip reads as a start date to anyone
+  // who has not already read the row.
+  const leaseWindow = (home.listing_type === 'sublease' || home.listing_type === 'lease_transfer')
+    && (home.sublease_start_date || home.sublease_end_date)
+    ? home.sublease_start_date && home.sublease_end_date
+      ? { label: 'Lease runs', text: `${fmtDate(home.sublease_start_date)} → ${fmtDate(home.sublease_end_date)}` }
+      : home.sublease_end_date
+        ? { label: 'Ends', text: fmtDate(home.sublease_end_date) }
+        : { label: 'Starts', text: fmtDate(home.sublease_start_date!) }
+    : null
   const missingFields = [
     !formData.first_name.trim() && 'name',
     !formData.email.trim() && 'email',
-    !effectivePhone && 'phone',
+    !phoneOk && 'phone',
     !formData.move_in_date && 'move-in date',
   ].filter(Boolean)
   const waitlistMode = acceptsWaitlist(home)
@@ -571,7 +604,9 @@ export default function PropertyPageClient({
       const res = await fetch('/api/leads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, property: slug, asked_for_photos: photoRequested, ...attribution }),
+        // phone is normalised here too: a profile-prefilled number may arrive
+        // in any shape, and every lead surface reads it back as E.164.
+        body: JSON.stringify({ ...formData, phone: toE164(effectivePhone), property: slug, asked_for_photos: photoRequested, ...attribution }),
       })
       if (res.ok) {
         const data = await res.json()
@@ -612,13 +647,15 @@ export default function PropertyPageClient({
   }
 
   // ── Lead status config ───────────────────────────────────────────────────
-  const LEAD_STATUS_LABEL: Record<string, { label: string; desc: string; color: string; bg: string }> = {
-    new:            { label: 'Pending Review',    desc: 'Your inquiry is in the queue — we\'ll be in touch within a few hours.',                  color: '#1d4ed8', bg: '#eff6ff' },
-    contacted:      { label: 'We Reached Out',    desc: 'Check your email or phone — a team member has already been in contact.',                  color: '#8A5A00', bg: '#fefce8' },
-    engaged:        { label: 'In Conversation',   desc: 'You\'re in active conversation with us. Keep an eye on your messages.',                   color: '#7c3aed', bg: '#f5f3ff' },
-    qualified:      { label: 'Pre-Qualified',     desc: 'You\'ve been pre-qualified! A team member will schedule your tour soon.',                 color: '#166534', bg: '#f0fdf4' },
-    tour_scheduled: { label: 'Tour Scheduled',    desc: 'Your tour is booked — check your email for confirmation details.',                        color: 'var(--hh-primary)', bg: '#fdf2f5' },
-    closed:         { label: 'Closed',            desc: 'This inquiry has been closed.',                                                           color: '#6b7280', bg: '#f3f4f6' },
+  // Six statuses used to mean six colours. The words already say which one
+  // this is, so they all wear the same quiet panel.
+  const LEAD_STATUS_LABEL: Record<string, { label: string; desc: string }> = {
+    new:            { label: 'Pending Review',  desc: 'Your inquiry is in the queue — we\'ll be in touch within a few hours.' },
+    contacted:      { label: 'We Reached Out',  desc: 'Check your email or phone — a team member has already been in contact.' },
+    engaged:        { label: 'In Conversation', desc: 'You\'re in active conversation with us. Keep an eye on your messages.' },
+    qualified:      { label: 'Pre-Qualified',   desc: 'You\'ve been pre-qualified! A team member will schedule your tour soon.' },
+    tour_scheduled: { label: 'Tour Scheduled',  desc: 'Your tour is booked — check your email for confirmation details.' },
+    closed:         { label: 'Closed',          desc: 'This inquiry has been closed.' },
   }
 
   // ── Landlord-set availability (see src/lib/listingStatus.ts) ─────────────
@@ -634,8 +671,8 @@ export default function PropertyPageClient({
     // Rented but kept public — reframe the form as a waitlist rather than
     // pretending the home is available.
     const RentedBanner = isRented ? (
-      <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '12px', padding: '16px 18px', marginBottom: '14px' }}>
-        <div style={{ fontSize: '12px', fontWeight: 700, color: '#1e40af', textTransform: 'uppercase', letterSpacing: '0.4px', marginBottom: '6px' }}>
+      <div style={{ background: 'var(--hh-bg-alt)', border: '1px solid var(--hh-border-faint)', borderRadius: '10px', padding: '12px 14px', marginBottom: '12px' }}>
+        <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--hh-text)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '5px' }}>
           Currently rented
         </div>
         <p style={{ fontSize: '13px', color: 'var(--hh-text-2)', lineHeight: 1.6 }}>
@@ -648,8 +685,8 @@ export default function PropertyPageClient({
     // Landlord paused inquiries — the listing stays browsable, the form doesn't.
     if (!canInquire && !isWaitlist) {
       return (
-        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '18px' }}>
-          <div style={{ fontSize: '12px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.4px', marginBottom: '6px' }}>
+        <div style={{ background: 'var(--hh-bg-alt)', border: '1px solid var(--hh-border-faint)', borderRadius: '10px', padding: '14px 16px' }}>
+          <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--hh-text)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '5px' }}>
             Not taking inquiries right now
           </div>
           <p style={{ fontSize: '13px', color: 'var(--hh-text-2)', lineHeight: 1.6, marginBottom: '12px' }}>
@@ -693,10 +730,10 @@ export default function PropertyPageClient({
         <>
           {RentedBanner}
       {OfferBanner}
-          <div style={{ background: cfg.bg, border: `1px solid ${cfg.color}22`, borderRadius: '12px', padding: '18px', marginBottom: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-              <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: cfg.color, flexShrink: 0 }} />
-              <span style={{ fontSize: '12px', fontWeight: 700, color: cfg.color, textTransform: 'uppercase', letterSpacing: '0.4px' }}>{cfg.label}</span>
+          <div style={{ background: 'var(--hh-bg-alt)', border: '1px solid var(--hh-border-faint)', borderRadius: '10px', padding: '14px 16px', marginBottom: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+              <div style={{ width: '7px', height: '7px', borderRadius: '50%', background: 'var(--hh-primary)', flexShrink: 0 }} />
+              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--hh-text)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>{cfg.label}</span>
             </div>
             <p style={{ fontSize: '13px', color: 'var(--hh-text-2)', lineHeight: 1.6 }}>{cfg.desc}</p>
           </div>
@@ -726,13 +763,13 @@ export default function PropertyPageClient({
       return (
         <div style={{ padding: '18px 4px' }}>
           {/* Sent confirmation */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '12px', padding: '14px 16px', marginBottom: '18px' }}>
-            <div style={{ width: '36px', height: '36px', borderRadius: '50%', background: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px', flexShrink: 0 }}>✓</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: 'var(--hh-bg-alt)', border: '1px solid var(--hh-border-faint)', borderRadius: '10px', padding: '12px 14px', marginBottom: '16px' }}>
+            <div style={{ width: '30px', height: '30px', borderRadius: '50%', background: 'var(--hh-status-verified)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '15px', flexShrink: 0 }}>✓</div>
             <div>
-              <div style={{ fontSize: '14px', fontWeight: 700, color: '#166534' }}>
+              <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--hh-text)' }}>
                 {landlordName ? `Sent to ${landlordName}!` : 'Interest sent!'}
               </div>
-              <div style={{ fontSize: '12px', color: '#16a34a', marginTop: '2px' }}>
+              <div style={{ fontSize: '12px', color: 'var(--hh-text-muted)', marginTop: '2px' }}>
                 {landlordName ? `${landlordName} will review your inquiry shortly.` : 'The landlord will review your inquiry shortly.'}
               </div>
             </div>
@@ -786,9 +823,9 @@ export default function PropertyPageClient({
       {OfferBanner}
 
       {/* Price header */}
-      <div style={{ marginBottom: '16px' }}>
+      <div style={{ marginBottom: '12px' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginBottom: '2px' }}>
-          <span style={{ fontFamily: "var(--hh-font-display)", fontSize: '30px', color: 'var(--hh-text)', letterSpacing: '-0.5px' }}>
+          <span style={{ fontFamily: "var(--hh-font-display)", fontSize: '28px', color: 'var(--hh-text)', letterSpacing: '-0.02em' }}>
             {home.rental_mode === 'by_room' ? `from $${home.price.toLocaleString()}` : `$${home.price.toLocaleString()}`}
           </span>
           <span style={{ fontSize: '13px', color: 'var(--hh-text-muted)' }}>
@@ -799,28 +836,17 @@ export default function PropertyPageClient({
           <div style={{ fontSize: '12px', color: 'var(--hh-text-muted)' }}>Est. all-in: <strong style={{ color: 'var(--hh-text)' }}>${home.price + 65}–${home.price + 140}/mo</strong> <span style={{ color: '#C9BDBA' }}>incl. utilities</span></div>
         )}
         {home.utilities_included && (
-          <div style={{ fontSize: '12px', color: '#16a34a', fontWeight: 500 }}>✓ Utilities included</div>
+          <div style={{ fontSize: '12px', color: 'var(--hh-text-2)', fontWeight: 500 }}>✓ Utilities included</div>
         )}
       </div>
 
-      {/* Availability badge */}
-      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: avail.bg, color: avail.color, fontSize: '12px', fontWeight: 600, padding: '5px 12px', borderRadius: '20px', marginBottom: '14px', animation: avail.urgent ? 'pulse 2s infinite' : 'none' }}>
+      {/* Availability — a line of type, not a badge. The scarcity colour is
+          the only one in the card besides the button. */}
+      <div style={{ fontSize: '12.5px', fontWeight: 600, color: avail.urgent ? 'var(--hh-status-error)' : 'var(--hh-text-2)', marginBottom: '12px' }}>
         {avail.text}
       </div>
 
-      {/* Social signals */}
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '18px' }}>
-        {isPopular && (
-          <div style={{ fontSize: '11px', color: '#92400e', background: '#fef3c7', padding: '3px 9px', borderRadius: '20px', fontWeight: 500 }}>
-            🔥 Popular listing
-          </div>
-        )}
-        <div style={{ fontSize: '11px', color: '#1d4ed8', background: '#eff6ff', padding: '3px 9px', borderRadius: '20px', fontWeight: 500 }}>
-          ⚡ Replies within 2 hrs
-        </div>
-      </div>
-
-      <div style={{ height: '1px', background: '#F6EBE4', marginBottom: '18px' }} />
+      <div style={{ height: '1px', background: 'var(--hh-border-faint)', marginBottom: '14px' }} />
 
       {/* Form fields */}
       {loggedInUser ? (
@@ -843,12 +869,14 @@ export default function PropertyPageClient({
                 {loggedInUser.email}
               </div>
             </div>
-            <span style={{ fontSize: '10px', fontWeight: 700, color: '#16a34a', background: '#dcfce7', padding: '2px 7px', borderRadius: '4px', flexShrink: 0 }}>Verified ✓</span>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--hh-text-muted)', border: '1px solid var(--hh-border-faint)', background: '#fff', padding: '2px 7px', borderRadius: '4px', flexShrink: 0 }}>Verified ✓</span>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {/* Phone — only show if not on profile */}
-            {!loggedInUser.phone && (
+            {/* Phone — hidden only when the profile already holds a dialable
+                one. A half-saved number has to stay editable, or submit is
+                blocked by a field nobody can see. */}
+            {!isCompletePhone(loggedInUser.phone) && (
               <PhoneInput
                 value={formData.phone}
                 onChange={e164 => setFormData(prev => ({ ...prev, phone: e164 }))}
@@ -872,9 +900,8 @@ export default function PropertyPageClient({
                 onBlur={e => e.target.style.borderColor = formData.move_in_date ? '#1F1517' : 'var(--hh-border-faint)'}
               />
               {availFromLabel && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: '#059669', marginTop: '6px', paddingLeft: '2px' }}>
-                  <span style={{ fontSize: '12px' }}>🔒</span>
-                  <span>Available from <strong>{availFromLabel}</strong> — earlier dates are locked</span>
+                <div style={{ fontSize: '11px', color: 'var(--hh-text-muted)', marginTop: '6px', paddingLeft: '2px' }}>
+                  Available from <strong style={{ color: 'var(--hh-text-2)' }}>{availFromLabel}</strong> — earlier dates are locked
                 </div>
               )}
             </div>
@@ -922,9 +949,8 @@ export default function PropertyPageClient({
               onBlur={e => e.target.style.borderColor = formData.move_in_date ? '#1F1517' : 'var(--hh-border-faint)'}
             />
             {availFromLabel ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: '#059669', marginTop: '6px', paddingLeft: '2px' }}>
-                <span style={{ fontSize: '12px' }}>🔒</span>
-                <span>Available from <strong>{availFromLabel}</strong> — earlier dates are locked</span>
+              <div style={{ fontSize: '11px', color: 'var(--hh-text-muted)', marginTop: '6px', paddingLeft: '2px' }}>
+                Available from <strong style={{ color: 'var(--hh-text-2)' }}>{availFromLabel}</strong> — earlier dates are locked
               </div>
             ) : !formData.move_in_date && (
               <div style={{ fontSize: '10px', color: '#A8938F', marginTop: '4px', paddingLeft: '2px' }}>When do you want to move in? *</div>
@@ -959,7 +985,7 @@ export default function PropertyPageClient({
 
       {/* Trust row */}
       <div style={{ display: 'flex', justifyContent: 'center', gap: '14px', marginTop: '10px', flexWrap: 'wrap' }}>
-        {['No spam', 'No commitment', 'Tours available'].map(t => (
+        {['Replies within 2 hrs', 'No spam', 'No commitment'].map(t => (
           <div key={t} style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: 'var(--hh-text-muted)' }}>
             <div style={{ width: '4px', height: '4px', borderRadius: '50%', background: 'var(--hh-accent)' }} />
             {t}
@@ -1129,6 +1155,21 @@ export default function PropertyPageClient({
     )
   }
 
+  /**
+   * ── The conventional read ──────────────────────────────────────────────
+   *
+   * Rebuilt for density and restraint. Three rules hold it together:
+   *
+   *  1. **One accent.** Gold is the CTA and nothing else. Maroon marks what
+   *     is interactive (links, the verified mark, a "read more"). Scarcity is
+   *     the single status colour on the page, and only when it is true.
+   *  2. **Hairlines, not cards.** The old page stacked eight 28px-padded
+   *     white cards down an 1,100px column; the facts now sit in panels half
+   *     that size, paired two across wherever they are short enough.
+   *  3. **Nothing says the same thing twice.** The room count was in three
+   *     places, the move-in date in two, the verified promise in a badge AND
+   *     a dark panel. Each is now stated once.
+   */
   return (
     <>
       <style>{`
@@ -1136,128 +1177,200 @@ export default function PropertyPageClient({
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
         body { font-family: var(--hh-font-ui); background: var(--hh-bg); color: var(--hh-text); }
 
-        .prop-page    { max-width: 1200px; margin: 0 auto; padding: 28px 24px 120px; }
-        .breadcrumb   { font-size: 12px; color: var(--hh-text-muted); margin-bottom: 16px; }
-        .breadcrumb a { color: var(--hh-text-muted); text-decoration: none; }
-        .breadcrumb a:hover { color: var(--hh-text); }
+        .prop-page  { max-width: 1240px; margin: 0 auto; padding: 16px 24px 110px; }
+
+        /* ── TOP BAR ────────────────────────────────────── */
+        .prop-bar   { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+        .crumbs     { font-size: 12px; color: var(--hh-text-muted); }
+        .crumbs a   { color: var(--hh-text-muted); text-decoration: none; }
+        .crumbs a:hover { color: var(--hh-text); }
+        .imm-link   { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600;
+                      color: var(--hh-primary); text-decoration: none; background: #fff;
+                      border: 1px solid var(--hh-border-faint); border-radius: 100px; padding: 5px 12px; }
+        .imm-link:hover { border-color: var(--hh-primary); }
+
+        /* ── HEAD ───────────────────────────────────────── */
+        .prop-title { font-family: var(--hh-font-display); font-size: clamp(24px, 3.1vw, 32px); font-weight: 400;
+                      line-height: 1.08; letter-spacing: -0.02em; color: var(--hh-text); }
+        .prop-sub   { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px;
+                      font-size: 13px; color: var(--hh-text-muted); }
+        /* Chips are outlines. The only one that carries colour is scarcity. */
+        .chip       { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600;
+                      color: var(--hh-text-2); background: #fff; border: 1px solid var(--hh-border-faint);
+                      border-radius: 100px; padding: 3px 10px; white-space: nowrap; }
+        .chip.verified { color: var(--hh-primary); border-color: rgba(140,29,64,0.3); cursor: default; }
+        .chip.alert    { color: var(--hh-status-error); border-color: rgba(192,57,43,0.32); }
 
         /* ── SPLIT LAYOUT ───────────────────────────────── */
-        .prop-split   { display: grid; grid-template-columns: 1fr 380px; gap: 36px; align-items: start; margin-top: 28px; }
-        .prop-left    { min-width: 0; }
-        .prop-right   { position: sticky; top: 88px; }
+        .prop-split { display: grid; grid-template-columns: minmax(0,1fr) 352px; gap: 24px; align-items: start; margin-top: 14px; }
+        .prop-left  { min-width: 0; }
+        .prop-right { position: sticky; top: 76px; }
 
-        /* ── GALLERY ────────────────────────────────────── */
-        .gallery-hero { position: relative; border-radius: 20px; overflow: hidden; height: 520px; cursor: pointer; background: var(--hh-bg-alt); margin-bottom: 10px; }
-        .gallery-hero img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.6s cubic-bezier(0.25,0.46,0.45,0.94); }
-        .gallery-hero:hover img { transform: scale(1.02); }
-        .gallery-hero-overlay { position: absolute; inset: 0; background: linear-gradient(to bottom, transparent 55%, rgba(36,10,19,0.42)); pointer-events: none; }
-        .gallery-count { position: absolute; bottom: 16px; right: 16px; background: rgba(36,10,19,0.7); color: #fff; font-family: var(--hh-font-ui); font-size: 12px; font-weight: 500; padding: 6px 14px; border-radius: 100px; backdrop-filter: blur(8px); cursor: pointer; border: 1px solid rgba(255,255,255,0.15); transition: background 0.15s; letter-spacing: 0.01em; }
-        .gallery-count:hover { background: rgba(36,10,19,0.9); }
-
-        .gallery-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; margin-top: 0; }
-        .gallery-strip::-webkit-scrollbar { height: 3px; }
-        .gallery-strip::-webkit-scrollbar-thumb { background: var(--hh-border); border-radius: 10px; }
-        .gallery-thumb { flex-shrink: 0; width: 96px; height: 70px; border-radius: 10px; overflow: hidden; cursor: pointer; border: 2px solid transparent; transition: border-color 0.15s, opacity 0.15s; scroll-snap-align: start; opacity: 0.6; }
-        .gallery-thumb.active { border-color: var(--hh-primary); opacity: 1; }
-        .gallery-thumb:hover { opacity: 0.9; }
-        .gallery-thumb img { width: 100%; height: 100%; object-fit: cover; }
+        /* ── GALLERY MOSAIC ─────────────────────────────── */
+        /* Five photos in 360px, where the old hero spent 520px on one and
+           then asked for another 70 for a thumbnail strip. */
+        .mosaic     { position: relative; display: grid; gap: 4px; height: 360px;
+                      border-radius: 14px; overflow: hidden; background: var(--hh-bg-alt); }
+        .mosaic[data-n="1"] { grid-template-columns: 1fr; }
+        .mosaic[data-n="2"] { grid-template-columns: 1fr 1fr; }
+        .mosaic[data-n="3"] { grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; }
+        .mosaic[data-n="3"] .mos-hero { grid-row: span 2; }
+        .mosaic[data-n="4"] { grid-template-columns: 2fr 1fr; grid-template-rows: repeat(3, 1fr); }
+        .mosaic[data-n="4"] .mos-hero { grid-row: span 3; }
+        .mosaic[data-n="5"] { grid-template-columns: 2fr 1fr 1fr; grid-template-rows: 1fr 1fr; }
+        .mosaic[data-n="5"] .mos-hero { grid-row: span 2; }
+        .mos-cell   { position: relative; display: block; padding: 0; border: none; overflow: hidden;
+                      background: var(--hh-bg-alt); cursor: zoom-in; }
+        .mos-cell img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.4s ease; }
+        .mos-cell:hover img { transform: scale(1.04); }
+        .mos-all    { position: absolute; right: 12px; bottom: 12px; z-index: 3;
+                      background: rgba(31,21,23,0.78); color: #fff; border: 1px solid rgba(255,255,255,0.16);
+                      border-radius: 100px; padding: 7px 14px; font-size: 12px; font-weight: 600;
+                      font-family: var(--hh-font-ui); cursor: pointer; backdrop-filter: blur(6px); }
+        .mos-all:hover { background: rgba(31,21,23,0.92); }
 
         /* ── "NO PHOTOS YET" NOTE ───────────────────────── */
         /* Cream card, maroon structure, and the gold only on the button —
            the one action in the block. Never gold type on the cream. */
-        .photo-ask { display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 16px 18px;
+        .photo-ask { display: flex; align-items: center; gap: 14px; margin-top: 10px; padding: 13px 16px;
           background: #fff; border: 1px solid var(--hh-border-faint); border-left: 3px solid var(--hh-primary);
-          border-radius: 14px; }
-        .photo-ask-icon { font-size: 22px; line-height: 1; flex-shrink: 0; }
-        .photo-ask-head { font-size: 14px; font-weight: 700; color: var(--hh-text); margin-bottom: 3px; }
-        .photo-ask-body { font-size: 13px; color: var(--hh-text-2); line-height: 1.6; }
+          border-radius: 12px; }
+        .photo-ask-icon { font-size: 20px; line-height: 1; flex-shrink: 0; }
+        .photo-ask-head { font-size: 13.5px; font-weight: 700; color: var(--hh-text); margin-bottom: 2px; }
+        .photo-ask-body { font-size: 12.5px; color: var(--hh-text-2); line-height: 1.55; }
         .photo-ask-cta { flex-shrink: 0; background: var(--hh-accent); color: var(--hh-ink-900); border: none;
-          border-radius: 9px; padding: 11px 16px; font-size: 13.5px; font-weight: 800; cursor: pointer;
-          font-family: var(--hh-font-ui); letter-spacing: 0.1px; transition: transform 0.1s, box-shadow 0.2s; }
+          border-radius: 8px; padding: 10px 15px; font-size: 13px; font-weight: 800; cursor: pointer;
+          font-family: var(--hh-font-ui); transition: transform 0.1s, box-shadow 0.2s; }
         .photo-ask-cta:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(255,198,39,0.45); }
         @media (max-width: 640px) {
           .photo-ask { flex-wrap: wrap; }
           .photo-ask-cta { width: 100%; }
         }
 
-        /* ── CONTENT SECTIONS ───────────────────────────── */
-        .section      { background: #fff; border-radius: 18px; padding: 28px; margin-top: 16px; border: 1px solid var(--hh-border-faint); }
-        .section-label{ font-size: var(--hh-sz-eyebrow); font-weight: var(--hh-wt-eyebrow); letter-spacing: var(--hh-ls-eyebrow); text-transform: uppercase; color: var(--hh-accent-strong); margin-bottom: 16px; }
+        /* ── FACT STRIP ─────────────────────────────────── */
+        /* Replaces a 90px-tall boxed stat row plus two tinted date cards. */
+        .facts      { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px;
+                      padding: 11px 16px; background: #fff; border: 1px solid var(--hh-border-faint);
+                      border-radius: 12px; font-size: 13px; color: var(--hh-text-muted); }
+        .facts b    { font-weight: 600; color: var(--hh-text); }
+        .facts-sep  { width: 1px; height: 15px; background: var(--hh-border-faint); }
 
-        .stats-row    { display: flex; border: 1px solid var(--hh-border-faint); border-radius: 14px; overflow: hidden; margin-bottom: 20px; }
-        .stat-item    { flex: 1; padding: 18px 10px; text-align: center; border-right: 1px solid var(--hh-border-faint); }
-        .stat-item:last-child { border-right: none; }
-        .stat-num     { font-family: var(--hh-font-display); font-size: 28px; font-weight: 400; color: var(--hh-text); letter-spacing: -0.03em; line-height: 1; }
-        .stat-lbl     { font-size: 10px; color: var(--hh-text-muted); margin-top: 5px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 500; }
+        /* ── PANELS ─────────────────────────────────────── */
+        .panel      { background: #fff; border: 1px solid var(--hh-border-faint); border-radius: 12px;
+                      padding: 15px 17px; margin-top: 10px; min-width: 0; }
+        .panel-h    { font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;
+                      color: var(--hh-text-muted); margin-bottom: 10px; }
+        /* Two short panels side by side rather than stacked. */
+        .cols       { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; margin-top: 10px; }
+        .cols > .panel { margin-top: 0; }
 
-        .tags-wrap     { display: flex; flex-wrap: wrap; gap: 8px; }
-        .tag-pill      { display: flex; align-items: center; gap: 6px; padding: 7px 14px; background: var(--hh-bg-alt); border: 1px solid var(--hh-border-faint); border-radius: 100px; font-size: 13px; color: var(--hh-text-2); transition: border-color 0.15s; }
-        .tag-pill:hover { border-color: var(--hh-border); }
-        /* School-year pill. Reads as information, not an action, so it stays
-           off the interactive blue and wears the listing's own ink. */
-        .school-year-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 100px; font-size: 12px; font-weight: 700; letter-spacing: 0.2px; background: rgba(140,29,64,0.07); color: var(--hh-primary); border: 1px solid rgba(140,29,64,0.22); white-space: nowrap; }
+        /* ── AMENITIES ──────────────────────────────────── */
+        .tags-wrap  { display: flex; flex-wrap: wrap; gap: 6px; }
+        .tag-pill   { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; background: var(--hh-bg);
+                      border: 1px solid var(--hh-border-faint); border-radius: 8px; font-size: 12.5px; color: var(--hh-text-2); }
 
-        .pain-list    { display: flex; flex-direction: column; gap: 10px; }
-        .pain-item    { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; background: var(--hh-bg-alt); border-radius: 12px; border: 1px solid var(--hh-border-faint); }
-        .pain-dot     { width: 7px; height: 7px; border-radius: 50%; background: var(--hh-accent); flex-shrink: 0; margin-top: 8px; }
-        .pain-text    { font-size: 14px; color: var(--hh-text-2); line-height: 1.7; }
+        /* ── LABEL / VALUE ROWS ─────────────────────────── */
+        .row        { display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+                      padding: 6px 0; border-bottom: 1px solid var(--hh-border-faint); font-size: 13px; }
+        .row:last-of-type { border-bottom: none; }
+        .row-l      { color: var(--hh-text-muted); display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+        .row-v      { color: var(--hh-text); font-weight: 500; white-space: nowrap; }
+        .row-total  { display: flex; justify-content: space-between; gap: 12px; padding-top: 9px; margin-top: 4px;
+                      border-top: 1.5px solid var(--hh-text); font-size: 14.5px; font-weight: 700; }
+        .row-sub    { font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+                      color: var(--hh-text-muted); margin: 2px 0 4px; }
+        .fine       { font-size: 11.5px; color: var(--hh-text-muted); line-height: 1.5; margin-top: 8px; }
 
-        .pricing-row  { display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--hh-border-faint); font-size: 14px; }
-        .pricing-row:last-of-type { border-bottom: none; }
-        .pricing-label{ color: var(--hh-text-muted); }
-        .pricing-val  { font-weight: 500; color: var(--hh-text); }
-        .pricing-val.green { color: #16a34a; }
-        .pricing-total{ display: flex; justify-content: space-between; padding-top: 14px; margin-top: 6px; border-top: 1.5px solid var(--hh-text); font-size: 16px; font-weight: 600; }
+        /* ── DESCRIPTION ────────────────────────────────── */
+        .desc       { font-size: 13.5px; color: var(--hh-text-2); line-height: 1.65; white-space: pre-wrap; }
+        .desc.clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+        .link-btn   { margin-top: 7px; background: none; border: none; padding: 0; font-family: var(--hh-font-ui);
+                      font-size: 12.5px; font-weight: 600; color: var(--hh-primary); cursor: pointer; }
+        .link-btn:hover { text-decoration: underline; }
 
-        .map-wrap     { border-radius: 14px; overflow: hidden; border: 1px solid var(--hh-border-faint); margin-bottom: 14px; }
-        .nearby-grid  { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-        .nearby-item  { display: flex; justify-content: space-between; align-items: center; padding: 11px 14px; background: var(--hh-bg-alt); border-radius: 10px; border: 1px solid var(--hh-border-faint); }
-        .nearby-place { font-size: 13px; color: var(--hh-text-2); }
-        .nearby-time  { font-size: 12px; color: var(--hh-accent-strong); font-weight: 600; }
+        /* ── REASONS ────────────────────────────────────── */
+        .reasons    { display: flex; flex-direction: column; gap: 6px; }
+        .reason     { display: flex; gap: 9px; font-size: 13px; color: var(--hh-text-2); line-height: 1.6; }
+        .reason::before { content: '·'; color: var(--hh-primary); font-weight: 700; flex-shrink: 0; }
 
-        .faq-inline   { border: 1px solid var(--hh-border-faint); border-radius: 12px; overflow: hidden; background: #fff; }
-        .faq-inline summary { list-style: none; cursor: pointer; padding: 14px 16px; font-size: 14px; font-weight: 600; color: var(--hh-text); display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+        /* ── ROOMS ──────────────────────────────────────── */
+        .room-grid  { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+        .room-card  { border: 1px solid var(--hh-border-faint); border-radius: 10px; overflow: hidden; background: var(--hh-bg); }
+        .room-shot  { position: relative; width: 100%; height: 118px; display: block; padding: 0; border: none;
+                      overflow: hidden; background: var(--hh-bg-alt); cursor: zoom-in; }
+        .room-shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .room-more  { position: absolute; right: 7px; bottom: 7px; background: rgba(31,21,23,0.75); color: #fff;
+                      border-radius: 100px; padding: 2px 8px; font-size: 10.5px; font-weight: 600; }
+        .room-bar   { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 11px; }
+        .room-name  { font-size: 13px; font-weight: 600; color: var(--hh-text); }
+        .room-state { font-size: 11px; color: var(--hh-text-muted); margin-top: 1px; }
+        .room-price { font-size: 13.5px; font-weight: 700; color: var(--hh-text); white-space: nowrap; }
+
+        /* ── NEARBY ─────────────────────────────────────── */
+        .nearby     { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+        .nearby-item{ display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+                      padding: 6px 0; border-bottom: 1px solid var(--hh-border-faint); font-size: 12.5px;
+                      color: var(--hh-text-muted); }
+        .nearby-time{ color: var(--hh-text); font-weight: 600; white-space: nowrap; }
+
+        /* ── FAQ ────────────────────────────────────────── */
+        .faq-grid   { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+        .faq-inline { border-bottom: 1px solid var(--hh-border-faint); }
+        .faq-inline summary { list-style: none; cursor: pointer; padding: 9px 0; font-size: 13px; font-weight: 600;
+                      color: var(--hh-text); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
         .faq-inline summary::-webkit-details-marker { display: none; }
-        .faq-inline summary::after { content: '+'; font-size: 20px; color: var(--hh-primary); font-weight: 300; flex-shrink: 0; line-height: 1; }
+        .faq-inline summary::after { content: '+'; font-size: 16px; color: var(--hh-primary); font-weight: 400; flex-shrink: 0; line-height: 1; }
         .faq-inline[open] summary::after { content: '\\2212'; }
-        .faq-inline-a { padding: 0 16px 14px; font-size: 13.5px; color: var(--hh-text-2); line-height: 1.65; white-space: pre-wrap; }
-        .faq-inline-more { display: inline-block; margin-top: 12px; font-size: 13px; font-weight: 600; color: var(--hh-primary); text-decoration: none; }
+        .faq-inline-a { padding: 0 0 10px; font-size: 12.5px; color: var(--hh-text-2); line-height: 1.6; white-space: pre-wrap; }
+        .faq-inline-more { display: inline-block; margin-top: 9px; font-size: 12.5px; font-weight: 600; color: var(--hh-primary); text-decoration: none; }
         .faq-inline-more:hover { text-decoration: underline; }
 
-        .rec-grid    { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
-        .rec-card    { border: 1px solid var(--hh-border-faint); border-radius: 16px; overflow: hidden; text-decoration: none; color: inherit; display: flex; flex-direction: column; transition: box-shadow 0.2s, transform 0.2s; background: #fff; }
-        .rec-card:hover { box-shadow: 0 12px 40px rgba(31,21,23,0.11); transform: translateY(-3px); }
-        .rec-img     { width: 100%; height: 148px; object-fit: cover; background: var(--hh-bg-alt); display: block; transition: transform 0.4s; }
-        .rec-card:hover .rec-img { transform: scale(1.04); }
-        .rec-body    { padding: 14px 16px; flex: 1; display: flex; flex-direction: column; gap: 4px; }
-        .rec-name    { font-family: var(--hh-font-display); font-size: 15px; font-weight: 400; color: var(--hh-text); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.01em; }
-        .rec-addr    { font-size: 11px; color: var(--hh-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .rec-price   { font-family: var(--hh-font-display); font-size: 20px; font-weight: 400; color: var(--hh-text); margin-top: 6px; letter-spacing: -0.02em; }
-        .rec-meta    { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 3px; }
-        .rec-pill    { font-size: 10px; font-weight: 500; color: var(--hh-text-muted); background: var(--hh-bg-alt); border-radius: 100px; padding: 2px 9px; border: 1px solid var(--hh-border-faint); }
-        .rec-cta     { font-size: 12px; font-weight: 600; color: var(--hh-primary); margin-top: auto; padding-top: 10px; }
+        /* ── SIMILAR HOMES ──────────────────────────────── */
+        /* Rows, not cards: three fit in the height one card used to need. */
+        .rec-row    { display: flex; align-items: center; gap: 11px; padding: 8px 0; text-decoration: none;
+                      color: inherit; border-bottom: 1px solid var(--hh-border-faint); }
+        .rec-row:last-of-type { border-bottom: none; }
+        .rec-thumb  { position: relative; width: 84px; height: 60px; flex-shrink: 0; border-radius: 8px;
+                      overflow: hidden; background: var(--hh-bg-alt); }
+        .rec-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .rec-main   { flex: 1; min-width: 0; }
+        .rec-name   { font-size: 13.5px; font-weight: 600; color: var(--hh-text); white-space: nowrap;
+                      overflow: hidden; text-overflow: ellipsis; }
+        .rec-meta   { font-size: 11.5px; color: var(--hh-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+        .rec-price  { font-size: 13.5px; font-weight: 700; color: var(--hh-text); white-space: nowrap; text-align: right; }
+        .rec-per    { display: block; font-size: 10.5px; font-weight: 500; color: var(--hh-text-muted); }
+
+        /* ── FOLDED SECTIONS ────────────────────────────── */
+        /* Questions sit behind one line until somebody wants them. */
+        .fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px;
+                      font-size: 13px; font-weight: 600; color: var(--hh-primary); padding: 4px 0; }
+        .fold > summary::-webkit-details-marker { display: none; }
+        .fold > summary::after { content: '▾'; font-size: 11px; opacity: 0.7; }
+        .fold[open] > summary::after { content: '▴'; }
 
         /* ── FORM CARD (right column) ───────────────────── */
-        .form-card    { background: #fff; border-radius: 20px; padding: 24px; border: 1px solid var(--hh-border-faint); box-shadow: 0 4px 32px rgba(31,21,23,0.09), 0 1px 4px rgba(31,21,23,0.05); }
+        .form-card  { background: #fff; border-radius: 14px; padding: 18px; border: 1px solid var(--hh-border-faint);
+                      box-shadow: 0 6px 26px -14px rgba(74,15,34,0.30); }
+        .promise    { font-size: 11.5px; color: var(--hh-text-muted); line-height: 1.55; margin-top: 10px; padding: 0 2px; }
 
         /* ── MOBILE STICKY BAR ──────────────────────────── */
         .mobile-sticky-bar {
           display: none;
           position: fixed; bottom: 0; left: 0; right: 0; z-index: 100;
           background: #fff; border-top: 1px solid var(--hh-border-faint);
-          padding: 12px 20px 20px;
+          padding: 10px 18px 18px;
           box-shadow: 0 -8px 32px rgba(31,21,23,0.1);
         }
         .mobile-bar-inner { display: flex; align-items: center; gap: 12px; }
         .mobile-bar-price { flex-shrink: 0; }
-        .mobile-bar-cta { flex: 1; padding: 14px; background: var(--hh-accent); color: var(--hh-ink-900); border: none; border-radius: 100px; font-size: 15px; font-weight: 700; cursor: pointer; font-family: var(--hh-font-ui); letter-spacing: -0.01em; box-shadow: 0 4px 16px rgba(255,198,39,0.4); }
+        .mobile-bar-cta { flex: 1; padding: 13px; background: var(--hh-accent); color: var(--hh-ink-900); border: none; border-radius: 100px; font-size: 15px; font-weight: 700; cursor: pointer; font-family: var(--hh-font-ui); letter-spacing: -0.01em; box-shadow: 0 4px 16px rgba(255,198,39,0.4); }
 
         /* ── MOBILE FORM DRAWER ─────────────────────────── */
         .drawer-backdrop { display: none; position: fixed; inset: 0; background: rgba(31,21,23,0.5); z-index: 200; backdrop-filter: blur(4px); }
         .drawer-backdrop.open { display: block; }
-        .drawer { position: fixed; bottom: 0; left: 0; right: 0; z-index: 201; background: #fff; border-radius: 24px 24px 0 0; padding: 24px 20px 40px; max-height: 90vh; overflow-y: auto; transform: translateY(100%); transition: transform 0.3s cubic-bezier(0.32,0.72,0,1); }
+        .drawer { position: fixed; bottom: 0; left: 0; right: 0; z-index: 201; background: #fff; border-radius: 22px 22px 0 0; padding: 20px 18px 36px; max-height: 90vh; overflow-y: auto; transform: translateY(100%); transition: transform 0.3s cubic-bezier(0.32,0.72,0,1); }
         .drawer.open { transform: translateY(0); }
-        .drawer-handle { width: 36px; height: 4px; background: var(--hh-border); border-radius: 10px; margin: 0 auto 20px; }
+        .drawer-handle { width: 36px; height: 4px; background: var(--hh-border); border-radius: 10px; margin: 0 auto 16px; }
 
         /* ── ANIMATIONS ─────────────────────────────────── */
         @keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
@@ -1265,68 +1378,49 @@ export default function PropertyPageClient({
         @keyframes goldPulse { 0%,100%{box-shadow:0 4px 20px rgba(255,198,39,0.45)} 50%{box-shadow:0 4px 32px rgba(255,198,39,0.75)} }
 
         /* ── RESPONSIVE ─────────────────────────────────── */
-        @media (max-width: 900px) {
+        @media (max-width: 1000px) {
           .prop-split { grid-template-columns: 1fr; }
           .prop-right { display: none; }
           .mobile-sticky-bar { display: block; }
-          .gallery-hero { height: 320px; }
-          .nearby-grid { grid-template-columns: 1fr; }
         }
-        @media (max-width: 500px) {
-          .prop-page { padding: 16px 16px 100px; }
-          .gallery-hero { height: 260px; border-radius: 14px; }
-          .stats-row { flex-wrap: wrap; }
-          .stat-item { min-width: 50%; border-bottom: 1px solid var(--hh-border-faint); }
+        @media (max-width: 700px) {
+          .prop-page { padding: 12px 16px 96px; }
+          .cols, .nearby, .faq-grid { grid-template-columns: 1fr; }
+          /* A mosaic at phone width is five postage stamps, so the hero
+             takes the full strip and the rest stay in the viewer. */
+          .mosaic { height: 230px; grid-template-columns: 1fr !important; grid-template-rows: 1fr !important; }
+          .mos-cell:not(.mos-hero) { display: none; }
+          .mosaic .mos-hero { grid-row: auto !important; }
         }
       `}</style>
 
       <div className="prop-page">
 
-        {/* PERSONALIZED BANNER */}
+        {/* PERSONALIZED BANNER — one line of welcome, not a hero of its own */}
         {isPersonalized && (
-          <div style={{ background: 'linear-gradient(135deg,#4A0F22 0%,#243530 100%)', borderRadius: '14px', padding: '24px 28px', marginBottom: '24px', border: '1px solid rgba(255,198,39,0.4)', position: 'relative', overflow: 'hidden' }}>
-            <div style={{ position: 'absolute', top: '-40px', right: '-40px', width: '180px', height: '180px', borderRadius: '50%', background: 'radial-gradient(circle,rgba(255,198,39,0.15) 0%,transparent 70%)', pointerEvents: 'none' }} />
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(255,198,39,0.15)', border: '1px solid rgba(255,198,39,0.4)', borderRadius: '20px', padding: '4px 12px', marginBottom: '12px' }}>
-              <span style={{ fontSize: '10px', color: 'var(--hh-accent)', fontWeight: 600, letterSpacing: '1px', textTransform: 'uppercase' }}>✦ Picked for you</span>
-            </div>
-            <div style={{ fontFamily: 'var(--hh-font-display)', fontSize: '24px', color: '#fff', lineHeight: 1.2, marginBottom: '8px' }}>
-              {guestName}, this one's yours.<br /><span style={{ color: 'var(--hh-accent)' }}>{customMsg || 'Spots fill up fast — we saved it for you.'}</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginTop: '14px', paddingTop: '14px', borderTop: '1px solid rgba(255,198,39,0.2)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'var(--hh-accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px', fontWeight: 600, color: 'var(--hh-text)', flexShrink: 0 }}>{fromName[0].toUpperCase()}</div>
-                <div>
-                  {/* "from HomeHive" is only true of HomeHive. Hanging it on
-                      the listing's owner would make them staff, which they are
-                      not, and point the renter at the wrong inbox. */}
-                  <div style={{ fontSize: '13px', color: '#fff', fontWeight: 500 }}>
-                    {senderIsOwner ? `${fromName}, who owns this home` : `${fromName} from HomeHive`}
-                  </div>
-                  <div style={{ fontSize: '11px', color: 'var(--hh-text-muted)' }}>Sent this listing just for you</div>
-                </div>
+          <div style={{ background: 'var(--hh-hive-900)', borderRadius: '12px', padding: '14px 18px', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <div style={{ width: '30px', height: '30px', borderRadius: '50%', background: 'var(--hh-accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px', fontWeight: 700, color: 'var(--hh-ink-900)', flexShrink: 0 }}>{fromName[0].toUpperCase()}</div>
+            <div style={{ flex: 1, minWidth: '200px' }}>
+              <div style={{ fontSize: '14px', color: '#fff', fontWeight: 600 }}>
+                {guestName}, this one&apos;s for you.
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'rgba(220,252,231,0.1)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: '20px', padding: '5px 12px' }}>
-                <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#22c55e', display: 'inline-block', animation: 'pulse 2s infinite' }} />
-                <span style={{ fontSize: '12px', color: '#86efac', fontWeight: 500 }}>{home.available} room{home.available !== 1 ? 's' : ''} open</span>
+              {/* "from HomeHive" is only true of HomeHive. Hanging it on the
+                  listing's owner would make them staff, which they are not,
+                  and point the renter at the wrong inbox. */}
+              <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.68)', marginTop: '2px' }}>
+                {customMsg ? `${customMsg} · ` : 'Sent to you by '}
+                {senderIsOwner ? `${fromName}, who owns this home` : `${fromName} from HomeHive`}
               </div>
             </div>
           </div>
         )}
 
-        {/* BACK LINK — subtle, won't compete with the form */}
-        <Link
-          href="/homes"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '13px', color: '#A8938F', textDecoration: 'none', marginBottom: '10px', transition: 'color 0.15s' }}
-          onMouseEnter={e => (e.currentTarget as HTMLAnchorElement).style.color = 'var(--hh-text-muted)'}
-          onMouseLeave={e => (e.currentTarget as HTMLAnchorElement).style.color = '#A8938F'}
-        >
-          <span style={{ fontSize: '15px', lineHeight: 1 }}>←</span> All homes
-        </Link>
-
-        {/* BREADCRUMB + the way back to the immersive read */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <div className="breadcrumb">
-            <Link href="/">HomeHive</Link> › <Link href="/homes">Homes</Link> › <strong>{home.name}</strong>
+        {/* TOP BAR — the way back, and the way into the immersive read */}
+        <div className="prop-bar">
+          <div className="crumbs">
+            <Link href="/homes">← All homes</Link>
+            <span style={{ margin: '0 6px', opacity: 0.5 }}>·</span>
+            <Link href="/">HomeHive</Link> › <Link href="/homes">Homes</Link>
           </div>
           {/* The immersive read opens in a NEW TAB, and says so. Two reasons:
               the reader keeps this page — their scroll position, their place
@@ -1337,84 +1431,49 @@ export default function PropertyPageClient({
               `target=_blank` without it hands the new tab a handle on this
               one. It stays a <Link> so the verify rule about bare internal
               anchors keeps meaning what it says. */}
-          <Link
-            href={`/homes/${slug}?view=immersive`}
-            target="_blank"
-            rel="noopener"
-            style={{
-              display: 'inline-flex', alignItems: 'center', gap: 7, marginBottom: 16,
-              background: 'var(--hh-ink-900)', color: '#fff', textDecoration: 'none',
-              borderRadius: 100, padding: '8px 15px', fontSize: 12.5, fontWeight: 600,
-              cursor: 'pointer', fontFamily: 'var(--hh-font-ui)',
-            }}
-          >
-            <span aria-hidden="true">✦</span> Immersive view
-            <span style={{ opacity: 0.6, fontSize: 11, fontWeight: 500 }}>· new tab ↗</span>
+          <Link href={`/homes/${slug}?view=immersive`} target="_blank" rel="noopener" className="imm-link">
+            <span aria-hidden="true">✦</span> Immersive view ↗
           </Link>
         </div>
 
-        {/* TITLE ROW */}
+        {/* HEAD — name, address and the facts that qualify it, on two lines */}
         <div ref={titleRef}>
-          <h1 style={{ fontFamily: "var(--hh-font-display)", fontSize: 'clamp(26px,4vw,38px)', color: 'var(--hh-text)', lineHeight: 1.15, marginBottom: '8px' }}>{home.name}</h1>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '14px', color: 'var(--hh-text-muted)' }}>📍 {home.address}</span>
-            <span style={{ fontSize: '11px', fontWeight: 600, padding: '4px 10px', borderRadius: '6px', background: listingTypeCfg.bg, color: listingTypeCfg.color, border: `1px solid ${listingTypeCfg.border}`, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-              <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: listingTypeCfg.color, display: 'inline-block', flexShrink: 0 }} />
-              {listingTypeCfg.label}
-            </span>
-            {home.school_year_start != null && (
-              <span className="school-year-pill">🎓 {schoolYearLongLabel(home.school_year_start)}</span>
-            )}
+          <h1 className="prop-title">{home.name}</h1>
+          <div className="prop-sub">
+            <span>{home.address}</span>
             <span
-              style={{ position: 'relative', display: 'inline-block' }}
+              className="chip verified"
+              style={{ position: 'relative' }}
               onMouseEnter={() => setBadgeHover(true)}
               onMouseLeave={() => setBadgeHover(false)}
             >
-              <span style={{ fontSize: '11px', fontWeight: 700, padding: '4px 11px', borderRadius: '20px', background: 'var(--hh-primary)', color: '#fff', border: '1px solid rgba(140,29,64,0.5)', cursor: 'default', letterSpacing: '0.2px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                ✓ HomeHive Verified
-              </span>
+              ✓ HomeHive Verified
               {badgeHover && (
-                <div style={{ position: 'absolute', top: 'calc(100% + 8px)', left: '50%', transform: 'translateX(-50%)', background: '#fff', border: '1px solid #E6DCD7', borderRadius: '10px', padding: '12px 14px', boxShadow: '0 8px 28px rgba(0,0,0,0.12)', zIndex: 50, minWidth: '220px', pointerEvents: 'none' }}>
-                  <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--hh-primary)', textTransform: 'uppercase', letterSpacing: '0.6px', marginBottom: '8px' }}>What this means</div>
+                <span style={{ position: 'absolute', top: 'calc(100% + 7px)', left: '50%', transform: 'translateX(-50%)', background: '#fff', border: '1px solid var(--hh-border-faint)', borderRadius: '10px', padding: '10px 12px', boxShadow: 'var(--hh-shadow-md)', zIndex: 50, minWidth: '215px', pointerEvents: 'none', display: 'block', fontWeight: 400 }}>
                   {[
                     'Zero-tolerance scam policy',
                     'Every listing manually reviewed',
                     'Landlord identity verified',
                   ].map(item => (
-                    <div key={item} style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', color: 'var(--hh-text-2)', marginBottom: '5px' }}>
-                      <span style={{ color: '#16a34a', fontWeight: 700, flexShrink: 0 }}>✓</span>
-                      {item}
-                    </div>
+                    <span key={item} style={{ display: 'block', fontSize: '11.5px', color: 'var(--hh-text-2)', lineHeight: 1.7, whiteSpace: 'nowrap' }}>
+                      ✓ {item}
+                    </span>
                   ))}
-                </div>
+                </span>
               )}
             </span>
-            <span style={{ fontSize: '11px', fontWeight: 600, padding: '3px 10px', borderRadius: '20px', background: avail.bg, color: avail.color, animation: avail.urgent ? 'pulse 2s infinite' : 'none' }}>{avail.text}</span>
-          </div>
-
-          {/* How many others are looking.
-              Deliberately quiet: one line of muted text in the title block
-              rather than a coloured pill. It sits beside a scarcity badge that
-              is already shouting, and a second shouting badge reads as a sales
-              tactic — which makes a renter trust the first one less. The
-              number is only shown when it is genuinely a crowd; the engine
-              returns nothing below five people. */}
-          {socialProof && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', marginTop: '10px', fontSize: '13px', color: 'var(--hh-text-muted)' }}>
-              <span aria-hidden="true">👀</span>
+            <span className={`chip${avail.urgent ? ' alert' : ''}`}>{avail.text}</span>
+            {/* How many others are looking. One line of muted text, never a
+                badge: it sits beside a scarcity chip that is already doing the
+                urgency, and a second urgent-looking thing makes a renter
+                trust the first one less. Nothing is shown below five people. */}
+            {socialProof && (
               <span>
-                {socialProof.text}
-                {socialProof.urgency && (
-                  <>
-                    {' · '}
-                    <strong style={{ color: socialProof.competitive ? '#B45309' : 'var(--hh-text-2)', fontWeight: 600 }}>
-                      {socialProof.urgency}
-                    </strong>
-                  </>
-                )}
+                · {socialProof.text}
+                {socialProof.urgency && <> · <strong style={{ color: 'var(--hh-text-2)', fontWeight: 600 }}>{socialProof.urgency}</strong></>}
               </span>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* ── SPLIT LAYOUT ────────────────────────────────── */}
@@ -1423,290 +1482,160 @@ export default function PropertyPageClient({
           {/* LEFT — gallery + all details */}
           <div className="prop-left">
 
-            {/* GALLERY */}
-            <div style={{ marginTop: '20px' }}>
-              <div className="gallery-hero" style={noPhotos ? { cursor: 'default' } : undefined}>
-                {noPhotos
-                  ? <PhotoPlaceholder slug={home.slug} name={home.name} variant="hero" />
-                  : mainImage && <img src={mainImage} alt={home.name} />}
-                {!noPhotos && <div className="gallery-hero-overlay" />}
+            {/* GALLERY — one mosaic. Every tile opens the same viewer, so the
+                thumbnail strip that used to sit under a 520px hero is gone
+                and five photos arrive in less height than one did. */}
+            {noPhotos ? (
+              <div className="mosaic" data-n={1}>
+                <div className="mos-cell mos-hero" style={{ cursor: 'default' }}>
+                  <PhotoPlaceholder slug={home.slug} name={home.name} variant="hero" />
+                </div>
+                <SaveButton slug={home.slug} />
+              </div>
+            ) : (
+              <div className="mosaic" data-n={shownPhotos.length}>
+                {shownPhotos.map((img, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    className={`mos-cell${i === 0 ? ' mos-hero' : ''}`}
+                    onClick={() => openRoomLightbox(allImages, i, home.name)}
+                    aria-label={`Open photo ${i + 1} of ${allImages.length}`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={img} alt={`${home.name} — photo ${i + 1}`} />
+                  </button>
+                ))}
                 <SaveButton slug={home.slug} />
                 {allImages.length > 1 && (
-                  <div className="gallery-count" onClick={() => {}}>
-                    🖼 {allImages.length} photos
+                  <button type="button" className="mos-all" onClick={() => openRoomLightbox(allImages, 0, home.name)}>
+                    🖼 All {allImages.length} photos
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* No photographs yet. Rather than leave the reader to work out
+                that the drawn scene is not the home, the page says so and
+                turns the gap into the one thing a renter can do about it:
+                ask. The button opens the same inquiry form every other CTA
+                on the page opens — a second contact path here would file
+                leads the landlord's funnel never sees. */}
+            {noPhotos && (
+              <div className="photo-ask">
+                <div className="photo-ask-icon" aria-hidden="true">📷</div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="photo-ask-head">{photoAsk.heading}</div>
+                  <div className="photo-ask-body">{photoAsk.body}</div>
+                </div>
+                <button
+                  className="photo-ask-cta"
+                  onClick={() => {
+                    setPhotoRequested(true)
+                    if (window.matchMedia('(max-width: 1000px)').matches) setMobileFormOpen(true)
+                    else document.getElementById('inquiry')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  }}
+                >
+                  {photoAsk.cta} →
+                </button>
+              </div>
+            )}
+
+            {/* FACT STRIP — beds, baths, size, distance, lease shape and the
+                dates, in one 44px line. These used to be a boxed four-up stat
+                row, a tinted "Move-In Ready" card and a tinted sublease card:
+                three sections, ~330px, for eight facts. */}
+            <div className="facts">
+              <span><b>{home.beds}</b> bd</span>
+              <span><b>{home.baths}</b> ba</span>
+              {home.sqft?.trim() ? <span><b>{home.sqft}</b> sq ft</span> : null}
+              {home.asu_distance > 0 ? <span><b>{home.asu_distance} mi</b> to ASU</span> : null}
+              <span className="facts-sep" aria-hidden="true" />
+              <span><b>{listingTypeLabel}</b></span>
+              {availFromLabel ? <span>Available <b>{availFromLabel}</b></span> : null}
+              {leaseWindow ? <span>{leaseWindow.label} <b>{leaseWindow.text}</b></span> : null}
+              {home.school_year_start != null ? <span><b>{schoolYearLongLabel(home.school_year_start)}</b></span> : null}
+            </div>
+
+            {/* ABOUT + WHY — the two pieces of prose, side by side */}
+            {(home.description || home.asu_reasons.length > 0) && (
+              <div className="cols">
+                {home.description && (
+                  <div className="panel">
+                    <div className="panel-h">About this home</div>
+                    <p className={`desc${descOpen ? '' : ' clamp'}`}>{home.description}</p>
+                    {home.description.length > 320 && (
+                      <button className="link-btn" onClick={() => setDescOpen(o => !o)}>
+                        {descOpen ? 'Show less' : 'Read more'}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {home.asu_reasons.length > 0 && (
+                  <div className="panel">
+                    <div className="panel-h">Why ASU students love it</div>
+                    <div className="reasons">
+                      {home.asu_reasons.map((text, i) => (
+                        <p className="reason" key={i}>{text}</p>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
+            )}
 
-              {/* No photographs yet. Rather than leave the reader to work out
-                  that the drawn scene is not the home, the page says so and
-                  turns the gap into the one thing a renter can do about it:
-                  ask. The button opens the same inquiry form every other CTA
-                  on the page opens — a second contact path here would file
-                  leads the landlord's funnel never sees. */}
-              {noPhotos && (
-                <div className="photo-ask">
-                  <div className="photo-ask-icon" aria-hidden="true">📷</div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="photo-ask-head">{photoAsk.heading}</div>
-                    <div className="photo-ask-body">{photoAsk.body}</div>
-                  </div>
-                  <button
-                    className="photo-ask-cta"
-                    onClick={() => {
-                      setPhotoRequested(true)
-                      if (window.matchMedia('(max-width: 968px)').matches) setMobileFormOpen(true)
-                      else document.getElementById('inquiry')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                    }}
-                  >
-                    {photoAsk.cta} →
-                  </button>
-                </div>
-              )}
-              {allImages.length > 1 && (
-                <div className="gallery-strip">
-                  {allImages.map((img, i) => (
-                    <div key={i} className={`gallery-thumb${activePhoto === i ? ' active' : ''}`} onClick={() => setActivePhoto(i)}>
-                      <img src={img} alt={`Photo ${i + 1}`} />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* STATS */}
-            <div className="section" style={{ marginTop: '20px' }}>
-              <div className="section-label">Property Overview</div>
-              <div className="stats-row">
-                {([
-                  [String(home.beds), 'Beds'],
-                  [String(home.baths), 'Baths'],
-                  ...(home.sqft?.trim() ? [[home.sqft, 'Sq Ft']] : []),
-                  [`${home.asu_distance ?? '?'} mi`, 'To ASU'],
-                ] as [string, string][]).map(([n, l]) => (
-                  <div className="stat-item" key={l}>
-                    <div className="stat-num">{n}</div>
-                    <div className="stat-lbl">{l}</div>
-                  </div>
-                ))}
-              </div>
-              {/* Tags / features */}
-              {home.tags.length > 0 && (
+            {/* AMENITIES */}
+            {home.tags.length > 0 && (
+              <div className="panel">
+                <div className="panel-h">Amenities</div>
                 <div className="tags-wrap">
                   {home.tags.map(tag => (
-                    <div key={tag} className="tag-pill">
-                      <span>{tagIcon(tag)}</span>
-                      <span>{tag}</span>
-                    </div>
+                    <span key={tag} className="tag-pill">
+                      <span aria-hidden="true">{tagIcon(tag)}</span>
+                      {tag}
+                    </span>
                   ))}
-                </div>
-              )}
-            </div>
-
-            {/* AVAILABLE FROM + SCHOOL YEAR — either one is enough to show the
-                block, so a listing that names a year but no exact date still
-                tells a student which year they are leasing for. */}
-            {(home.available_from || home.school_year_start != null) && (
-              <div className="section" style={{ background: 'rgba(16,185,129,0.05)', border: '1px solid rgba(16,185,129,0.2)' }}>
-                <div className="section-label" style={{ color: '#059669' }}>Move-In Ready</div>
-                {home.available_from && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                      <span style={{ fontSize: '10px', fontWeight: 700, color: '#059669', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Available From</span>
-                      <span style={{ fontSize: '18px', fontWeight: 700, color: 'var(--hh-text)', fontFamily: "var(--hh-font-display)" }}>
-                        {new Date(home.available_from + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
-                      </span>
-                    </div>
-                  </div>
-                )}
-                {home.school_year_start != null && (
-                  <div style={{ marginTop: home.available_from ? '10px' : '0' }}>
-                    <span className="school-year-pill">{schoolYearLongLabel(home.school_year_start)}</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* SUBLEASE / LEASE TRANSFER DATES */}
-            {(home.listing_type === 'sublease' || home.listing_type === 'lease_transfer') &&
-              (home.sublease_start_date || home.sublease_end_date) && (
-              <div className="section" style={{ background: listingTypeCfg.bg, border: `1px solid ${listingTypeCfg.border}` }}>
-                <div className="section-label" style={{ color: listingTypeCfg.color }}>
-                  {home.listing_type === 'lease_transfer' ? 'Lease Transfer Period' : 'Sublease Period'}
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  {home.sublease_start_date && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                      <span style={{ fontSize: '10px', fontWeight: 700, color: listingTypeCfg.color, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Available From</span>
-                      <span style={{ fontSize: '16px', fontWeight: 600, color: 'var(--hh-text)', fontFamily: "var(--hh-font-display)" }}>
-                        {new Date(home.sublease_start_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
-                      </span>
-                    </div>
-                  )}
-                  {home.sublease_start_date && home.sublease_end_date && (
-                    <span style={{ fontSize: '20px', color: listingTypeCfg.color, fontWeight: 300, margin: '0 4px' }}>→</span>
-                  )}
-                  {home.sublease_end_date && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                      <span style={{ fontSize: '10px', fontWeight: 700, color: listingTypeCfg.color, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                        {home.listing_type === 'lease_transfer' ? 'Lease Ends' : 'Sublease Ends'}
-                      </span>
-                      <span style={{ fontSize: '16px', fontWeight: 600, color: 'var(--hh-text)', fontFamily: "var(--hh-font-display)" }}>
-                        {new Date(home.sublease_end_date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* DESCRIPTION */}
-            {home.description && (
-              <div className="section">
-                <div className="section-label">About this home</div>
-                <p style={{ fontSize: '14px', color: 'var(--hh-text-2)', lineHeight: 1.75 }}>{home.description}</p>
-              </div>
-            )}
-
-            {/* ASU HIGHLIGHTS */}
-            {home.asu_reasons.length > 0 && (
-              <div className="section">
-                <div className="section-label">Why ASU students love it</div>
-                <div className="pain-list">
-                  {home.asu_reasons.map((text, i) => (
-                    <div className="pain-item" key={i}>
-                      <div className="pain-dot" />
-                      <p className="pain-text">{text}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* ROOM GALLERY — only for by_room listings that have room photos */}
-            {home.rental_mode === 'by_room' && home.rooms.some(r => r.images.length > 0) && (
-              <div className="section">
-                <div className="section-label">Explore the Rooms</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-                  {home.rooms.filter(r => r.images.length > 0).map(room => {
-                    const imgs = room.images
-                    return (
-                      <div key={room.id} style={{ border: '1px solid #E6DCD7', borderRadius: 12, overflow: 'hidden', background: 'var(--hh-bg)' }}>
-                        {/* Airbnb-style grid: 1 photo = full; 2 = split; 3+ = hero + 2 side */}
-                        {imgs.length === 1 && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={imgs[0]}
-                            alt={room.name}
-                            onClick={() => openRoomLightbox(imgs, 0, room.name)}
-                            style={{ width: '100%', height: 220, objectFit: 'cover', display: 'block', cursor: 'zoom-in' }}
-                          />
-                        )}
-                        {imgs.length === 2 && (
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
-                            {imgs.map((url, i) => (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img key={i} src={url} alt={`${room.name} ${i + 1}`} onClick={() => openRoomLightbox(imgs, i, room.name)} style={{ width: '100%', height: 200, objectFit: 'cover', display: 'block', cursor: 'zoom-in' }} />
-                            ))}
-                          </div>
-                        )}
-                        {imgs.length >= 3 && (
-                          <div style={{ display: 'grid', gridTemplateColumns: '3fr 2fr', gridTemplateRows: '140px 140px', gap: 2 }}>
-                            {/* Hero — spans 2 rows */}
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={imgs[0]} alt={room.name} onClick={() => openRoomLightbox(imgs, 0, room.name)} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', gridRow: '1 / 3', cursor: 'zoom-in' }} />
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={imgs[1]} alt={`${room.name} 2`} onClick={() => openRoomLightbox(imgs, 1, room.name)} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', cursor: 'zoom-in' }} />
-                            {/* Third slot — shows count badge if more */}
-                            <div style={{ position: 'relative', overflow: 'hidden' }}>
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={imgs[2]} alt={`${room.name} 3`} onClick={() => openRoomLightbox(imgs, 2, room.name)} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', cursor: 'zoom-in' }} />
-                              {imgs.length > 3 && (
-                                <div
-                                  onClick={() => openRoomLightbox(imgs, 2, room.name)}
-                                  style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.52)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                                >
-                                  <span style={{ color: '#fff', fontWeight: 700, fontSize: 15, fontFamily: 'var(--hh-font-ui)' }}>+{imgs.length - 3} more</span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                        {/* Room info bar */}
-                        <div style={{ padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                          <div>
-                            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--hh-text)' }}>{room.name}</div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3 }}>
-                              <span style={{ width: 6, height: 6, borderRadius: '50%', background: room.is_available ? '#16a34a' : 'var(--hh-text-muted)', display: 'inline-block', flexShrink: 0 }} />
-                              <span style={{ fontSize: 12, color: room.is_available ? '#16a34a' : 'var(--hh-text-muted)', fontWeight: 600 }}>{room.is_available ? 'Available' : 'Filled'}</span>
-                            </div>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                            <div style={{ textAlign: 'right' }}>
-                              <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--hh-text)', fontFamily: 'var(--hh-font-display)' }}>${room.price.toLocaleString()}</div>
-                              <div style={{ fontSize: 11, color: 'var(--hh-text-muted)' }}>/month</div>
-                            </div>
-                            {imgs.length > 1 && (
-                              <button
-                                onClick={() => openRoomLightbox(imgs, 0, room.name)}
-                                style={{ fontSize: 12, fontWeight: 600, color: 'var(--hh-primary)', background: 'rgba(140,29,64,0.06)', border: '1px solid rgba(140,29,64,0.2)', borderRadius: 8, padding: '7px 12px', cursor: 'pointer', fontFamily: 'var(--hh-font-ui)', whiteSpace: 'nowrap' }}
-                              >
-                                🖼 {imgs.length} photos
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  })}
                 </div>
               </div>
             )}
 
             {/* PRICING — id is the target of Honey's "Prices / Availability". */}
-            <div className="section" id="pricing">
-              <div className="section-label">Transparent Pricing</div>
+            <div className="panel" id="pricing">
+              <div className="panel-h">What it costs</div>
 
               {home.rental_mode === 'by_room' && home.rooms.length > 0 ? (
-                /* ── By-room: show each room with price ── */
+                /* ── By-room: each room with its price ── */
                 <>
-                  <div style={{ marginBottom: '12px' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--hh-text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}>Room / Unit Pricing</div>
-                    {home.rooms.map(room => (
-                      <div className="pricing-row" key={room.id}>
-                        <span className="pricing-label" style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                          <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: room.is_available ? '#16a34a' : 'var(--hh-text-muted)', display: 'inline-block', flexShrink: 0 }} />
-                          {room.name}
-                          {!room.is_available && <span style={{ fontSize: '11px', color: 'var(--hh-text-muted)', fontStyle: 'italic' }}>(filled)</span>}
-                        </span>
-                        <span className={`pricing-val${room.is_available ? ' green' : ''}`}>
-                          ${room.price.toLocaleString()}/mo
-                        </span>
-                      </div>
-                    ))}
-                    <div className="pricing-row" style={{ borderTop: '2px solid #1F1517', paddingTop: '10px', fontWeight: 600, fontSize: '15px' }}>
-                      <span>Total potential rent</span>
-                      <span style={{ color: 'var(--hh-text)' }}>
-                        ${home.rooms.reduce((s, r) => s + r.price, 0).toLocaleString()}/mo
+                  <div className="row-sub">Room pricing</div>
+                  {home.rooms.map(room => (
+                    <div className="row" key={room.id}>
+                      <span className="row-l">
+                        {room.name}
+                        {!room.is_available && <span style={{ fontSize: '11px' }}>— filled</span>}
                       </span>
-                    </div>
-                  </div>
-                  {[
-                    ['Utilities (water, electric, gas)', home.utilities_included ? 'Included' : 'Not included', home.utilities_included] as const,
-                    ['Move-in fee', '$0', true] as const,
-                    ['Broker / agency fee', '$0', true] as const,
-                    ['Security deposit',
-                      home.security_deposit === 0 ? '$0 — No deposit required' :
-                      home.security_deposit != null ? `$${home.security_deposit.toLocaleString()} (refundable)` :
-                      'Contact landlord',
-                      home.security_deposit === 0] as const,
-                  ].map(([l, v, g]) => (
-                    <div className="pricing-row" key={l}>
-                      <span className="pricing-label">{l}</span>
-                      <span className={`pricing-val${g ? ' green' : ''}`}>{v}</span>
+                      <span className="row-v">${room.price.toLocaleString()}/mo</span>
                     </div>
                   ))}
-                  <div className="pricing-total">
+                  <div className="row" style={{ fontWeight: 600 }}>
+                    <span className="row-l" style={{ color: 'var(--hh-text)' }}>All rooms let</span>
+                    <span className="row-v">${home.rooms.reduce((s, r) => s + r.price, 0).toLocaleString()}/mo</span>
+                  </div>
+                  <div className="row-sub" style={{ marginTop: '10px' }}>Everything else</div>
+                  {[
+                    ['Utilities (water, electric, gas)', home.utilities_included ? 'Included' : 'Not included'] as const,
+                    ['Move-in fee', '$0'] as const,
+                    ['Broker / agency fee', '$0'] as const,
+                    ['Security deposit',
+                      home.security_deposit === 0 ? '$0 — none required' :
+                      home.security_deposit != null ? `$${home.security_deposit.toLocaleString()} (refundable)` :
+                      'Contact landlord'] as const,
+                  ].map(([l, v]) => (
+                    <div className="row" key={l}>
+                      <span className="row-l">{l}</span>
+                      <span className="row-v">{v}</span>
+                    </div>
+                  ))}
+                  <div className="row-total">
                     <span>Move-in cost (1 room)</span>
                     <span>
                       {home.security_deposit === 0
@@ -1721,22 +1650,21 @@ export default function PropertyPageClient({
                 /* ── Whole home: single price ── */
                 <>
                   {[
-                    ['Monthly rent', `$${home.price.toLocaleString()}`, false],
-                    ['Utilities (water, electric, gas)', home.utilities_included ? 'Included' : 'Not included', home.utilities_included],
-                    ['Move-in fee', '$0', true],
-                    ['Broker / agency fee', '$0', true],
+                    ['Monthly rent', `$${home.price.toLocaleString()}`],
+                    ['Utilities (water, electric, gas)', home.utilities_included ? 'Included' : 'Not included'],
+                    ['Move-in fee', '$0'],
+                    ['Broker / agency fee', '$0'],
                     ['Security deposit',
-                      home.security_deposit === 0 ? '$0 — No deposit required' :
+                      home.security_deposit === 0 ? '$0 — none required' :
                       home.security_deposit != null ? `$${home.security_deposit.toLocaleString()} (refundable)` :
-                      `$${home.price.toLocaleString()} (refundable)`,
-                      home.security_deposit === 0],
-                  ].map(([l, v, g]) => (
-                    <div className="pricing-row" key={String(l)}>
-                      <span className="pricing-label">{l}</span>
-                      <span className={`pricing-val${g ? ' green' : ''}`}>{v}</span>
+                      `$${home.price.toLocaleString()} (refundable)`],
+                  ].map(([l, v]) => (
+                    <div className="row" key={String(l)}>
+                      <span className="row-l">{l}</span>
+                      <span className="row-v">{v}</span>
                     </div>
                   ))}
-                  <div className="pricing-total">
+                  <div className="row-total">
                     <span>Total to move in</span>
                     <span>
                       {home.security_deposit === 0
@@ -1747,200 +1675,225 @@ export default function PropertyPageClient({
                 </>
               )}
 
-              <p style={{ fontSize: '12px', color: 'var(--hh-text-muted)', marginTop: '10px', lineHeight: 1.5 }}>The price you see is the price you pay. No hidden charges at signing. Deposit fully refunded at move-out.</p>
+              <p className="fine">The price you see is the price you pay. No hidden charges at signing, and the deposit is refunded at move-out.</p>
             </div>
 
-            {/* LOCATION
-                The map used to be an `<iframe src={map_embed_url}>` and the
-                whole section was gated on that column — a field six of
-                thirty-nine rows have filled in, so almost every listing hid
-                its location AND its nearby-places list. The map now draws
-                from the `lat`/`lng` the row already has, and the nearby list
-                stands on its own when there are no coordinates. */}
-            {(isMappable(home) || home.map_embed_url || home.nearby.length > 0) && (
-              <div className="section">
-                <div className="section-label">Location</div>
-                {isMappable(home) ? (
-                  <div style={{ marginBottom: 14 }}>
-                    <ListingMap lat={home.lat} lng={home.lng} label={home.name} height={320} />
-                  </div>
-                ) : home.map_embed_url ? (
-                  <div className="map-wrap">
-                    <iframe src={home.map_embed_url} style={{ width: '100%', height: '220px', border: 'none', display: 'block' }} loading="lazy" />
-                  </div>
-                ) : null}
-                {home.nearby.length > 0 && (
-                  <div className="nearby-grid">
-                    {home.nearby.map(n => (
-                      <div className="nearby-item" key={n.place}>
-                        <span className="nearby-place">{n.place}</span>
-                        <span className="nearby-time">{n.travel_time}</span>
+            {/* ROOMS — by-room listings with room photos. A grid of small
+                cards rather than a stack of 280px-tall collages. */}
+            {home.rental_mode === 'by_room' && home.rooms.some(r => r.images.length > 0) && (
+              <div className="panel">
+                <div className="panel-h">The rooms</div>
+                <div className="room-grid">
+                  {home.rooms.filter(r => r.images.length > 0).map(room => (
+                    <div className="room-card" key={room.id}>
+                      <button
+                        type="button"
+                        className="room-shot"
+                        onClick={() => openRoomLightbox(room.images, 0, room.name)}
+                        aria-label={`Open ${room.name} photos`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={room.images[0]} alt={room.name} />
+                        {room.images.length > 1 && (
+                          <span className="room-more">🖼 {room.images.length}</span>
+                        )}
+                      </button>
+                      <div className="room-bar">
+                        <div style={{ minWidth: 0 }}>
+                          <div className="room-name">{room.name}</div>
+                          <div className="room-state">{room.is_available ? 'Available' : 'Filled'}</div>
+                        </div>
+                        <div className="room-price">${room.price.toLocaleString()}<span style={{ fontSize: 10.5, fontWeight: 500, color: 'var(--hh-text-muted)' }}>/mo</span></div>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* FAQ */}
-            {faqs.length > 0 && (
-              <div className="section">
-                <div className="section-label">Frequently Asked Questions</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {faqs.slice(0, 4).map(f => (
-                    <details
-                      key={f.id}
-                      className="faq-inline"
-                      onToggle={e => {
-                        if ((e.currentTarget as HTMLDetailsElement).open) {
-                          trackListingEvent({ property_slug: slug, event_type: 'faq_open', surface: 'listing' })
-                        }
-                      }}
-                    >
-                      <summary>{f.question}</summary>
-                      <div className="faq-inline-a">{f.answer}</div>
-                    </details>
+                    </div>
                   ))}
                 </div>
-                <Link href={`/homes/${home.slug}/faq`} className="faq-inline-more">
-                  {faqs.length > 4 ? `View all ${faqs.length} questions` : 'View full FAQ page'} →
-                </Link>
               </div>
             )}
 
-            {/* RECOMMENDED PROPERTIES */}
-            {recommended.length > 0 && (
-              <div className="section">
-                <div className="section-label">You might also like</div>
-                <div className="rec-grid">
-                  {recommended.map(p => {
-                    const pAvail = availabilityConfig(p.available, p.total_rooms)
-                    return (
-                      <Link key={p.slug} href={`/homes/${p.slug}`} className="rec-card">
-                        {p.cover ? (
-                          <img src={p.cover} alt={p.name} className="rec-img" />
-                        ) : (
-                          <div className="rec-img">
-                            <PhotoPlaceholder slug={p.slug} name={p.name} variant="tile" caption={PHOTOS_COMING_SOON} />
-                          </div>
-                        )}
-                        <div className="rec-body">
-                          {p.is_featured && (
-                            <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--hh-accent)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 2 }}>⭐ Featured</div>
-                          )}
-                          <div className="rec-name">{p.name}</div>
-                          <div className="rec-addr">📍 {p.address}</div>
-                          <div className="rec-price">
-                            {p.rental_mode === 'by_room' ? `from $${p.price.toLocaleString()}` : `$${p.price.toLocaleString()}`}
-                            <span style={{ fontSize: 12, fontFamily: "var(--hh-font-ui)", color: 'var(--hh-text-muted)', fontWeight: 400 }}>
-                              {p.rental_mode === 'by_room' ? '/mo per room' : '/mo'}
-                            </span>
-                          </div>
-                          <div className="rec-meta">
-                            <span className="rec-pill">{p.beds} bd · {p.baths} ba</span>
-                            {p.asu_distance > 0 && <span className="rec-pill">{p.asu_distance} mi to ASU</span>}
-                            <span style={{ fontSize: 10, fontWeight: 600, color: pAvail.color, background: pAvail.bg, borderRadius: 20, padding: '2px 8px' }}>
-                              {pAvail.text}
-                            </span>
-                          </div>
-                          <div className="rec-cta">View listing →</div>
-                        </div>
-                      </Link>
-                    )
-                  })}
-                </div>
-                <div style={{ marginTop: 14, textAlign: 'center' }}>
-                  <Link href="/homes" style={{ fontSize: 13, color: 'var(--hh-text-muted)', textDecoration: 'none', fontWeight: 500, transition: 'color 0.15s' }}
-                    onMouseEnter={e => (e.currentTarget as HTMLAnchorElement).style.color = '#1F1517'}
-                    onMouseLeave={e => (e.currentTarget as HTMLAnchorElement).style.color = 'var(--hh-text-muted)'}
-                  >
-                    Browse all homes →
-                  </Link>
-                </div>
-              </div>
-            )}
-
-          {/* ── COMMENTS ── */}
-          <div style={{ borderTop: '1px solid var(--hh-border-faint)', paddingTop: '28px', marginTop: '12px' }}>
-            <h3 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--hh-text)', margin: '0 0 20px', fontFamily: 'var(--hh-font-ui)' }}>
-              {comments.length > 0 ? `${comments.length} Question${comments.length !== 1 ? 's' : ''} & Comment${comments.length !== 1 ? 's' : ''}` : 'Questions & Comments'}
-            </h3>
-
-            {/* Composer */}
-            {loggedInUser ? (
-              <div style={{ display: 'flex', gap: 12, marginBottom: 28 }}>
-                {loggedInUser.avatarUrl ? (
-                  <img src={loggedInUser.avatarUrl} alt={loggedInUser.name} style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', flexShrink: 0, border: '2px solid var(--hh-border-faint)' }} />
-                ) : (
-                  <div style={{ width: 36, height: 36, borderRadius: '50%', background: '#8C1D40', color: '#FFC627', fontSize: 14, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    {loggedInUser.name?.[0]?.toUpperCase() || '?'}
-                  </div>
-                )}
-                <div style={{ flex: 1 }}>
-                  <textarea
-                    value={commentText}
-                    onChange={e => setCommentText(e.target.value)}
-                    placeholder="Ask a question or share your experience…"
-                    maxLength={1000}
-                    rows={1}
-                    style={{ width: '100%', border: 'none', borderBottom: '1.5px solid var(--hh-border-faint)', borderRadius: 0, padding: '6px 0', fontSize: 14, fontFamily: 'var(--hh-font-ui, system-ui)', resize: 'none', outline: 'none', boxSizing: 'border-box', lineHeight: 1.6, color: 'var(--hh-text)', background: 'transparent', minHeight: 34 }}
-                    onFocus={e => { e.target.style.borderBottomColor = '#8C1D40'; e.target.rows = 3 }}
-                    onBlur={e => { if (!commentText.trim()) { e.target.style.borderBottomColor = 'var(--hh-border-faint)'; e.target.rows = 1 } }}
-                  />
-                  {(commentText.trim() || submittingComment) && (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
-                      {commentError && <span style={{ fontSize: 12, color: '#dc2626', marginRight: 'auto' }}>{commentError}</span>}
-                      <button onClick={() => setCommentText('')} style={{ background: 'none', color: '#6E5B59', border: 'none', borderRadius: 20, padding: '6px 14px', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
-                        Cancel
-                      </button>
-                      <button onClick={submitComment} disabled={submittingComment || !commentText.trim()}
-                        style={{ background: submittingComment || !commentText.trim() ? '#E3D9D5' : '#8C1D40', color: submittingComment || !commentText.trim() ? '#909090' : '#fff', border: 'none', borderRadius: 20, padding: '6px 16px', fontSize: 12, fontWeight: 700, cursor: submittingComment || !commentText.trim() ? 'not-allowed' : 'pointer', fontFamily: 'inherit', transition: 'background 0.15s' }}>
-                        {submittingComment ? 'Posting…' : 'Post'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24, padding: '12px 16px', background: 'var(--hh-bg-alt)', borderRadius: 10, border: '1px solid var(--hh-border-faint)' }}>
-                <div style={{ width: 36, height: 36, borderRadius: '50%', background: '#E3D9D5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0 }}>👤</div>
-                <div style={{ fontSize: 13, color: 'var(--hh-text-muted)' }}>
-                  <Link href="/login" style={{ color: '#8C1D40', fontWeight: 600, textDecoration: 'none' }}>Sign in</Link> to ask a question or leave a comment
-                </div>
-              </div>
-            )}
-
-            {/* Comments list */}
-            {comments.length === 0 ? (
-              <div style={{ padding: '24px 0', color: 'var(--hh-text-muted)', display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-                <span style={{ fontSize: 20 }}>💬</span>
-                No comments yet — be the first to ask a question.
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
-                {comments.map(c => (
-                  <div key={c.id} style={{ display: 'flex', gap: 12, padding: '16px 0', borderBottom: '1px solid var(--hh-border-faint)' }}>
-                    {c.avatar_url ? (
-                      <img src={c.avatar_url} alt={c.author_name} style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', flexShrink: 0, border: '2px solid var(--hh-border-faint)' }} />
+            {/* LOCATION — the map and what is near it, side by side, so the
+                nearby list no longer costs another 200px below the map.
+                The map draws from the `lat`/`lng` the row already has; the
+                nearby list stands on its own when there are no coordinates. */}
+            {(isMappable(home) || home.map_embed_url || home.nearby.length > 0) && (
+              <div className="cols" style={{ gridTemplateColumns: home.nearby.length > 0 && (isMappable(home) || home.map_embed_url) ? '1.15fr 1fr' : '1fr' }}>
+                {(isMappable(home) || home.map_embed_url) && (
+                  <div className="panel">
+                    <div className="panel-h">Where it is</div>
+                    {isMappable(home) ? (
+                      <ListingMap lat={home.lat} lng={home.lng} label={home.name} height={232} />
                     ) : (
-                      <div style={{ width: 36, height: 36, borderRadius: '50%', background: '#8C1D40', color: '#FFC627', fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        {c.author_name?.[0]?.toUpperCase() || '?'}
+                      <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--hh-border-faint)' }}>
+                        <iframe src={home.map_embed_url ?? ''} style={{ width: '100%', height: '232px', border: 'none', display: 'block' }} loading="lazy" />
                       </div>
                     )}
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 4 }}>
-                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--hh-text)' }}>{c.author_name}</span>
-                        <span style={{ fontSize: 11, color: 'var(--hh-text-muted)' }}>
-                          {new Date(c.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                        </span>
-                      </div>
-                      <p style={{ margin: 0, fontSize: 14, color: 'var(--hh-text)', lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>{c.content}</p>
+                  </div>
+                )}
+                {home.nearby.length > 0 && (
+                  <div className="panel">
+                    <div className="panel-h">Getting around</div>
+                    <div className="nearby">
+                      {home.nearby.map(n => (
+                        <div className="nearby-item" key={n.place}>
+                          <span>{n.place}</span>
+                          <span className="nearby-time">{n.travel_time}</span>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                ))}
+                )}
               </div>
             )}
-          </div>
+
+            {/* FAQ + SIMILAR HOMES — the two lists, paired */}
+            {(faqs.length > 0 || recommended.length > 0) && (
+              <div className="cols">
+                {faqs.length > 0 && (
+                  <div className="panel">
+                    <div className="panel-h">Questions people ask</div>
+                    <div>
+                      {faqs.slice(0, 5).map(f => (
+                        <details
+                          key={f.id}
+                          className="faq-inline"
+                          onToggle={e => {
+                            if ((e.currentTarget as HTMLDetailsElement).open) {
+                              trackListingEvent({ property_slug: slug, event_type: 'faq_open', surface: 'listing' })
+                            }
+                          }}
+                        >
+                          <summary>{f.question}</summary>
+                          <div className="faq-inline-a">{f.answer}</div>
+                        </details>
+                      ))}
+                    </div>
+                    <Link href={`/homes/${home.slug}/faq`} className="faq-inline-more">
+                      {faqs.length > 5 ? `All ${faqs.length} questions` : 'Full FAQ page'} →
+                    </Link>
+                  </div>
+                )}
+
+                {recommended.length > 0 && (
+                  <div className="panel">
+                    <div className="panel-h">Similar homes</div>
+                    {recommended.map(p => {
+                      const pAvail = availabilityConfig(p.available, p.total_rooms)
+                      return (
+                        <Link key={p.slug} href={`/homes/${p.slug}`} className="rec-row">
+                          <div className="rec-thumb">
+                            {p.cover ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={p.cover} alt={p.name} />
+                            ) : (
+                              <PhotoPlaceholder slug={p.slug} name={p.name} variant="tile" caption={PHOTOS_COMING_SOON} />
+                            )}
+                          </div>
+                          <div className="rec-main">
+                            <div className="rec-name">{p.name}</div>
+                            <div className="rec-meta">
+                              {p.beds} bd · {p.baths} ba
+                              {p.asu_distance > 0 ? ` · ${p.asu_distance} mi` : ''}
+                              {' · '}
+                              <span style={{ color: pAvail.urgent ? 'var(--hh-status-error)' : 'inherit', fontWeight: pAvail.urgent ? 600 : 400 }}>
+                                {pAvail.text}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="rec-price">
+                            {p.rental_mode === 'by_room' ? `from $${p.price.toLocaleString()}` : `$${p.price.toLocaleString()}`}
+                            <span className="rec-per">{p.rental_mode === 'by_room' ? 'per room' : 'per month'}</span>
+                          </div>
+                        </Link>
+                      )
+                    })}
+                    <Link href="/homes" className="faq-inline-more">Browse all homes →</Link>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ── COMMENTS ──
+                Folded. On a listing with a dozen questions this was the
+                longest thing on the page, below everything a renter came to
+                read, and it pushed the similar-homes rail off the bottom. */}
+            <details className="fold panel" open={comments.length > 0 && comments.length <= 3}>
+              <summary>
+                {comments.length > 0
+                  ? `${comments.length} question${comments.length !== 1 ? 's' : ''} about this home`
+                  : 'Ask a question about this home'}
+              </summary>
+
+              <div style={{ marginTop: '12px' }}>
+                {/* Composer */}
+                {loggedInUser ? (
+                  <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
+                    {loggedInUser.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={loggedInUser.avatarUrl} alt={loggedInUser.name} style={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
+                    ) : (
+                      <div style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--hh-primary)', color: '#fff', fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        {loggedInUser.name?.[0]?.toUpperCase() || '?'}
+                      </div>
+                    )}
+                    <div style={{ flex: 1 }}>
+                      <textarea
+                        value={commentText}
+                        onChange={e => setCommentText(e.target.value)}
+                        placeholder="Ask a question or share your experience…"
+                        maxLength={1000}
+                        rows={1}
+                        style={{ width: '100%', border: 'none', borderBottom: '1.5px solid var(--hh-border-faint)', borderRadius: 0, padding: '5px 0', fontSize: 13.5, fontFamily: 'var(--hh-font-ui)', resize: 'none', outline: 'none', boxSizing: 'border-box', lineHeight: 1.6, color: 'var(--hh-text)', background: 'transparent', minHeight: 30 }}
+                        onFocus={e => { e.target.style.borderBottomColor = 'var(--hh-primary)'; e.target.rows = 3 }}
+                        onBlur={e => { if (!commentText.trim()) { e.target.style.borderBottomColor = 'var(--hh-border-faint)'; e.target.rows = 1 } }}
+                      />
+                      {(commentText.trim() || submittingComment) && (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+                          {commentError && <span style={{ fontSize: 12, color: 'var(--hh-status-error)', marginRight: 'auto' }}>{commentError}</span>}
+                          <button onClick={() => setCommentText('')} style={{ background: 'none', color: 'var(--hh-text-muted)', border: 'none', borderRadius: 20, padding: '5px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+                            Cancel
+                          </button>
+                          <button onClick={submitComment} disabled={submittingComment || !commentText.trim()}
+                            style={{ background: submittingComment || !commentText.trim() ? 'var(--hh-border-faint)' : 'var(--hh-primary)', color: submittingComment || !commentText.trim() ? 'var(--hh-text-muted)' : '#fff', border: 'none', borderRadius: 20, padding: '5px 14px', fontSize: 12, fontWeight: 700, cursor: submittingComment || !commentText.trim() ? 'not-allowed' : 'pointer', fontFamily: 'inherit' }}>
+                            {submittingComment ? 'Posting…' : 'Post'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12.5, color: 'var(--hh-text-muted)', marginBottom: 14 }}>
+                    <Link href="/login" style={{ color: 'var(--hh-primary)', fontWeight: 600, textDecoration: 'none' }}>Sign in</Link> to ask a question or leave a comment
+                  </div>
+                )}
+
+                {/* Comments list */}
+                {comments.length === 0 ? (
+                  <div style={{ fontSize: 12.5, color: 'var(--hh-text-muted)' }}>
+                    No questions yet — be the first to ask.
+                  </div>
+                ) : (
+                  comments.map(c => (
+                    <div key={c.id} style={{ display: 'flex', gap: 10, padding: '11px 0', borderTop: '1px solid var(--hh-border-faint)' }}>
+                      {c.avatar_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={c.avatar_url} alt={c.author_name} style={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
+                      ) : (
+                        <div style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--hh-primary)', color: '#fff', fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          {c.author_name?.[0]?.toUpperCase() || '?'}
+                        </div>
+                      )}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 3 }}>
+                          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--hh-text)' }}>{c.author_name}</span>
+                          <span style={{ fontSize: 11, color: 'var(--hh-text-muted)' }}>{new Date(c.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                        </div>
+                        <p style={{ margin: 0, fontSize: 13, color: 'var(--hh-text-2)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{c.content}</p>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </details>
 
           </div>{/* /prop-left */}
 
@@ -1955,22 +1908,11 @@ export default function PropertyPageClient({
               {FormContent()}
             </div>
 
-            {/* HomeHive Promise */}
-            <div style={{ background: 'var(--hh-hive-800)', borderRadius: '14px', padding: '18px 20px', marginTop: '12px' }}>
-              <div style={{ fontSize: '10px', fontWeight: 600, letterSpacing: '1px', textTransform: 'uppercase', color: 'var(--hh-accent)', marginBottom: '8px' }}>The HomeHive Promise</div>
-              <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.75)', lineHeight: 1.65 }}>We match you with homes and housemates that fit your life — your schedule, your major, your vibe. No surprises, no runaround.</p>
-              <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.12)', display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                <span style={{ fontSize: '14px', flexShrink: 0, marginTop: '1px' }}>🔍</span>
-                <p style={{ fontSize: '12px', color: 'rgba(255,255,255,0.55)', lineHeight: 1.6 }}>Every listing is manually reviewed — we verify ownership and check for red flags before it goes live. No ghost listings, no scams.</p>
-              </div>
-              <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.12)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <div style={{ width: '30px', height: '30px', borderRadius: '50%', background: 'var(--hh-accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px', flexShrink: 0 }}>🏠</div>
-                <div>
-                  <div style={{ fontSize: '12px', color: '#fff', fontWeight: 500 }}>150+ Students Placed</div>
-                  <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>Near ASU since 2022</div>
-                </div>
-              </div>
-            </div>
+            {/* The promise, in one sentence. It used to be a dark panel
+                repeating what the verified chip's own tooltip says. */}
+            <p className="promise">
+              Every listing is reviewed before it goes live — we verify ownership and check for red flags.
+            </p>
           </div>
 
         </div>{/* /prop-split */}
@@ -1979,11 +1921,11 @@ export default function PropertyPageClient({
       {/* ── MOBILE STICKY BAR ─────────────────────────── */}
       <div className="mobile-sticky-bar" style={{ transform: showStickyBar || mobileFormOpen ? 'translateY(0)' : 'translateY(100%)', transition: 'transform 0.3s cubic-bezier(0.32,0.72,0,1)' }}>
         {submitted ? (
-          <div style={{ textAlign: 'center', padding: '8px 0', fontSize: '14px', fontWeight: 600, color: '#16a34a' }}>✓ You're on the list! Check your email.</div>
+          <div style={{ textAlign: 'center', padding: '8px 0', fontSize: '14px', fontWeight: 600, color: 'var(--hh-text)' }}>✓ You&apos;re on the list! Check your email.</div>
         ) : (
           <div className="mobile-bar-inner">
             <div className="mobile-bar-price">
-              <div style={{ fontFamily: "var(--hh-font-display)", fontSize: '22px', color: 'var(--hh-text)', lineHeight: 1 }}>
+              <div style={{ fontFamily: "var(--hh-font-display)", fontSize: '21px', color: 'var(--hh-text)', lineHeight: 1 }}>
                 {home.rental_mode === 'by_room' ? `from $${home.price.toLocaleString()}` : `$${home.price.toLocaleString()}`}
               </div>
               <div style={{ fontSize: '11px', color: 'var(--hh-text-muted)' }}>
@@ -2001,8 +1943,8 @@ export default function PropertyPageClient({
       <div className={`drawer-backdrop${mobileFormOpen ? ' open' : ''}`} onClick={() => setMobileFormOpen(false)} />
       <div className={`drawer${mobileFormOpen ? ' open' : ''}`}>
         <div className="drawer-handle" />
-        <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--hh-text)', marginBottom: '4px' }}>{home.name}</div>
-        <div style={{ fontSize: '12px', color: 'var(--hh-text-muted)', marginBottom: '20px' }}>📍 {home.address}</div>
+        <div style={{ fontSize: '17px', fontWeight: 700, color: 'var(--hh-text)', marginBottom: '2px' }}>{home.name}</div>
+        <div style={{ fontSize: '12px', color: 'var(--hh-text-muted)', marginBottom: '16px' }}>{home.address}</div>
         {FormContent()}
       </div>
 

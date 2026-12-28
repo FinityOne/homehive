@@ -84,93 +84,22 @@ export type PromoFigureKey = keyof typeof PROMO_FIGURES
 // ─── THE STUDENT VOICES ───────────────────────────────────────────────────────
 
 /**
- * Invented testimonials.
+ * The invented testimonials used to live here. They now live in
+ * `src/lib/testimonials.ts`, because the public home page grew a voices section
+ * and two copies of the same eight quotes — one of them edited next semester
+ * and the other not — is the failure that was obviously coming.
  *
- * These are **not real students and not real quotes.** They are written to be
- * plausible — a major, a class year, a neighbourhood a Tempe student would
- * actually name — because a testimonial that reads as stock copy ("Great
- * service, 5 stars!") does less for a post than no testimonial at all.
- *
- * Three rules they are written to, and the reason for each:
- *
- *  1. **Common first name, initial for the surname.** "Maya R." is a
- *     recognisable shape for a testimonial and does not assert a findable
- *     person. A full invented name is one search away from either a real
- *     student who never said this, or an obvious fake.
- *  2. **The claim is about the experience, never about a figure.** A quote may
- *     say the search took a weekend; it may not say "I saved $400/mo", because
- *     a number in quotation marks is a testimonial pretending to be data. The
- *     verify script enforces this.
- *  3. **It names something specific.** Mill Ave, the Orbit bus, a 9am lab. The
- *     specificity is what makes it read true, and it is also what keeps it
- *     clearly promotional voice rather than a forged statistic.
- *
- * The page that renders these stamps every card as illustrative, and the admin
- * posting them knows what they are. If HomeHive ever collects real signed
- * testimonials they belong in a table, and this constant should be deleted
- * rather than added to.
+ * Nothing about the rules changed: they are still not real students and not
+ * real quotes, they still carry no figures, and both surfaces that render them
+ * still stamp them as illustrative. That module's header is where those rules
+ * are written down, and `scripts/verify-content.mjs` still enforces them from
+ * here.
  */
-export type Testimonial = {
-  /** First name + surname initial. Invented — see the note above. */
-  name: string
-  /** Major and class year, e.g. "Mechanical Engineering ’28". */
-  study: string
-  /** Where they live now, in a student's own words. */
-  area: string
-  /** The quote. One or two sentences, no figures. */
-  quote: string
-}
+import { ILLUSTRATIVE_TESTIMONIALS, type Testimonial } from './testimonials'
 
-export const TESTIMONIALS: readonly Testimonial[] = [
-  {
-    name: 'Maya R.',
-    study: 'Biomedical Sciences ’28',
-    area: 'Apache Blvd, near the light rail',
-    quote: 'I was three group chats deep and still had nothing. Found my place on HomeHive on a Sunday, toured Tuesday, signed that Friday.',
-  },
-  {
-    name: 'Devin O.',
-    study: 'Computer Science ’27',
-    area: 'Off Rural Rd',
-    quote: 'The rent split was the part my roommates and I kept fighting about. Seeing it per room, written down, ended the argument in about ten minutes.',
-  },
-  {
-    name: 'Priya N.',
-    study: 'Business Analytics ’26',
-    area: 'Tempe, walkable to Mill',
-    quote: 'Every other site kept showing me apartments in Chandler. I wanted to know what I could bike to before a 9am lab, and that is the only thing this asked me.',
-  },
-  {
-    name: 'Carlos M.',
-    study: 'Mechanical Engineering ’28',
-    area: 'North Tempe',
-    quote: 'I messaged four places on a Thursday night and had three replies before my first class. That had not happened once anywhere else.',
-  },
-  {
-    name: 'Hannah K.',
-    study: 'Journalism ’27',
-    area: 'Near Sun Devil Stadium',
-    quote: 'My sublease fell through in August, which is the worst possible month. I had a new room lined up in under a week without paying anybody a finder fee.',
-  },
-  {
-    name: 'Tyler B.',
-    study: 'Kinesiology ’26',
-    area: 'Papago Park side of Tempe',
-    quote: 'I liked that the landlord was a person I could message, not a leasing office that calls you back in four business days.',
-  },
-  {
-    name: 'Amara J.',
-    study: 'Psychology ’28',
-    area: 'Tempe, off the Orbit route',
-    quote: 'Transferring in, I did not know a single person to room with. I posted what I was looking for and got sent places that actually fit it.',
-  },
-  {
-    name: 'Jordan L.',
-    study: 'Supply Chain Management ’27',
-    area: 'South Tempe',
-    quote: 'Paying rent in the same place I found the house is a small thing I did not know I wanted until I had it.',
-  },
-] as const
+export type { Testimonial } from './testimonials'
+/** Re-exported under the name this module's callers and verify script use. */
+export const TESTIMONIALS = ILLUSTRATIVE_TESTIMONIALS
 
 // ─── THE WEEK ─────────────────────────────────────────────────────────────────
 

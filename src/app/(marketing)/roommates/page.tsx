@@ -34,6 +34,7 @@ import { normalizeCodeLength, sanitizeCode, DEFAULT_CODE_LENGTH } from '@/lib/au
 import { RoommatePhoto, PhotoAdvice, ROOMMATE_PHOTO_CSS } from '@/components/tenant/RoommatePhoto'
 import { INTEREST_OPTIONS, CAMPUS_OPTIONS } from '@/lib/roommateMatch'
 import { BUDGET_BANDS, PHOTO_ADVICE } from '@/lib/roommateProfile'
+import PhoneInput from '@/components/ui/PhoneInput'
 
 type FormData = {
   first_name: string
@@ -392,7 +393,18 @@ export default function RoommatesPage() {
                     </div>
                     <div>
                       <label className="rmp-label" htmlFor="ph">Phone (optional)</label>
-                      <input id="ph" className="rmp-input" type="tel" placeholder="(480) 000-0000" value={form.phone} onChange={e => set('phone', e.target.value)} />
+                      {/* The app's one phone engine (src/lib/phone.ts), not a raw
+                          tel input: this number is handed to another student the
+                          moment a connection is accepted, so it has to be stored
+                          in one shape rather than however it was typed. */}
+                      <PhoneInput
+                        id="ph"
+                        value={form.phone}
+                        onChange={e164 => set('phone', e164)}
+                        placeholder="(480) 000-0000"
+                        borderRadius="10px"
+                        style={{ fontSize: 15, padding: '12px 14px' }}
+                      />
                     </div>
                   </div>
 
