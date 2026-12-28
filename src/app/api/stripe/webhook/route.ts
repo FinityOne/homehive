@@ -4,6 +4,8 @@ import { createClient } from '@supabase/supabase-js'
 import { settleRentPayment, revertRentPayment } from '@/lib/rentSettlement'
 import { syncSubscription } from '@/lib/landlordPlanServer'
 import { notifyAdminsOfPlanPayment } from '@/lib/landlordPlanNotify'
+import { fulfilBoost } from '@/lib/featuredBoostServer'
+import { getSiteUrl } from '@/lib/siteUrl'
 import { NextRequest } from 'next/server'
 
 function getStripe() { return new Stripe(stripeSecretKey()) }
@@ -63,6 +65,25 @@ export async function POST(req: NextRequest) {
       // after paying.
       case 'checkout.session.completed': {
         const session = event.data.object as Stripe.Checkout.Session
+
+        // Featured Boost is the one `mode: 'payment'` Checkout on the platform.
+        // The success redirect confirms the same session synchronously so the
+        // listing is featured before the landlord's spinner stops; this is the
+        // backstop for the landlord who closes the tab on the Stripe page after
+        // paying. `fulfilBoost` claims on `status = 'pending'`, so whichever of
+        // the two lands second does nothing.
+        if (session.mode === 'payment' && session.metadata?.type === 'featured_boost') {
+          const result = await fulfilBoost(supabaseAdmin, {
+            sessionId: session.id,
+            paymentIntentId: typeof session.payment_intent === 'string'
+              ? session.payment_intent
+              : session.payment_intent?.id ?? null,
+            site: getSiteUrl(),
+          })
+          if (!result.ok) console.error('[stripe] boost fulfilment failed for', session.id, result.error)
+          break
+        }
+
         if (session.mode !== 'subscription') break
         const landlordId = session.client_reference_id ?? session.metadata?.landlordId
         const plan = session.metadata?.plan

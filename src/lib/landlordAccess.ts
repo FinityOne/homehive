@@ -57,6 +57,11 @@ export const FREE_LANDLORD_PATHS = [
   '/landlord/promote',
   '/landlord/subscribe',
   '/landlord/billing',
+  // Featured Boost is itself a paid product, bought one charge at a time. A
+  // paywall in front of it would mean a landlord has to buy a plan before they
+  // are allowed to buy $4.99 of promotion, which is how both go unsold — and
+  // the offer email that lands here goes to landlords on no plan by design.
+  '/landlord/boost',
 ]
 
 export type LockedFeature = {

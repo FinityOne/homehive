@@ -191,6 +191,11 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
       label: 'Growth',
       items: [
         { href: '/admin/marketing', label: 'Marketing', icon: 'megaphone' },
+        // The one queue in Growth with somebody's money behind it: a landlord
+        // has paid $4.99 and two thirds of what they bought is waiting for an
+        // admin to read it. First in the group, and the only item here with a
+        // clock on it.
+        { href: '/admin/featured',  label: 'Featured Boost', icon: 'star', short: 'Boost' },
         // The supply side of Marketing: the image and caption that go into ASU
         // Facebook groups. It sits next to the dashboard that measures them,
         // because the links it writes are what that dashboard counts.

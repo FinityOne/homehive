@@ -13,7 +13,7 @@ import { createSupabaseServerClient } from '@/lib/supabase-server'
 import {
   buildFinancials,
   type PaymentRow, type PlanRow, type PayerRow,
-  type SubRow, type UnlockRow, type ProfileRow,
+  type SubRow, type UnlockRow, type ProfileRow, type BoostRow,
 } from '@/lib/financials'
 import { buildLandlordBooks, type LateFeeRuleRow } from '@/lib/landlordBooks'
 
@@ -41,6 +41,7 @@ export async function GET() {
     { data: unlockRows },
     { data: ruleRows },
     { data: waiverRows },
+    { data: boostRows },
   ] = await Promise.all([
     // `late_fees_applied` comes along only so the per-landlord view can show
     // how far the stored column has drifted from the derived figure. Nothing
@@ -64,17 +65,29 @@ export async function GET() {
     // A fee the landlord has written off is not money anybody owes, so the
     // books have to see the waivers to avoid reporting it as collectable.
     supabaseAdmin.from('late_fee_waivers').select('scheduled_payment_id, amount'),
+    // Featured Boost. `status = 'paid'` is filtered here rather than in the
+    // arithmetic: a `pending` row is an abandoned checkout and a `refunded` one
+    // is money that went back out, and neither is revenue. The books never have
+    // to decide whether the money arrived.
+    supabaseAdmin.from('featured_boosts')
+      .select('id, landlord_id, property_id, amount_cents, paid_at, stripe_payment_intent_id, property:properties ( id, name )')
+      .eq('status', 'paid'),
   ])
 
   const plans = (planRows ?? []) as unknown as PlanRow[]
   const subs = (subRows ?? []) as SubRow[]
   const unlocks = (unlockRows ?? []) as UnlockRow[]
+  const boosts = (boostRows ?? []) as unknown as BoostRow[]
 
   // Names for the ledger and the subscription lines: one lookup, not one each.
   const landlordIds = [...new Set([
     ...plans.map(p => p.owner_id),
     ...subs.map(s => s.landlord_id),
     ...unlocks.map(u => u.landlord_id),
+    // Without this a boost bought by a landlord who has no plan and no lease —
+    // which is most of them, since a boost needs neither — shows in the ledger
+    // with no name against it.
+    ...boosts.map(b => b.landlord_id),
   ].filter(Boolean))]
   const { data: profiles } = landlordIds.length
     ? await supabaseAdmin.from('profiles').select('id, full_name, email').in('id', landlordIds)
@@ -105,6 +118,7 @@ export async function GET() {
     payers: (payerRows ?? []) as PayerRow[],
     subs,
     unlocks,
+    boosts,
     profiles: profileList,
   })
 
