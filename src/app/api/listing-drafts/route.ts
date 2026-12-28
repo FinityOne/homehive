@@ -1,9 +1,10 @@
 /**
  * Listing drafts — the supply side of the logged-out marketplace.
  *
- *   POST — public. Somebody with no account writes a listing and gets back a
- *          claim token. Nothing is published. No plan is consumed. No
- *          `properties` row exists yet.
+ *   POST — public. Somebody with no account writes a listing, and it GOES
+ *          LIVE in that same request: an account is provisioned from the email
+ *          they typed, the draft is published against it, and they are handed
+ *          the listing's URL plus a 6-digit code to finish the account with.
  *   GET  — admin only. The console's list of drafts, which is the single most
  *          interesting table on the platform: every row is supply that walked
  *          up to the door and either came in or did not.
@@ -13,9 +14,31 @@
  * login behind a signup behind a role picker, and the person on the other side
  * is usually not a landlord — she is a student with one room to sublease for a
  * semester, and she has a Facebook group that costs her nothing. So nothing is
- * charged for being seen: the claimed listing publishes immediately. The
- * paywall sits one step further on, at the inquiry — she is told somebody
- * wants the room and pays to find out who.
+ * charged for being seen: the listing publishes immediately. The paywall sits
+ * one step further on, at the inquiry — she is told somebody wants the room and
+ * pays to find out who.
+ *
+ * ── WHY IT PUBLISHES BEFORE THE ACCOUNT IS VERIFIED ─────────────────────────
+ * Until Dec 2026 this route saved a draft and stopped, and the listing only
+ * existed after signup → callback → claim. Three redirects, each with its own
+ * drop-off, standing between a finished listing and the students it was
+ * written for — and an inbox full of "saved, not live yet" emails that people
+ * read as "posted". A listing nobody can see is worth nothing to either side
+ * of this marketplace, so the order is inverted: publish first, finish the
+ * account second.
+ *
+ * The account provisioned here is passwordless and unconfirmed (see
+ * ensureAccountForEmail): it owns the listing but nobody can sign into it
+ * without a code delivered to the address itself. If the address belongs to
+ * somebody who already has an account, the listing lands in THAT account's
+ * portal and the owner is told about it by email — which is the correct
+ * outcome, because the form asks for the address renters will be answered on.
+ *
+ * What this trades away is the email-verified gate on publishing: a made-up
+ * address now publishes one listing before anyone confirms anything. That is
+ * the same bargain `/looking` and the rest of the self-serve product already
+ * make (asking is the approval), the blast radius is one listing on an account
+ * nobody can enter, and every one of them lands in the admin feed below.
  *
  * Validation here is not belt-and-braces over the form's own — it is the only
  * validation that counts. The endpoint is public, so every closed set is
@@ -28,18 +51,22 @@
 import { createClient } from '@supabase/supabase-js'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
 import { notifyAdmin } from '@/lib/notifyAdmin'
-import { sendDraftSavedEmail } from '@/lib/listingDraftEmails'
+import { sendDraftSavedEmail, sendListingPublishedEmail } from '@/lib/listingDraftEmails'
+import { ensureAccountForEmail } from '@/lib/authAccounts'
+import { publishDraftForOwner, publishAddressFor, type PublishableDraft } from '@/lib/listingDraftPublish'
+import { loadPlanState } from '@/lib/landlordPlanServer'
+import { getSiteUrl } from '@/lib/siteUrl'
 import {
   POST_KINDS, PLACE_TYPES, ROOM_SHARES, FURNISHED_OPTIONS, GENDER_PREFERENCES,
   COMMUTE_MODES, LEASE_LENGTHS, PETS_OPTIONS, LANDLORD_APPROVALS, CONTACT_PREFS,
   AMENITY_CHIPS, EMAIL_RE,
-  isPartialPost, isTenantPost, hasFixedTerm, milesFromCommute,
+  isPartialPost, isTenantPost, hasFixedTerm, milesFromCommute, locationOf,
   summarizeDraft, suggestTitle,
   type PostKind, type PlaceType, type RoomShare, type Furnished,
   type GenderPreference, type CommuteMode, type LeaseLength, type PetsAllowed,
   type LandlordApproval, type PreferredContact, type PostedAs,
 } from '@/lib/listingDrafts'
-import { smallestTierFor } from '@/lib/landlordPlans'
+import { smallestTierFor, type PlanTier } from '@/lib/landlordPlans'
 
 const admin = () => createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -170,6 +197,18 @@ export async function POST(req: Request) {
     )
   }
 
+  // Where it is. Optional while a draft was only ever a draft; required now
+  // that the form publishes, because a live listing with no location is not
+  // something a student can act on — and the one field that would otherwise
+  // hold a listing back from going live in this request. A complex name is
+  // enough: `resolveListingGeo` puts a pin on the building.
+  if (!locationOf({ address: str(body.address, 300), complex_name: str(body.complex_name, 120) })) {
+    return Response.json(
+      { error: 'Add the address, or the name of the complex.' },
+      { status: 400 },
+    )
+  }
+
   const first_name = str(body.first_name, 80)
   if (!first_name) return Response.json({ error: 'Your first name is required.' }, { status: 400 })
 
@@ -272,7 +311,7 @@ export async function POST(req: Request) {
   const { data: saved, error } = await db
     .from('listing_drafts')
     .insert(row)
-    .select('id, claim_token, title')
+    .select('*')
     .single()
 
   if (error || !saved) {
@@ -283,6 +322,16 @@ export async function POST(req: Request) {
     )
   }
 
+  // ── PUBLISH IT ─────────────────────────────────────────────────────────────
+  // The point of this route. Everything below is best-effort: the draft is
+  // already safe, and a failure anywhere in here leaves a claimable draft and
+  // the old signup → claim path, which still works.
+
+  const published = await publishNow({
+    db, draft: saved as PublishableDraft,
+    email, firstName: first_name, lastName: row.last_name, phone: row.phone,
+  })
+
   const summary = summarizeDraft({
     post_kind, total_bedrooms, bedrooms_offered,
     bathrooms: row.bathrooms, room_share: row.room_share as RoomShare | null,
@@ -290,18 +339,29 @@ export async function POST(req: Request) {
   })
 
   // Emails: awaited so a serverless invocation is not frozen mid-send, and
-  // never allowed to fail the request. The draft is already safe, and the
-  // publish screen in front of them carries the same link this email does.
+  // never allowed to fail the request. The listing is already live (or the
+  // draft already safe), and the screen in front of them says the same thing
+  // this email does.
   let emailSent = false
   try {
-    emailSent = await sendDraftSavedEmail({
-      to: email,
-      firstName: first_name,
-      title: saved.title ?? title,
-      summary,
-      claimToken: saved.claim_token,
-      isTenantPost: isTenantPost(post_kind),
-    })
+    emailSent = published.slug
+      ? await sendListingPublishedEmail({
+          to: email,
+          firstName: first_name,
+          title: saved.title ?? title,
+          summary,
+          slug: published.slug,
+          claimToken: saved.claim_token,
+          accountExisted: published.accountExisted,
+        })
+      : await sendDraftSavedEmail({
+          to: email,
+          firstName: first_name,
+          title: saved.title ?? title,
+          summary,
+          claimToken: saved.claim_token,
+          isTenantPost: isTenantPost(post_kind),
+        })
     if (emailSent) {
       await db.from('listing_drafts')
         .update({ confirmation_sent_at: new Date().toISOString() })
@@ -314,17 +374,26 @@ export async function POST(req: Request) {
   try {
     await notifyAdmin({
       event: 'Listing draft',
-      subject: `Draft listing: ${title}`,
-      headline: `${first_name} wrote a listing without an account — it is not live.`,
+      subject: published.slug ? `New listing live: ${title}` : `Draft listing: ${title}`,
+      headline: published.slug
+        ? `${first_name} listed a place from the public form — it is LIVE at /homes/${published.slug}.`
+        : `${first_name} wrote a listing without an account — it is not live.`,
       rows: [
         { label: 'What', value: post_kind },
         { label: 'Summary', value: summary || '—' },
         { label: 'Where', value: row.address || complex_name || '—' },
         { label: 'Contact', value: `${email}${row.phone ? ` · ${row.phone}` : ''}` },
+        {
+          label: 'Account',
+          value: published.slug
+            ? (published.accountExisted ? 'Existing account — email unconfirmed until they sign in'
+                                        : 'Provisioned from this form, not yet confirmed')
+            : `Not published — ${published.reason ?? 'unknown'}`,
+        },
       ],
-      ctaLabel: 'Open drafts',
-      ctaPath: '/admin',
-      accent: '#b4792b',
+      ctaLabel: published.slug ? 'Open the listing' : 'Open drafts',
+      ctaPath: published.slug ? `/homes/${published.slug}` : '/admin',
+      accent: published.slug ? '#1f7a4d' : '#b4792b',
     })
   } catch (err) {
     console.error('[listing-drafts] admin notify failed:', err)
@@ -336,11 +405,89 @@ export async function POST(req: Request) {
     title: saved.title ?? title,
     summary,
     emailSent,
+    // ── The live listing ─────────────────────────────────────────────────────
+    // `published` is what the screen after this renders: a slug means the
+    // listing exists and the only thing left is the code. No slug means the
+    // old route — make the account, then claim — and `reason` says why.
+    published: Boolean(published.slug),
+    slug: published.slug,
+    listingUrl: published.slug ? `${getSiteUrl()}/homes/${published.slug}` : null,
+    // Whether the address already had an account, which changes what the
+    // screen calls the code: confirming a new account or signing into theirs.
+    accountExisted: published.accountExisted,
+    publishBlockedBy: published.slug ? null : published.reason,
     // The cheapest tier that would publish this one listing. Shown selected on
-    // the payment screen, because the overwhelming majority of people arriving
+    // the plan strip, because the overwhelming majority of people arriving
     // through this form have exactly one place.
-    suggestedPlan: smallestTierFor(1),
+    suggestedPlan: published.suggestedPlan ?? smallestTierFor(1),
   })
+}
+
+// ── THE INSTANT PUBLISH ──────────────────────────────────────────────────────
+
+type PublishNowResult = {
+  slug: string | null
+  /** True when the email already had an account — somebody coming back. */
+  accountExisted: boolean
+  /** Why it is still a draft. Null once it is live. */
+  reason: 'no_account' | 'limit_reached' | 'address_required' | 'insert_failed' | null
+  suggestedPlan?: PlanTier
+}
+
+/**
+ * Account, ceiling, listing — in that order, and never throwing.
+ *
+ * A failure at any step is answered with `slug: null` and a reason rather than
+ * an error, because the draft behind it is already saved: the worst case is
+ * the flow this route had before, which still works end to end.
+ */
+async function publishNow(args: {
+  db: ReturnType<typeof admin>
+  draft: PublishableDraft
+  email: string
+  firstName: string
+  lastName: string | null
+  phone: string | null
+}): Promise<PublishNowResult> {
+  const { db, draft, email, firstName, lastName, phone } = args
+
+  if (!publishAddressFor(draft)) {
+    return { slug: null, accountExisted: false, reason: 'address_required' }
+  }
+
+  try {
+    const account = await ensureAccountForEmail({
+      email,
+      fullName: [firstName, lastName].filter(Boolean).join(' ').trim() || firstName,
+      phone,
+      role: 'landlord',
+    })
+    if (!account) return { slug: null, accountExisted: false, reason: 'no_account' }
+
+    // Building is free up to a ceiling (3 properties), and this is the one
+    // check that can legitimately stop an instant publish: an existing
+    // landlord with a full allowance. They keep the draft and the claim link,
+    // which lands them on the upgrade with the listing in view.
+    const state = await loadPlanState(db, account.id)
+    if (!state.canAddProperty) {
+      return {
+        slug: null,
+        accountExisted: !account.created,
+        reason: 'limit_reached',
+        suggestedPlan: smallestTierFor(state.propertyCount + 1),
+      }
+    }
+
+    const result = await publishDraftForOwner(db, draft, account.id)
+    return {
+      slug: result.ok ? result.slug : null,
+      accountExisted: !account.created,
+      reason: result.ok ? null : result.reason,
+    }
+  } catch (err) {
+    console.error('[listing-drafts] instant publish threw:', err)
+    return { slug: null, accountExisted: false, reason: 'insert_failed' }
+  }
 }
 
 // ── GET: the admin list ──────────────────────────────────────────────────────
