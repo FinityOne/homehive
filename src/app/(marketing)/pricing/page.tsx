@@ -319,7 +319,11 @@ export default function PricingPage() {
             {/* BOTTOM CTA */}
             <div className="bottom-cta">
               <div className="bottom-cta-title">Ready to find your<br /><em>home near ASU?</em></div>
-              <p className="bottom-cta-sub">Free to browse, free to apply, free forever. Thousands of ASU students can't be wrong.</p>
+              {/* "Thousands of ASU students can't be wrong" was an invented number
+                  on a page whose whole argument is that the figures are
+                  honest. The claim that survives is the one the product
+                  actually makes. */}
+              <p className="bottom-cta-sub">Free to browse, free to apply, free forever — no card, and no fee waiting at the end of it.</p>
               <div className="bottom-cta-btns">
                 <a href="/homes" className="btn-gold">See available homes →</a>
                 <a href="/roommates" className="btn-outline">Find roommates</a>
