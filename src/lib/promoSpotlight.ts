@@ -115,6 +115,41 @@ export function verifyListing(l: SpotlightListing): { verified: boolean; checks:
   return { verified: checks.every(c => c.ok), checks }
 }
 
+// ─── WHAT A SPOTLIGHT NEEDS BEFORE IT CAN BE DRAWN AT ALL ─────────────────────
+
+/**
+ * Whether this listing can carry a spotlight, which is a *lower* bar than the
+ * roundup's.
+ *
+ * `rankPromoListings` treats a missing photo as a blocker, and it is right to
+ * for a roundup: that poster is four small square crops, and one grey hole
+ * among them makes the whole image look broken. A spotlight is one listing
+ * with a full-width hero, so a missing photograph has somewhere honest to go
+ * — the branded scene in `PhotoPlaceholder`, captioned "Photos coming soon",
+ * which is what the listing's own page already shows. An admin doing a
+ * landlord a favour should not be blocked by an upload that landlord has not
+ * got round to.
+ *
+ * The rent stays a hard blocker. A spotlight that will not say the rent reads
+ * like a bait post, and the panel is built around the figure.
+ *
+ * Nothing here loosens the badge: `verifyListing` still requires a real
+ * photograph, so a placeholder spotlight goes out unbadged, which is exactly
+ * the claim the image can support.
+ */
+export function spotlightReadiness(l: SpotlightListing): {
+  postable: boolean
+  blockers: string[]
+  /** Said out loud in the studio, so nobody posts a drawn scene unknowingly. */
+  notes: string[]
+} {
+  const blockers: string[] = []
+  const notes: string[] = []
+  if (!l.price) blockers.push('no rent set')
+  if (!l.image) notes.push('no photos — the image will use HomeHive’s drawn placeholder')
+  return { postable: blockers.length === 0, blockers, notes }
+}
+
 /** The badge line's small print, stated so the claim is bounded, not vague. */
 export const VERIFIED_MEANING =
   'Verified means HomeHive has confirmed the landlord and the listing details, and the page is live right now.'
@@ -333,7 +368,11 @@ export function buildSpotlight(args: {
     verified,
     featured: l.is_featured === true,
     badgeLabel: pick(rng, SPOT_BADGES),
-    title: trimTitle(l.name, 40),
+    // 56 rather than 40: a spotlight gives the name the full width of the
+    // frame over as many as three lines, and at 40 a perfectly ordinary name
+    // was cut mid-word — "Spacious 1 Bed / 1 Bath Apartment Near A…" — which
+    // removes the one word ("ASU") somebody skimming the group looks for.
+    title: trimTitle(l.name, 56),
     kind: kindLine(l),
     price: l.price ? `$${l.price.toLocaleString('en-US')}` : '',
     priceNote: perMonth(l),
