@@ -83,7 +83,7 @@ export default function ListYourPlacePage() {
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => { document.title = 'List your place — My Portal | HomeHive' }, [])
+  useEffect(() => { document.title = 'List your place — Member Portal | HomeHive' }, [])
 
   useEffect(() => {
     let cancelled = false

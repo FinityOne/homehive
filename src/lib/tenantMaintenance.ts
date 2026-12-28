@@ -57,7 +57,7 @@ export type ShareableUpdateRow = {
   photos?: { id: string; url: string; caption: string | null; position?: number }[] | null
 }
 
-/** A work item as the tenant portal receives it. Deliberately small. */
+/** A work item as the member portal receives it. Deliberately small. */
 export type TenantWorkItem = {
   id: string
   property_id: string

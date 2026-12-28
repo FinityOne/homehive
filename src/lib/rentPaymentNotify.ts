@@ -177,7 +177,7 @@ async function loadContext(db: SupabaseClient, rows: SettledRow[]) {
   const specialIds = rows.filter(r => r.kind === 'special').map(r => r.id)
 
   // Any one row identifies the plan and the payer — a single intent never spans
-  // two tenants, because the tenant portal only ever offers its own charges.
+  // two tenants, because the member portal only ever offers its own charges.
   let planId: string | null = null
   let planTenantId: string | null = null
 

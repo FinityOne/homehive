@@ -48,7 +48,7 @@ export function buildWorkItemAddedEmail(input: {
     // of what was created, and "did that go out to my tenants?" is the one
     // question about it that has a wrong answer worth an apology — so it is
     // answered here rather than left to be inferred from its absence.
-    ['Shown to residents', item.tenant_visible ? 'Yes — on their tenant portal' : 'No — private to you'],
+    ['Shown to residents', item.tenant_visible ? 'Yes — on their member portal' : 'No — private to you'],
     ...(item.tenant_visible && item.tenant_note
       ? [['Note they see', item.tenant_note] as [string, string]]
       : []),
@@ -176,7 +176,7 @@ export function buildWorkItemCompletedEmail(input: {
     `${firstName ? `Hi ${firstName}, t` : 'T'}his ${kindLabel.toLowerCase()} at your home is now finished${finished ? ` (${finished})` : ''}.`,
     ...(note ? ['', note] : []),
     ``,
-    `You can see this job, its status and any photos or updates on your tenant portal:`,
+    `You can see this job, its status and any photos or updates on your member portal:`,
     portalUrl,
     ``,
     `If something about it still doesn't look right, reply to your landlord through the portal and they'll pick it up there.`,

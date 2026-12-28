@@ -49,6 +49,18 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // The portal is called the member portal, so it answers to that name. The
+  // pages themselves stay at /dashboard — every internal link, every email and
+  // every bookmark already points there, and moving the route would break all
+  // three to rename a URL nobody types. These are for the ones people DO type,
+  // and for anywhere the product is described in words rather than linked.
+  async redirects() {
+    return [
+      { source: "/member", destination: "/dashboard", permanent: false },
+      { source: "/member-portal", destination: "/dashboard", permanent: false },
+      { source: "/member/:path*", destination: "/dashboard/:path*", permanent: false },
+    ];
+  },
   async rewrites() {
     return [
       {

@@ -45,12 +45,12 @@
 
 export const LOADING_THEME = `
   :root {
-    /* Scaffolding. Warm-neutral so a skeleton sitting on the tenant portal's
+    /* Scaffolding. Warm-neutral so a skeleton sitting on the member portal's
        cream does not read as a cold grey patch cut out of the page. */
     --hh-sk-base:  #e9e4e1;
     --hh-sk-sheen: #f6f3f1;
     /* The bar. --brand is set by the app shell per portal; the fallback is the
-       logo's maroon, which is what the public pages and the tenant portal use. */
+       logo's maroon, which is what the public pages and the member portal use. */
     --hh-load-accent: var(--brand, #8C1D40);
     --hh-load-bar-h: 2px;
   }

@@ -35,6 +35,7 @@ import { RoommatePhoto, PhotoAdvice, ROOMMATE_PHOTO_CSS } from '@/components/ten
 import { INTEREST_OPTIONS, CAMPUS_OPTIONS } from '@/lib/roommateMatch'
 import { BUDGET_BANDS, PHOTO_ADVICE } from '@/lib/roommateProfile'
 import PhoneInput from '@/components/ui/PhoneInput'
+import RoommateBoard, { ROOMMATE_BOARD_CSS } from '@/components/roommates/RoommateBoard'
 
 type FormData = {
   first_name: string
@@ -165,6 +166,9 @@ export default function RoommatesPage() {
   const [cooldown, setCooldown] = useState(0)
   const [returning, setReturning] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
+  /** Null until `getCurrentUser` has answered, so the board's Message links are
+   *  not pointed at the wrong door on first paint. */
+  const [signedIn, setSignedIn] = useState<boolean | null>(null)
   /** Set once the profile row is written, so Back cannot write it twice. */
   const savedRef = useRef(false)
 
@@ -185,7 +189,9 @@ export default function RoommatesPage() {
   useEffect(() => {
     let cancelled = false
     getCurrentUser().then(async user => {
-      if (!user || cancelled) return
+      if (cancelled) return
+      setSignedIn(!!user)
+      if (!user) return
       setUserId(user.id)
       const { data } = await supabase.from('profiles').select('full_name, phone').eq('id', user.id).maybeSingle()
       if (cancelled) return
@@ -355,7 +361,7 @@ export default function RoommatesPage() {
           <div className="rmp-topbar-fill" style={{ width: step === 7 ? '100%' : `${progress * 100}%` }} />
         </div>
 
-        <div className="rmp-page">
+        <div className={`rmp-page${step === 1 ? ' with-board' : ''}`}>
           {step === 7 && result ? (
             <DoneScreen firstName={form.first_name} result={result} hasPhoto={!!photoUrl} />
           ) : (
@@ -667,6 +673,14 @@ export default function RoommatesPage() {
             </>
           )}
         </div>
+
+        {/* The board sits under step one only. A student who has started
+            answering is mid-task, and a wall of other people's profiles under
+            question three is an invitation to abandon the form; a student who
+            has finished has the real, scored version waiting in the portal and
+            does not need the redacted one. Step one is the only place it
+            answers a question the reader is actually asking. */}
+        {step === 1 && <RoommateBoard signedIn={signedIn} />}
       </div>
     </>
   )
@@ -781,6 +795,9 @@ const PAGE_CSS = `
 
   .rmp-root { background: var(--hh-bg, #FFF7F2); min-height: 100vh; font-family: 'Geist', sans-serif; }
   .rmp-page { max-width: 640px; margin: 0 auto; padding: 48px 24px 96px; }
+  /* The board supplies its own bottom space, so the wizard stops short of it
+     rather than leaving 96px of cream between the form and the first card. */
+  .rmp-page.with-board { padding-bottom: 40px; }
   .rmp-topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 100; height: 3px;
     background: var(--hh-border, #E6DCD7); }
   .rmp-topbar-fill { height: 3px; background: var(--hh-accent, #FFC627); transition: width .35s ease; }
@@ -886,4 +903,5 @@ const PAGE_CSS = `
   }
 
   ${ROOMMATE_PHOTO_CSS}
+  ${ROOMMATE_BOARD_CSS}
 `

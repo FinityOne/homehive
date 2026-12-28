@@ -14,7 +14,10 @@
  *   • **A profile's contact details leaking before consent.** `publicCard` is
  *     the one place that decides it, so it is proved here too: a card built
  *     without an accepted connection must carry no surname, no email and no
- *     phone, whatever else is on it.
+ *     phone, whatever else is on it. `directoryCard` — the one the public
+ *     board on `/roommates` is served, to signed-out readers included — is
+ *     proved to be a strict subset of that, which is the only reason showing
+ *     students to the open internet is safe at all.
  *
  * The rest are the judgements a human would argue about: budgets that do not
  * overlap, a half-filled form that should not be punished for the blanks, and
@@ -28,8 +31,10 @@ const {
   scoreRoommate, rankRoommates, blockingReasons, genderPreferenceAllows,
   profileStrength, parseMoveIn, sharedInterests, STRONG_SCORE, CLOSE_SCORE,
 } = await import('../src/lib/roommateMatch.ts')
-const { publicCard, budgetLabel, parseBudgetBand, budgetBandFor, isListed } =
-  await import('../src/lib/roommateProfile.ts')
+const {
+  publicCard, budgetLabel, parseBudgetBand, budgetBandFor, isListed,
+  directoryCard, activityBucket, ACTIVITY_COPY,
+} = await import('../src/lib/roommateProfile.ts')
 
 const pass = []
 const fail = []
@@ -106,6 +111,57 @@ checkThat('an accepted connection releases the full name, email and phone',
 // A student with no surname on file must not become "Jordan undefined."
 check('a card with no surname is just the first name',
   publicCard(row({ last_name: '' }), false).displayName, 'Jordan')
+
+// ── THE PUBLIC DIRECTORY ──────────────────────────────────────────────────────
+// A second, wider audience: `/roommates` shows this board to anyone, signed in
+// or not. The card it is given must be strictly *less* than the one a matched,
+// signed-in student gets, and that is what these prove — including the fields
+// the first boundary is allowed to release and this one is not.
+
+const dir = directoryCard(row())
+
+checkThat('a directory card carries no contact block', dir.contact === undefined)
+checkThat('no field of a directory card contains the email address',
+  !JSON.stringify(dir).includes('jordan@asu.edu'))
+checkThat('no field of a directory card contains the phone number',
+  !JSON.stringify(dir).includes('4805550100'))
+checkThat('no field of a directory card contains the surname',
+  !JSON.stringify(dir).includes('Lee'))
+
+// The three this boundary holds back that `publicCard` does not.
+checkThat('a directory card has no last initial — first name alone',
+  dir.firstName === 'Jordan' && !JSON.stringify(dir).includes('Jordan L.'))
+checkThat('a directory card never carries the written intro',
+  !JSON.stringify(dir).includes('I cook on Sundays'))
+
+const dirWithPhoto = directoryCard(row({ photo_url: 'https://example.test/face.jpg' }))
+checkThat('a directory card says a photo exists', dirWithPhoto.hasPhoto === true)
+checkThat('but never serves the photo itself',
+  !JSON.stringify(dirWithPhoto).includes('face.jpg'))
+checkThat('and a student with no photo is reported honestly', dir.hasPhoto === false)
+
+// Belt and braces: the directory card's key set is a subset of the safe card's,
+// plus the two fields it computes itself. A column added to the row tomorrow
+// cannot appear on the public board without this failing first.
+const safeKeys = new Set(Object.keys(publicCard(row(), false)))
+const OWN_KEYS = new Set(['hasPhoto', 'activity'])
+const strays = Object.keys(dir).filter(k => !safeKeys.has(k) && !OWN_KEYS.has(k))
+checkThat('a directory card invents no field of its own', strays.length === 0, strays.join(', '))
+
+// Activity is a bucket, never a timestamp — a precise `last_active_at` on a
+// public page is a log of when a named student opens their laptop.
+const DAY = 86_400_000
+check('today is today', activityBucket(new Date().toISOString()), 'today')
+check('three days ago is this week',
+  activityBucket(new Date(Date.now() - 3 * DAY).toISOString()), 'week')
+check('a fortnight ago is this month',
+  activityBucket(new Date(Date.now() - 14 * DAY).toISOString()), 'month')
+check('six months ago is older',
+  activityBucket(new Date(Date.now() - 180 * DAY).toISOString()), 'older')
+check('and a profile that has never been active is not called recent',
+  activityBucket(null), 'older')
+checkThat('no bucket leaks the timestamp it came from',
+  !Object.values(ACTIVITY_COPY).some(v => /\d/.test(v)))
 
 // ── HARD FILTERS, BOTH WAYS ───────────────────────────────────────────────────
 

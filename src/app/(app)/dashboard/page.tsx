@@ -124,7 +124,7 @@ export default function TenantDashboard() {
   const [tenancy, setTenancy] = useState<Tenancy | null>(null)
   const [actions, setActions] = useState<TenantAction[]>([])
 
-  useEffect(() => { document.title = 'Home — My Portal | HomeHive' }, [])
+  useEffect(() => { document.title = 'Home — Member Portal | HomeHive' }, [])
 
   useEffect(() => {
     const load = async () => {

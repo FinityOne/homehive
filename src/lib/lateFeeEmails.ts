@@ -11,7 +11,7 @@
  * Two things it will not do:
  *
  *   • **Promise a payment it cannot take.** A fee on *settled* rent is not
- *     payable through the tenant portal — `/api/tenant/pay` only ever collects
+ *     payable through the member portal — `/api/tenant/pay` only ever collects
  *     a fee riding on rent that is still owed, so a charge the tenant has
  *     already cleared offers nothing for the fee to attach to. Sending a "Pay
  *     now" button there would land the tenant on a page that cannot charge

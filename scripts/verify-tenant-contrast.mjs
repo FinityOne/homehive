@@ -1,5 +1,5 @@
 /**
- * Proves the tenant portal's colour pairings are actually legible, by computing
+ * Proves the member portal's colour pairings are actually legible, by computing
  * them rather than by trusting the comment that says they are.
  *
  * Worth a script because of one specific trap, recorded the hard way on the

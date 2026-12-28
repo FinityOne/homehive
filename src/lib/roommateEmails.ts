@@ -1,11 +1,15 @@
 /**
- * The two emails the roommate matcher sends, and the rule they both obey:
+ * The three emails the roommate matcher sends, and the rule they all obey:
  * **an email about a person never carries that person's contact details until
  * both sides have accepted.**
  *
  * So the request email says "Jordan L. wants to talk" and links to the portal.
  * Only the acceptance email — sent to both of them, because both have now
  * consented — carries a name, an address and a phone number.
+ *
+ * The third, `sendRoommateMessage`, is a nudge about a conversation that is
+ * already consented to, and it carries no part of what was written. See its
+ * own note for why.
  */
 
 import { Resend } from 'resend'
@@ -162,6 +166,55 @@ export async function sendConnectionAccepted(opts: {
       banner: 'Connected',
       bannerSubject: `You and ${otherCard.firstName} can now talk`,
       tone: 'good',
+      body,
+    })
+  )
+}
+
+/**
+ * "You have a new message."
+ *
+ * Carries the sender's first name and nothing else — not the message, not a
+ * preview of it, not its length. Two reasons, and the first is the one that
+ * decides it:
+ *
+ *   • An email inbox is a different trust boundary from a signed-in session.
+ *     The student consented to talk to this person inside HomeHive; they did
+ *     not consent to the conversation being copied into a mail provider's
+ *     index, onto a lock screen, or into whatever client their parents' family
+ *     plan syncs it to. The portal is where the conversation lives.
+ *   • A preview makes the email a substitute for opening the thread, and a
+ *     student who reads it in their inbox never marks it read, so the other
+ *     side sees nothing happen.
+ *
+ * It is a notification, which is why it is deliberately plain.
+ */
+export async function sendRoommateMessage(opts: {
+  toEmail: string
+  toFirstName: string
+  fromFirstName: string
+}): Promise<SendResult> {
+  const { toEmail, toFirstName, fromFirstName } = opts
+
+  const body = `
+    <p style="margin:0 0 14px;font-size:15px;color:#374151;line-height:1.6;">
+      Hi ${esc(toFirstName)} — <strong>${esc(fromFirstName)}</strong> has sent you a
+      message about living together.
+    </p>
+    <p style="margin:0 0 14px;font-size:14px;color:#6b7280;line-height:1.6;">
+      It is waiting in your member portal. We do not put messages in email —
+      your conversation stays between the two of you, in one place.
+    </p>
+    ${emailButton({ label: 'Read it', url: `${getSiteUrl()}/dashboard/roommates?tab=messages` })}
+  `
+
+  return send(
+    toEmail,
+    `${fromFirstName} sent you a message — HomeHive`,
+    emailShell({
+      banner: 'New message',
+      bannerSubject: `${fromFirstName} is waiting on a reply`,
+      tone: 'action',
       body,
     })
   )
