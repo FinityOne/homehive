@@ -514,7 +514,11 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
         .hc2-when--rented { color: var(--hh-text-2); background: var(--hh-bg-alt); border-color: var(--hh-border-faint); }
 
         /* ── MAP ── */
-        .homes-map { width: 50%; flex-shrink: 0; position: sticky; top: 0; height: 100%; background: var(--hh-bg-alt); }
+        /* The isolation here is load-bearing, not tidiness: see the note in BrowseMap.
+           Leaflet's panes and controls (200–1000) are only contained if the
+           element holding the map is a stacking context. */
+        .homes-map { width: 50%; flex-shrink: 0; position: sticky; top: 0; height: 100%;
+          isolation: isolate; z-index: 0; background: var(--hh-bg-alt); }
         .homes-map.full { width: 100%; }
 
         /* ── EMPTY STATE ── */
@@ -552,7 +556,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
           .hc2-price { font-size: 19px; }
           .hc2-facts { font-size: 13px; }
           .hc2-name { font-size: 13.5px; }
-          .homes-map { width: 100%; height: 300px; position: relative; }
+          .homes-map { width: 100%; height: 300px; position: relative; isolation: isolate; z-index: 0; }
 
           /* Sticky, because scrolling 40 listings and then wanting a filter
              should not mean scrolling 40 listings back. */
@@ -596,7 +600,7 @@ function HomesPageInner({ initialProperties }: { initialProperties?: Property[] 
           .map-fab {
             position: fixed; left: 50%; transform: translateX(-50%);
             bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-            z-index: 120;
+            z-index: 150;
             display: inline-flex; align-items: center; gap: 7px;
             height: 44px; padding: 0 20px; border-radius: 100px; border: none;
             background: var(--hh-ink-900); color: #fff;
