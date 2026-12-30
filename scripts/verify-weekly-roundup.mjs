@@ -16,6 +16,11 @@
  *     stops being delivered
  *   • telling a landlord "0 students started looking" — a zero in a subject
  *     line, in the one email that is asking somebody for money
+ *   • leading with a true but tiny figure ("1 inquiry ... none to yours"),
+ *     which reads as "nobody wants your house" during a week that actually
+ *     served hundreds of listing views
+ *   • "fixing" that by inventing a bigger number, which is a false statement
+ *     of fact in a commercial email and checkable by the recipient
  *   • promising a renter matches when the email contains none
  *   • claiming supply is scarce when it is not
  *
@@ -37,7 +42,16 @@ const {
   SCARCE_LISTING_CEILING,
   OWN_LEADS_WINDOW_DAYS,
   EMPTY_FACTS,
+  subjectFor,
+  SUBJECT_FLOOR,
 } = await import('../src/lib/weeklyRoundup.ts')
+
+// Read as text as well as imported: two of the checks below are about what the
+// module may not contain (randomness, a hardcoded floor-raiser), which cannot
+// be asked of the exported functions.
+const { readFileSync } = await import('node:fs')
+const ROUNDUP_SOURCE = readFileSync(
+  new URL('../src/lib/weeklyRoundup.ts', import.meta.url), 'utf8')
 
 const pass = []
 const fail = []
@@ -450,16 +464,18 @@ checkTrue(
 // fall through to the next one rather than printing. Walked here one fact at a
 // time, because this is the failure that would be most embarrassing in an
 // inbox.
-const subjectFor = facts =>
+// Goes through the whole render rather than calling `subjectFor` directly, so
+// this proves the wiring as well as the rule.
+const renderedSubject = facts =>
   render({ audience: 'landlord', facts, hiddenPropertyCount: 1, propertyName: 'X', ownWaitingLeads: 0 })
     .subject
 
 const subjects = [
-  subjectFor(busy),
-  subjectFor({ ...busy, newInquiries: 0 }),
-  subjectFor({ ...busy, newInquiries: 0, newRequests: 0 }),
-  subjectFor({ ...busy, newInquiries: 0, newRequests: 0, newTours: 0 }),
-  subjectFor(dead),
+  renderedSubject(busy),
+  renderedSubject({ ...busy, newInquiries: 0 }),
+  renderedSubject({ ...busy, newInquiries: 0, newRequests: 0 }),
+  renderedSubject({ ...busy, newInquiries: 0, newRequests: 0, newTours: 0 }),
+  renderedSubject(dead),
 ]
 check(
   'no landlord subject line contains a zero quantity',
@@ -519,6 +535,110 @@ checkTrue(
     '>0<',
   ),
 )
+
+
+// ── WHICH FIGURE LEADS THE SUBJECT ────────────────────────────────────────────
+// A landlord wrote in about an email subject-lined "1 inquiry went out near ASU
+// this week — none to yours". It was accurate. It also reads as "nobody wants
+// your house", in the one email that is asking somebody for money, during a
+// week when the same platform served a few hundred listing views.
+//
+// The fix was to count what actually happened and to stop a tiny figure
+// leading. The fix that was asked for first — print a random number above 100
+// when the real one is small — is what these checks exist to make impossible:
+// it is a false statement of fact in a commercial email, checkable by any
+// landlord against their own leads board.
+
+const facts = (over = {}) => ({ ...EMPTY_FACTS, ...over })
+
+// The reported week, near enough: one inquiry, nothing else windowed, and real
+// all-time numbers behind it.
+const quietWeek = facts({
+  newInquiries: 1,
+  newListingViews: 297,
+  totalInquiries: 202,
+  totalRenters: 167,
+  totalListingViews: 2201,
+})
+
+checkTrue('a one-inquiry week does not lead with the one inquiry',
+  !subjectFor({ facts: quietWeek, waiting: 0, many: false }).startsWith('1 inquiry'))
+checkTrue('it leads with the views that week actually produced',
+  subjectFor({ facts: quietWeek, waiting: 0, many: false }).includes('297'))
+
+// With nothing windowed at all, the all-time figures carry it — and must say so.
+const noWindow = facts({ totalInquiries: 202, totalRenters: 167, totalListingViews: 2201 })
+const allTimeSubject = subjectFor({ facts: noWindow, waiting: 0, many: false })
+checkTrue('with no windowed figure, an all-time figure leads',
+  /2,?201|167|202/.test(allTimeSubject))
+checkTrue('and it is labelled as all-time, never as this week',
+  !allTimeSubject.includes('this week'))
+
+// THE RULE. No figure below the floor may lead, from either bucket.
+for (const n of [1, 2, 5, 9]) {
+  const only = subjectFor({
+    facts: facts({ newInquiries: n, newRequests: n, newTours: n, totalInquiries: n, totalRenters: n }),
+    waiting: 0,
+    many: false,
+  })
+  checkTrue(`a figure of ${n} never reaches the subject line`, !only.includes(String(n)))
+  check(`and ${n} falls back to the figureless subject`, only, 'What happened near ASU this week')
+}
+
+// A zero never appears, which was already true and stays true.
+checkTrue('an all-zero week still yields no figure',
+  subjectFor({ facts: EMPTY_FACTS, waiting: 0, many: false }) === 'What happened near ASU this week')
+checkTrue('and prints no zero anywhere in the subject',
+  !/\b0\b/.test(subjectFor({ facts: EMPTY_FACTS, waiting: 0, many: false })))
+
+// Their own waiting inquiries outrank everything and are exempt from the floor:
+// one student waiting in *their* portal is actionable in a way that one inquiry
+// elsewhere on the platform is not.
+check('one waiting inquiry still leads, floor notwithstanding',
+  subjectFor({ facts: quietWeek, waiting: 1, many: false }),
+  "1 student inquired — and can't see your place")
+
+// Largest windowed figure wins, not a fixed order.
+checkTrue('the largest windowed figure leads',
+  subjectFor({ facts: facts({ newRequests: 40, newListingViews: 12 }), waiting: 0, many: false })
+    .includes('40'))
+
+// ── NOTHING IS INVENTED ───────────────────────────────────────────────────────
+// Every figure in the subject must be traceable to a fact that was passed in.
+// This is the check that fails if anybody ever reintroduces a floor-raising
+// fudge, a `Math.random()`, or a "minimum believable number".
+const traceable = facts({
+  newListingViews: 297, newRequests: 31, newInquiries: 1,
+  totalInquiries: 202, totalRenters: 167, totalListingViews: 2201,
+})
+const allowed = new Set(Object.values(traceable).map(Number).filter(n => n > 0).map(String))
+for (const w of [0, 1, 2, 3]) {
+  const subj = subjectFor({ facts: traceable, waiting: w, many: false })
+  const printed = (subj.match(/\d[\d,]*/g) ?? []).map(x => x.replace(/,/g, ''))
+  const invented = printed.filter(x => !allowed.has(x) && x !== String(w))
+  checkTrue(`no invented number in the subject (waiting=${w})`, invented.length === 0)
+}
+
+// And the module must contain no randomness at all. A subject line is a factual
+// claim; a random one cannot be a factual claim.
+checkTrue('the roundup module draws no random numbers',
+  !ROUNDUP_SOURCE.includes('Math.random'))
+checkTrue('and has no floor-raising fudge dressed up as a minimum',
+  !/Math\.max\(\s*1\d\d/.test(ROUNDUP_SOURCE))
+
+// ── VIEWS ARE NOT PEOPLE ──────────────────────────────────────────────────────
+// `newListingViews` counts page opens; one student comparing four places is
+// four. Calling them students would overstate demand, which is the same failure
+// in a smaller coat.
+const viewsSubject = subjectFor({ facts: facts({ newListingViews: 297 }), waiting: 0, many: false })
+checkTrue('a views figure is not described as students',
+  !/\d[\d,]*\s+students/.test(viewsSubject), viewsSubject)
+checkTrue('a views figure says opened or views', /opened|views/.test(viewsSubject))
+// The distinct-renter figure is the one that may say "students", because it is
+// counted over addresses rather than rows.
+checkTrue('the distinct-renter figure may say students',
+  subjectFor({ facts: facts({ totalRenters: 167 }), waiting: 0, many: false }).includes('students'))
+
 
 // ── REPORT ──────────────────────────────────────────────────────────────────
 
