@@ -176,6 +176,164 @@ export type RoundupFacts = {
   newInquiries: number
   /** Tours booked inside the window. */
   newTours: number
+  /**
+   * Listing pages opened inside the window.
+   *
+   * Added because the email was measuring the wrong thing. A week that produced
+   * one inquiry also produced several hundred listing views, and the subject
+   * line led with the one — "1 inquiry went out near ASU this week — none to
+   * yours", which reads to a landlord as "nobody wants your house" and is the
+   * weakest true sentence available.
+   *
+   * It is **views, not people**: a count of page opens, where one student
+   * comparing four places is four. Every line that prints it says "opened" or
+   * "views" for that reason, never "students" — the distinct-visitor figure is
+   * a different number and window uniques are never the sum of daily uniques.
+   */
+  newListingViews: number
+  /**
+   * Cumulative totals, all-time. Real counts, exactly like the weekly ones.
+   *
+   * These exist so a quiet week has something true and substantial to say
+   * instead of leading with a 1. They are **never** presented as the week's
+   * activity: every line that prints one is labelled "so far" or "since we
+   * started", and `subjectFor` keeps them in a separate, lower-priority bucket
+   * from the windowed figures so the two cannot be swapped by accident.
+   */
+  totalInquiries: number
+  /** Distinct students who have ever inquired. People, not inquiries. */
+  totalRenters: number
+  /** Listing pages opened, all-time. Views, not people. */
+  totalListingViews: number
+}
+
+/**
+ * The smallest figure allowed to lead a subject line.
+ *
+ * Below this a true number does the opposite of its job. "1 inquiry went out
+ * near ASU this week" is accurate and it is also the single most discouraging
+ * thing this product can tell somebody it is asking for money — it reads as
+ * evidence that HomeHive has no demand, which the all-time figures show is not
+ * the case. So a small weekly figure keeps its place in the body, where it is
+ * context, and is not allowed to be the headline.
+ *
+ * The alternative that was asked for — printing an invented number above 100
+ * when the real one is small — is not on the table. It is a false statement of
+ * fact in a commercial email sent to induce a purchase, every landlord can
+ * check it against their own leads board, and one who does stops believing
+ * every other number we have ever sent them. It would also undo PR #139, which
+ * deleted this app's fabricated figures on purpose. The honest numbers are
+ * bigger anyway: see the note on `totalInquiries`.
+ */
+export const SUBJECT_FLOOR = 10
+
+/**
+ * The subject line, and the one place that decides which figure leads.
+ *
+ * Exported and pure so `verify:roundup` can prove the two rules that matter
+ * without an environment: nothing invented, and nothing too small to lead.
+ *
+ * The order is a priority list, not a ranking of size:
+ *
+ *   1. **Their own waiting inquiries.** About them, already happened, and no
+ *      platform statistic competes with it. Not subject to the floor — one
+ *      student waiting in *their* portal is a real, actionable thing, unlike
+ *      one inquiry somewhere else on the platform.
+ *   2. **The largest windowed figure that clears `SUBJECT_FLOOR`.** Largest
+ *      rather than a fixed order, so the email leads with its best honest card
+ *      whatever kind of week it was. Listing views are usually this one, and
+ *      that is the fix: the week that produced one inquiry produced hundreds of
+ *      views, and the old code could only see the inquiry.
+ *   3. **The largest all-time figure that clears the floor**, explicitly
+ *      labelled as all-time. A quiet week is still a week on a platform that
+ *      has had real demand, and saying so is both true and the thing a
+ *      landlord actually wants to know.
+ *   4. A subject with no figure in it at all.
+ *
+ * A zero never reaches a subject line, and neither does anything under the
+ * floor: both are filtered before the sort. `chooseWeeklyRoundup` has already
+ * guaranteed that *something* happened, so step 4 is a formatting fallback
+ * rather than a claim that the week was busy.
+ */
+export function subjectFor(opts: {
+  facts: RoundupFacts
+  /** Inquiries sitting in this landlord's own portal. */
+  waiting: number
+  /** They own more than one hidden property, which changes the pronouns. */
+  many: boolean
+}): string {
+  const { facts: faces, waiting, many } = opts
+
+  /**
+   * A figure we could not count is not a claim we can make.
+   *
+   * `undefined` reaching `formatCount` throws, and a throw here takes down
+   * `renderWeeklyRoundup` — which means no email at all, for everybody in that
+   * run, because one figure was missing. Coercing to 0 instead puts the figure
+   * below `SUBJECT_FLOOR`, where it is filtered out exactly like a genuine
+   * zero: the line drops and a different, countable figure leads. That is the
+   * same fail-closed choice the cron makes when a count query errors.
+   */
+  const n = (v: number | undefined | null): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : 0
+
+  const f = {
+    newListingViews: n(faces.newListingViews),
+    newRequests: n(faces.newRequests),
+    newInquiries: n(faces.newInquiries),
+    newTours: n(faces.newTours),
+    totalInquiries: n(faces.totalInquiries),
+    totalRenters: n(faces.totalRenters),
+    totalListingViews: n(faces.totalListingViews),
+  }
+
+  if (waiting > 0) {
+    return `${formatCount(waiting)} ${plural(waiting, 'student', 'students')} inquired — and can't see your place`
+  }
+
+  // Windowed. Every one of these says "this week" because every one of them is
+  // counted inside the window.
+  const windowed: Array<{ n: number; text: string }> = [
+    {
+      n: f.newListingViews,
+      text: `Students opened listings near ASU ${formatCount(f.newListingViews)} times this week`,
+    },
+    {
+      n: f.newRequests,
+      text: `${formatCount(f.newRequests)} ${plural(f.newRequests, 'student', 'students')} started looking near ASU this week`,
+    },
+    {
+      n: f.newInquiries,
+      text: `${formatCount(f.newInquiries)} ${plural(f.newInquiries, 'inquiry', 'inquiries')} went out near ASU this week — ${many ? 'none to your places' : 'none to yours'}`,
+    },
+    {
+      n: f.newTours,
+      text: `${formatCount(f.newTours)} ${plural(f.newTours, 'tour', 'tours')} booked near ASU this week`,
+    },
+  ]
+
+  // All-time. Every one of these says so, in the subject itself, because a
+  // cumulative number presented as a week's activity is the same lie as an
+  // invented one.
+  const allTime: Array<{ n: number; text: string }> = [
+    {
+      n: f.totalListingViews,
+      text: `${formatCount(f.totalListingViews)} listing views on HomeHive so far — none of them your place`,
+    },
+    {
+      n: f.totalRenters,
+      text: `${formatCount(f.totalRenters)} students have inquired through HomeHive — none about your place`,
+    },
+    {
+      n: f.totalInquiries,
+      text: `${formatCount(f.totalInquiries)} inquiries have gone through HomeHive so far`,
+    },
+  ]
+
+  const best = (xs: Array<{ n: number; text: string }>) =>
+    xs.filter(x => x.n >= SUBJECT_FLOOR).sort((a, b) => b.n - a.n)[0]?.text
+
+  return best(windowed) ?? best(allTime) ?? 'What happened near ASU this week'
 }
 
 export const EMPTY_FACTS: RoundupFacts = {
@@ -184,6 +342,10 @@ export const EMPTY_FACTS: RoundupFacts = {
   newRequests: 0,
   newInquiries: 0,
   newTours: 0,
+  newListingViews: 0,
+  totalInquiries: 0,
+  totalRenters: 0,
+  totalListingViews: 0,
 }
 
 // ── THE WEEK ITSELF ─────────────────────────────────────────────────────────
@@ -563,50 +725,18 @@ function renderLandlordEmail(opts: RoundupEmailOpts): { subject: string; html: s
   const many = hidden > 1
   const subscribe = `${site}/landlord/subscribe`
 
-  // The subject leads with the number that is both true and uncomfortable.
-  //
-  // Their own waiting inquiries always win: that figure is about them, it
-  // already happened, and no platform statistic competes with it.
-  //
-  // Failing that, the *largest* of the week's figures — not a fixed order. The
-  // first dry run against real data made the case: a week with one inquiry and
-  // four new students was subject-lined "1 inquiry went out near ASU this week.
-  // None to you.", which is both the weakest number available and faintly
-  // absurd. Picking the largest means the email always leads with its best
-  // honest card, whatever kind of week it was.
-  //
-  // Each candidate guards its own figure and a zero is filtered out before the
-  // sort, so no zero can reach a subject line — "0 students started looking" is
-  // the worst sentence we could send somebody we are asking for money. The
-  // final fallback needs no figure at all, for the week where the only demand
-  // was their own waiting leads being zero and everything else failing to
-  // count; `chooseWeeklyRoundup` has already guaranteed something happened.
-  const headlines: Array<{ n: number; text: string }> = [
-    {
-      n: f.newRequests,
-      text: `${formatCount(f.newRequests)} ${plural(f.newRequests, 'student', 'students')} started looking near ASU this week`,
-    },
-    {
-      n: f.newInquiries,
-      text: `${formatCount(f.newInquiries)} ${plural(f.newInquiries, 'inquiry', 'inquiries')} went out near ASU this week — ${many ? 'none to your places' : 'none to yours'}`,
-    },
-    {
-      n: f.newTours,
-      text: `${formatCount(f.newTours)} ${plural(f.newTours, 'tour', 'tours')} booked near ASU this week`,
-    },
-  ]
-    .filter(h => h.n > 0)
-    .sort((a, b) => b.n - a.n)
+  const subject = subjectFor({ facts: f, waiting, many })
 
-  const subject =
-    waiting > 0
-      ? `${formatCount(waiting)} ${plural(waiting, 'student', 'students')} inquired — and can't see your place`
-      : (headlines[0]?.text ?? 'What happened near ASU this week')
-
+  // The stat row. Windowed figures first, then all-time — and every label says
+  // which it is, so a reader can tell a week from a lifetime at a glance. A
+  // zero still drops its row rather than printing.
   const cells: Array<[string, string]> = []
+  if (f.newListingViews) cells.push(['Listing views this week', formatCount(f.newListingViews)])
   if (f.newRequests) cells.push(['Students who started looking this week', formatCount(f.newRequests)])
   if (f.newInquiries) cells.push(['Inquiries sent this week', formatCount(f.newInquiries)])
   if (f.newTours) cells.push(['Tours booked this week', formatCount(f.newTours)])
+  if (f.totalRenters) cells.push(['Students who have inquired, all time', formatCount(f.totalRenters)])
+  if (f.totalListingViews) cells.push(['Listing views, all time', formatCount(f.totalListingViews)])
 
   // The left-out line, and the whole argument of this email: a known amount of
   // demand divided by a known and small amount of supply. Stated only when both

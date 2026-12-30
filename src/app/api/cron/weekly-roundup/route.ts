@@ -251,10 +251,56 @@ export async function GET(req: NextRequest) {
     return count ?? 0
   }
 
-  const [newRequests, newInquiries, newTours] = await Promise.all([
+  /** The same count with no window — all-time. */
+  const countAll = async (table: string): Promise<number> => {
+    const { count, error } = await supabaseAdmin
+      .from(table)
+      .select('id', { count: 'exact', head: true })
+    if (error) {
+      console.error('[weekly-roundup] total count failed for', table, error.message)
+      return 0
+    }
+    return count ?? 0
+  }
+
+  /**
+   * Distinct students who have ever inquired.
+   *
+   * Counted over addresses rather than rows, because this one is reported as
+   * *people* ("167 students have inquired") and `leads` holds more than one row
+   * per student — the auto-grouping in /api/leads exists precisely because the
+   * same address inquires about several places. Counting rows here and calling
+   * them students would be a real overstatement, which is the thing this whole
+   * change is about not doing.
+   */
+  const countDistinctRenters = async (): Promise<number> => {
+    const { data, error } = await supabaseAdmin
+      .from('leads')
+      .select('email')
+      .not('email', 'is', null)
+      .limit(50000)
+    if (error) {
+      console.error('[weekly-roundup] distinct renter count failed', error.message)
+      return 0
+    }
+    return new Set(
+      (data ?? [])
+        .map(r => (r.email as string | null)?.trim().toLowerCase())
+        .filter((e): e is string => !!e),
+    ).size
+  }
+
+  const [
+    newRequests, newInquiries, newTours, newListingViews,
+    totalInquiries, totalListingViews, totalRenters,
+  ] = await Promise.all([
     countSince('housing_requests'),
     countSince('leads'),
     countSince('tours'),
+    countSince('property_page_views'),
+    countAll('leads'),
+    countAll('property_page_views'),
+    countDistinctRenters(),
   ])
 
   const facts: RoundupFacts = {
@@ -264,6 +310,10 @@ export async function GET(req: NextRequest) {
     newRequests,
     newInquiries,
     newTours,
+    newListingViews,
+    totalInquiries,
+    totalListingViews,
+    totalRenters,
   }
 
   // ── The two audiences ───────────────────────────────────────────────────
