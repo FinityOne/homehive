@@ -84,7 +84,8 @@
     "verify:testimonials": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-testimonials.mjs",
     "verify:loading": "node --no-warnings scripts/verify-loading.mjs",
     "verify:messages": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-listing-messages.mjs",
-    "verify:roommates": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-roommate-match.mjs"
+    "verify:roommates": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-roommate-match.mjs",
+    "verify:service-area": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/verify-service-area.mjs"
   },
   "dependencies": {
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",

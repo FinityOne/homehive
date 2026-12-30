@@ -167,6 +167,7 @@ export const TOPICS: Topic[] = [
       'fall 2027 ASU housing',
     ],
     articles: [
+      'homehive-2027-asu-students-guide',
       'asu-housing-december-2026-deadline',
       'christmas-break-asu-apartment-hunting',
       'spring-2027-asu-housing-last-minute',

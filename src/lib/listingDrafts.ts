@@ -21,6 +21,10 @@
  * prevent — see draftToPropertyInput() and PRICE, below.
  */
 
+import {
+  SERVICE_AREA_LABEL, composeAddress, serviceCityOf, type ServiceCity,
+} from './serviceArea'
+
 // ── THE UNIONS (mirrors of the check constraints) ────────────────────────────
 
 export type PostKind =
@@ -346,6 +350,7 @@ export type DraftForMapping = {
   title: string | null
   address: string | null
   complex_name: string | null
+  city: string | null
   description: string | null
 }
 
@@ -370,7 +375,13 @@ export function draftToPropertyInput(d: DraftForMapping) {
 
   return {
     name: (d.title || d.complex_name || 'Untitled listing').trim(),
-    address: (d.address || '').trim(),
+    // The city is written into the address line, because that is where it
+    // lives on every property row — `properties` has no city column and the
+    // addresses already in it carry theirs this way. `composeAddress` will not
+    // append it twice when the line already names it. A post that gave only a
+    // complex name has no street line to compose onto; `publishAddressFor` is
+    // what builds that one, and its answer wins over this field.
+    address: composeAddress(d.address || '', serviceCityOf(d.city) ?? serviceCityOf(d.address)),
     description: (d.description || '').trim(),
     price: d.rent ?? 0,
     listing_type: listingTypeFor(d.post_kind),
@@ -530,6 +541,13 @@ export type DraftInput = {
   gender_preference: GenderPreference | null
   address: string
   complex_name: string
+  /**
+   * Which of the three cities HomeHive serves this place is in. Asked
+   * explicitly rather than read out of the address, because most posts on this
+   * form name a complex and never type a street line at all — "Vista del Sol"
+   * has no city in it, and a listing has to say which market it is in.
+   */
+  city: ServiceCity | null
   commute_mode: CommuteMode | null
   commute_minutes: number | null
   rent: number | null
@@ -632,6 +650,18 @@ export function validateDraft(d: DraftInput): Record<string, string> {
     e.address = 'Add the address, or the name of the complex.'
   }
 
+  // The service area. HomeHive lists Tempe, Mesa and Scottsdale and nothing
+  // else, so this is a gate and not a preference — a place outside them cannot
+  // publish onto a page headed "near ASU".
+  //
+  // Asked of the city picker, with the typed location as a fallback: a line
+  // pasted complete ("…, Tempe, AZ 85281") has already answered the question,
+  // and making somebody tap a chip to repeat themselves is how a form loses
+  // people at its last gate.
+  if (!(d.city || serviceCityOf(d.address) || serviceCityOf(d.complex_name))) {
+    e.city = `Pick the city. HomeHive lists ${SERVICE_AREA_LABEL} only.`
+  }
+
   if (!d.first_name.trim()) e.first_name = 'We need a first name to put on the post.'
   if (!EMAIL_RE.test(d.email.trim())) e.email = 'Enter an email we can send your draft to.'
 
@@ -655,6 +685,7 @@ export const EMPTY_DRAFT: DraftInput = {
   gender_preference: null,
   address: '',
   complex_name: '',
+  city: null,
   commute_mode: null,
   commute_minutes: null,
   rent: null,

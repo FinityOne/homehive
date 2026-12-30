@@ -19,6 +19,7 @@ import { SUBLEASING_B_BODIES } from './subleasingB'
 import { AGENTS_A_BODIES } from './agentsA'
 import { AGENTS_B_BODIES } from './agentsB'
 import { FREE_LISTINGS_BODIES } from './freeListings'
+import { NEW_YEAR_2027_BODIES } from './newYear2027'
 
 export type { ArticleBody, Block } from './types'
 
@@ -35,6 +36,7 @@ export const ARTICLE_BODIES: Record<string, ArticleBody> = {
   ...AGENTS_A_BODIES,
   ...AGENTS_B_BODIES,
   ...FREE_LISTINGS_BODIES,
+  ...NEW_YEAR_2027_BODIES,
 }
 
 /**

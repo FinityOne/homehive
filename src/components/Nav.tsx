@@ -17,31 +17,35 @@ function getInitials(email: string, fullName?: string): string {
   return email[0].toUpperCase()
 }
 
-// The bar holds JOBS, the overflow menu holds READING. Zillow, Redfin and
-// Airbnb all converge on this: three or four real destinations in the bar,
-// everything read-once behind one menu. Eight peer links taught nobody what
-// mattered, so nothing did.
+// The desktop bar shows every public destination, flat. The "More" dropdown
+// this replaced hid half the site behind a caret and a row of 15px icons —
+// decoration at that size, and a second click between a visitor and the page
+// they came for. Eight words in a row is the whole public site, legible at a
+// glance, with no state to open.
 //
-// `/looking` stays adjacent to Browse because it is the other half of the same
-// job: Browse answers "show me what you have", Looking answers "I've looked
-// and it isn't there". A student who browsed and found nothing is exactly who
-// needs the second link, and burying it under a menu is how they leave instead.
+// `/pricing` is on the bar because it is the question a landlord arrives
+// holding. It was reachable only from the footer and two in-page buttons, so
+// anyone who wanted to know what this costs had to go looking for it.
 //
-// The icon is for the phone drawer, where every row is full-width and an icon
-// is the only thing that makes a list of six scannable. The desktop bar stays
-// text-only on purpose — at 14px beside a word, an icon is decoration, and
-// Airbnb, Zillow and Redfin all leave their top-level words bare.
-const NAV_LINKS: { href: string; label: string; live: boolean; icon: IconName }[] = [
-  { href: '/homes',         label: 'Browse',      live: true,  icon: 'search'  },
-  { href: '/looking',       label: 'Looking for a place', live: false, icon: 'compass' },
-  { href: '/roommates',     label: 'Roommates',   live: false, icon: 'users'   },
-]
-
-const MORE_LINKS: { href: string; label: string; icon: IconName }[] = [
-  { href: '/how-it-works',  label: 'How it works',   icon: 'compass' },
-  { href: '/student-guide', label: 'Student guides', icon: 'book'    },
-  { href: '/blog',          label: 'Blog',           icon: 'pen'     },
-  { href: '/for-landlords', label: 'For hosts',      icon: 'key'     },
+// Order is the two audiences in sequence: what a student does (browse, ask,
+// match), what anyone reads (how it works, guides, blog), what a host needs
+// (pricing, the pitch). The bar stays text-only — at 15px beside a word an
+// icon is noise, and Airbnb, Zillow and Redfin all leave their top-level
+// words bare. The phone drawer below keeps its icons, where a full-width row
+// needs one.
+// `short` is the same link in fewer words, swapped in by CSS on narrow
+// desktop widths. Eight words fit a laptop only if the longest one gives way,
+// and the alternative — dropping a link below some width — is the dropdown
+// again, one media query at a time.
+const NAV_LINKS: { href: string; label: string; short?: string }[] = [
+  { href: '/homes',         label: 'Browse'              },
+  { href: '/looking',       label: 'Looking for a place', short: 'Looking' },
+  { href: '/roommates',     label: 'Roommates'           },
+  { href: '/how-it-works',  label: 'How it works'        },
+  { href: '/student-guide', label: 'Guides'              },
+  { href: '/blog',          label: 'Blog'                },
+  { href: '/pricing',       label: 'Pricing'             },
+  { href: '/for-landlords', label: 'For hosts'           },
 ]
 
 // ─── THE PHONE MENU ──────────────────────────────────────────────────────────
@@ -74,11 +78,17 @@ const LIST_MENU: MenuRow[] = [
   { href: '/pricing',         label: 'Plans and pricing',     sub: 'Posting is free — a plan unlocks the leads',     icon: 'creditCard' },
 ]
 
+// A link reads as current on its own page and on anything beneath it: the
+// reading sections have article pages under them, and a post that lit up no
+// link at all was how the bar looked identical on every page of the blog.
+function isCurrent(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`)
+}
+
 export default function Nav() {
   const [scrolled,     setScrolled]     = useState(false)
   const [mobileOpen,   setMobileOpen]   = useState(false)
   const [profileOpen,  setProfileOpen]  = useState(false)
-  const [moreOpen,     setMoreOpen]     = useState(false)
   const [search,       setSearch]       = useState('')
   const [savedCount,   setSavedCount]   = useState(0)
 
@@ -125,7 +135,6 @@ export default function Nav() {
     const closeAll = () => {
       setMobileOpen(false)
       setProfileOpen(false)
-      setMoreOpen(false)
     }
     window.addEventListener('popstate', closeAll)
     return () => window.removeEventListener('popstate', closeAll)
@@ -156,11 +165,11 @@ export default function Nav() {
     return () => subscription.unsubscribe()
   }, [])
 
-  // One handler for both menus: a click anywhere else, or Escape, closes
-  // whichever is open. Two independent handlers let both sit open at once.
+  // A click anywhere else, or Escape, closes the account menu — the only
+  // menu left on the bar now that the links are all flat.
   useEffect(() => {
-    if (!profileOpen && !moreOpen) return
-    const close = () => { setProfileOpen(false); setMoreOpen(false) }
+    if (!profileOpen) return
+    const close = () => setProfileOpen(false)
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
     document.addEventListener('click', close)
     document.addEventListener('keydown', onKey)
@@ -168,13 +177,12 @@ export default function Nav() {
       document.removeEventListener('click', close)
       document.removeEventListener('keydown', onKey)
     }
-  }, [profileOpen, moreOpen])
+  }, [profileOpen])
 
   const handleSignOut = async () => {
     await supabase.auth.signOut()
     setUser(null)
     setProfileOpen(false)
-    setMoreOpen(false)
     setMobileOpen(false)
     window.location.href = '/'
   }
@@ -197,7 +205,7 @@ export default function Nav() {
         .nav {
           background: var(--hh-bg);
           border-bottom: 1px solid transparent;
-          padding: 0 36px;
+          padding: 0 22px;
           height: 72px;
           display: flex;
           align-items: center;
@@ -207,7 +215,10 @@ export default function Nav() {
           z-index: 200;
           font-family: var(--hh-font-ui, 'Geist', sans-serif);
           transition: border-color 0.25s, box-shadow 0.25s;
-          gap: 28px;
+          /* Eight words want the air the old four-and-a-caret bar spent on
+             padding, so the spacing that used to be the laptop exception is
+             now the rule at every desktop width. */
+          gap: 18px;
         }
         .nav.scrolled {
           border-color: var(--hh-border);
@@ -230,16 +241,25 @@ export default function Nav() {
         .nav-center {
           display: flex;
           align-items: center;
-          gap: 6px;
+          gap: 2px;
           flex: 1;
+          min-width: 0;
           padding: 0;
+          /* Eight flat words is a wider row than four plus a caret was. The
+             pills tighten first and the search pill goes second (below), so
+             this only catches the narrowest desktop widths — and the row
+             scrolls rather than pushing the CTA off the bar. No menu opens
+             out of this box any more, so clipping it is safe. */
+          overflow-x: auto;
+          scrollbar-width: none;
         }
+        .nav-center::-webkit-scrollbar { display: none; }
         .nav-link {
-          font-size: 15.5px;
+          font-size: 15px;
           font-weight: 450;
           color: var(--hh-text-2);
           text-decoration: none;
-          padding: 9px 14px;
+          padding: 9px 10px;
           border-radius: 9px;
           transition: color 0.15s, background 0.15s;
           white-space: nowrap;
@@ -248,8 +268,12 @@ export default function Nav() {
           align-items: center;
           gap: 6px;
           line-height: 1;
+          /* In a scrollable row a flex child shrinks before the row scrolls,
+             which squashes the pill instead of overflowing it. */
+          flex-shrink: 0;
         }
         .nav-link:hover { color: var(--hh-text); background: var(--hh-bg-alt); }
+        .nl-narrow { display: none; }
         /* The bar had no current-page state at all, so every page looked like
            the same page. A filled pill in the maroon wash, not an underline:
            the hover is already a pill, and two different shapes for "could go
@@ -261,49 +285,13 @@ export default function Nav() {
         }
         .nav-saved-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 19px; height: 19px; padding: 0 6px; border-radius: 100px; background: var(--hh-primary); color: #fff; font-size: 11.5px; font-weight: 700; line-height: 1; }
 
-        /* ─── OVERFLOW ("More") MENU ─────────────────────────────── */
-        .nav-more-wrap { position: relative; display: flex; }
-        .nav-more {
-          font-size: 15.5px; font-weight: 450;
-          color: var(--hh-text-2);
-          background: none; border: none; cursor: pointer;
-          padding: 9px 14px; border-radius: 9px;
-          font-family: var(--hh-font-ui, 'Geist', sans-serif);
-          letter-spacing: -0.012em; white-space: nowrap;
-          display: flex; align-items: center; gap: 5px; line-height: 1;
-          transition: color 0.15s, background 0.15s;
-        }
-        .nav-more:hover,
-        .nav-more.open { color: var(--hh-text); background: var(--hh-bg-alt); }
-        .nav-more-caret {
-          display: inline-flex;
-          opacity: 0.6;
-          transition: transform 0.18s, opacity 0.15s;
-        }
-        .nav-more:hover .nav-more-caret { opacity: 1; }
-        .nav-more.open .nav-more-caret { transform: rotate(180deg); opacity: 1; }
-        .nav-more-menu {
-          position: absolute;
-          top: calc(100% + 9px);
-          left: 0;
-          background: #fff;
-          border: 1px solid var(--hh-border);
-          border-radius: 13px;
-          box-shadow: 0 16px 48px rgba(31,21,23,0.12), 0 2px 8px rgba(31,21,23,0.06);
-          min-width: 208px;
-          padding: 5px;
-          overflow: hidden;
-          animation: dropIn 0.15s ease;
-          z-index: 300;
-        }
-
         /* ─── SAVED (right rail, beside the avatar) ──────────────── */
         /* Saved sits with the account, not with the destinations: it is
            personal state, and it is where every listings app files it. */
         .nav-saved-btn {
           position: relative;
           display: inline-flex; align-items: center; gap: 7px;
-          height: 40px; padding: 0 16px;
+          height: 40px; padding: 0 13px;
           border-radius: 100px;
           border: 1px solid var(--hh-border);
           background: #fff;
@@ -328,9 +316,10 @@ export default function Nav() {
           border-radius: 100px;
           padding: 6px 17px;
           height: 40px;
-          width: 262px;
-          max-width: 30vw;
+          width: 252px;
+          max-width: 24vw;
           margin-right: 6px;
+          flex-shrink: 0;
           transition: border-color 0.15s, box-shadow 0.15s, width 0.2s;
         }
         .nav-search:focus-within {
@@ -394,7 +383,7 @@ export default function Nav() {
           color: #fff;
           font-size: 14.5px;
           font-weight: 600;
-          padding: 12px 22px;
+          padding: 12px 18px;
           border-radius: 100px;
           border: none;
           cursor: pointer;
@@ -621,6 +610,16 @@ export default function Nav() {
            links. The transform still carries the motion. */
         .mob-drawer { visibility: hidden; }
         .mob-drawer.open { transform: translateX(0); visibility: visible; }
+        /* On a tablet-width window a full-bleed sheet reads as a broken page
+           rather than a menu, so it becomes a right-hand panel. */
+        @media (min-width: 620px) and (max-width: 999px) {
+          .mob-drawer {
+            left: auto;
+            width: 420px;
+            border-left: 1px solid var(--hh-border);
+            box-shadow: -18px 0 48px rgba(31,21,23,0.12);
+          }
+        }
 
         /* Drawer search — the one input on the phone nav */
         .mob-search {
@@ -776,29 +775,45 @@ export default function Nav() {
         }
 
         /* ─── RESPONSIVE ─────────────────────────────────────────── */
-        @media (max-width: 860px) {
+        /* The flat bar carries every public page, so it needs the width to
+           show them. Below 1000px it cannot, and the honest answer is the one
+           door rather than a row that scrolls under the Saved button: the
+           drawer already holds all of these links, Pricing included, with a
+           line of explanation each. The old cut was 860, back when the bar
+           was four words and a caret. */
+        @media (max-width: 999px) {
           .nav { padding: 0 16px; height: 58px; }
           .nav-center, .nav-right { display: none; }
           .mob-searchpill { display: flex; }
           .mob-burger { display: inline-flex; }
-
         }
-        /* Bigger type costs width, so the laptop range gives the air back by
-           tightening the pills rather than by letting a row wrap or scroll.
-           Below ~1020 the search pill goes: /homes has its own search field,
-           and losing a duplicate beats cramping the words. */
-        @media (min-width: 861px) and (max-width: 1240px) {
-          .nav { padding: 0 22px; gap: 18px; }
-          .nav-center { gap: 2px; }
-          .nav-link, .nav-more { padding: 9px 10px; font-size: 15px; }
-          .nav-search { width: 196px; margin-right: 2px; }
-          .nav-saved-btn { padding: 0 13px; }
-          .nav-cta { padding: 12px 18px; }
+        /* The phone bar now reaches tablet widths, where a search pill that
+           stretches the whole bar stops reading as a field. */
+        @media (min-width: 620px) and (max-width: 999px) {
+          .mob-searchpill { max-width: 420px; margin-right: auto; }
         }
-        @media (min-width: 861px) and (max-width: 1020px) {
+        /* The search pill is what the links are weighed against, and it
+           loses: it costs a quarter of the bar to duplicate a field /homes
+           already has, and the alternative is clipping a destination off the
+           end of the row. So it shows only where the eight words are already
+           comfortable, which is a wide monitor and nothing smaller. */
+        @media (min-width: 1000px) and (max-width: 1599px) {
           .nav-search { display: none; }
         }
-        @media (min-width: 861px) {
+        /* Tablet-width desktop: the last of the air, taken from the pills
+           rather than from the list of links. */
+        @media (min-width: 1000px) and (max-width: 1280px) {
+          .nav { padding: 0 15px; gap: 10px; }
+          .nav-link { padding: 8px 6px; font-size: 14.5px; }
+          .nav-saved-btn { padding: 0 10px; }
+          .nav-cta { padding: 11px 14px; font-size: 14px; }
+          .nl-wide { display: none; }
+          .nl-narrow { display: inline; }
+          /* The word is the hit target at this width; "Saved" is an icon the
+             whole site already uses, and the heart keeps its count badge. */
+          .nav-saved-btn .nsb-label { display: none; }
+        }
+        @media (min-width: 1000px) {
           .mob-drawer, .mob-searchpill, .mob-burger { display: none !important; }
         }
       `}</style>
@@ -827,8 +842,8 @@ export default function Nav() {
             />
           </form>
           )}
-          {NAV_LINKS.map(({ href, label }) => {
-            const current = pathname === href
+          {NAV_LINKS.map(({ href, label, short }) => {
+            const current = isCurrent(pathname, href)
             return (
               <a
                 key={href}
@@ -836,45 +851,12 @@ export default function Nav() {
                 className={`nav-link${current ? ' active' : ''}`}
                 aria-current={current ? 'page' : undefined}
               >
-                {label}
+                <span className={short ? 'nl-wide' : undefined}>{label}</span>
+                {short && <span className="nl-narrow">{short}</span>}
               </a>
             )
           })}
 
-          {/* Overflow: guides, blog, host pitch — read once, not acted on daily */}
-          <div className="nav-more-wrap" onClick={e => e.stopPropagation()}>
-            <button
-              className={`nav-more${moreOpen ? ' open' : ''}`}
-              onClick={() => { setMoreOpen(o => !o); setProfileOpen(false) }}
-              aria-expanded={moreOpen}
-              aria-haspopup="true"
-            >
-              More
-              <span className="nav-more-caret">
-                <Icon name="chevronDown" size={14} strokeWidth={2} />
-              </span>
-            </button>
-
-            {moreOpen && (
-              <div className="nav-more-menu" role="menu">
-                {MORE_LINKS.map(({ href, label, icon }) => (
-                  <a
-                    key={href}
-                    href={href}
-                    className="dropdown-item"
-                    role="menuitem"
-                    style={{ borderRadius: 9 }}
-                    onClick={() => setMoreOpen(false)}
-                  >
-                    <span className="di-icon">
-                      <Icon name={icon} size={15} />
-                    </span>
-                    {label}
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
 
         {/* Right */}
@@ -888,13 +870,13 @@ export default function Nav() {
             aria-label={savedCount > 0 ? `Saved homes (${savedCount})` : 'Saved homes'}
           >
             <Icon name="heart" size={16} strokeWidth={2} filled={savedCount > 0} />
-            Saved
+            <span className="nsb-label">Saved</span>
             {savedCount > 0 && <span className="nav-saved-badge">{savedCount}</span>}
           </a>
 
           {/* Auth */}
           {user ? (
-            <div className="profile-wrap" onClick={e => { e.stopPropagation(); setProfileOpen(o => !o); setMoreOpen(false) }}>
+            <div className="profile-wrap" onClick={e => { e.stopPropagation(); setProfileOpen(o => !o) }}>
               <div className={`profile-avatar${profileOpen ? ' open' : ''}`} style={{ overflow: 'hidden', padding: 0 }}>
                 {user.avatarUrl
                   ? <img src={user.avatarUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: '50%' }} />
