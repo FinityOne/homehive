@@ -1,5 +1,5 @@
 /**
- * The visual language of the tenant portal — defined once, imported by every
+ * The visual language of the member portal — defined once, imported by every
  * screen in it.
  *
  * Why this exists: the portal a renter actually lives in had grown three

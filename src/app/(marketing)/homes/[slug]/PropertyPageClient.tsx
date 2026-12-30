@@ -19,6 +19,7 @@ import Link from 'next/link'
 import PhoneInput, { isCompletePhone, toE164 } from '@/components/ui/PhoneInput'
 import SaveButton from '@/components/SaveButton'
 import ListingContactCard from '@/components/listing/ListingContactCard'
+import MessageLandlord from '@/components/listing/MessageLandlord'
 import { shareSenderName, type ListingContact } from '@/lib/listingContact'
 import { identifyVisitor, getAnonId, getSessionId } from '@/lib/visitorId'
 import type { SocialProof } from '@/lib/listingPulse'
@@ -1908,6 +1909,22 @@ export default function PropertyPageClient({
             <div className="form-card">
               {FormContent()}
             </div>
+
+            {/* The lower door, directly under the form rather than instead of
+                it. A reader who wants a viewing has the form; a reader with one
+                question had nothing until now and left. Only shown while the
+                listing is taking inquiries, because a message to a paused
+                listing is refused by the route and a box that cannot send is
+                worse than no box. */}
+            {canInquire && (
+              <MessageLandlord
+                slug={slug}
+                propertyName={home.name}
+                landlordFirstName={listingContact?.firstName ?? null}
+                initialEmail={loggedInUser?.email ?? ''}
+                initialName={loggedInUser?.name?.split(' ')[0] ?? ''}
+              />
+            )}
 
             {/* The promise, in one sentence. It used to be a dark panel
                 repeating what the verified chip's own tooltip says. */}

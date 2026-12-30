@@ -19,7 +19,7 @@
  *
  * It is not a second implementation of the arithmetic. The fee on every row
  * comes from `explainLateFee` in `src/lib/rentPayments.ts`, which is the one
- * engine the tenant portal, `/api/tenant/pay`, the landlord's ledger and
+ * engine the member portal, `/api/tenant/pay`, the landlord's ledger and
  * `scripts/check-outstanding-fees.mjs` all read. `late_fees_applied` is never
  * consulted: that column is corrupt on this database (it holds $4,050 against a
  * row paid three days early). If this script and the portal ever disagree, the

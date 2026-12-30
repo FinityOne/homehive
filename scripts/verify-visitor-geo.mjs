@@ -130,7 +130,7 @@ check('a listing asks', isLocationRelevantPage('/homes/casa-del-rio'), true)
 check('the looking form asks', isLocationRelevantPage('/looking'), true)
 check('terms does not', isLocationRelevantPage('/terms'), false)
 check('the landlord portal does not', isLocationRelevantPage('/landlord/leads'), false)
-check('the tenant portal does not', isLocationRelevantPage('/portal/rent'), false)
+check('the member portal does not', isLocationRelevantPage('/portal/rent'), false)
 check('a path that looks like homes but is not does not',
   isLocationRelevantPage('/homes-for-rent'), false)
 check('no path does not', isLocationRelevantPage(null), false)

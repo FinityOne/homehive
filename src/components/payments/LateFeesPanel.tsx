@@ -12,7 +12,7 @@
  * landlord should do, because it is not the distinction they expect:
  *
  *   • **Still growing** — the rent has not arrived. Urgent, uncontroversial,
- *     and collectable through the tenant portal, because the fee rides along
+ *     and collectable through the member portal, because the fee rides along
  *     with the rent payment.
  *   • **Never collected** — the rent arrived late and settled. The fee froze
  *     on the day the money landed and was never asked for. Nothing is urgent,

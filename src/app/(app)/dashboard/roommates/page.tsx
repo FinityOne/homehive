@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Roommate matching, in the tenant portal.
+ * Roommate matching, in the member portal.
  *
  * The public `/roommates` form is where a student *starts*; this is where the
  * profile lives afterwards. Three tabs, in the order a student uses them:
@@ -21,7 +21,7 @@
  * has no business holding anybody's email but its own user's.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { supabase, getCurrentUser } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
@@ -92,7 +92,27 @@ type Payload = {
   poolSize: number
 }
 
-const TABS = ['profile', 'matches', 'requests'] as const
+/** One conversation in the list. `lastAt` is what it sorts on, server-side. */
+type ThreadSummary = {
+  connectionId: string
+  card: RoommateCard
+  unread: number
+  messageCount: number
+  lastMessage: { body: string; at: string; fromMe: boolean } | null
+  lastAt: string
+}
+
+/** One bubble. `isRequest` marks the synthetic first message — the line the
+ *  sender attached to their original request, which predates the thread. */
+type ThreadMessage = {
+  id: string
+  body: string
+  at: string
+  fromMe: boolean
+  isRequest: boolean
+}
+
+const TABS = ['profile', 'matches', 'requests', 'messages'] as const
 type Tab = (typeof TABS)[number]
 
 async function authedFetch(url: string, init?: RequestInit) {
@@ -114,21 +134,42 @@ export default function RoommatesPortalPage() {
   const [userId, setUserId] = useState<string | null>(null)
   const [toast, setToast] = useState<{ msg: string; bad?: boolean } | null>(null)
   const [tab, setTab] = useUrlTab<Tab>('tab', TABS, 'profile')
+  /** Conversations, loaded alongside the board so the tab's unread badge is
+   *  right before the tab is ever opened. */
+  const [threads, setThreads] = useState<ThreadSummary[]>([])
+  const [unread, setUnread] = useState(0)
+  /** Which conversation is open, by connection id. */
+  const [openThreadId, setOpenThreadId] = useState<string | null>(null)
+  /** Set by the `?message=` deep link when the student has to ask first. */
+  const [askProfileId, setAskProfileId] = useState<string | null>(null)
+  /** So the deep link is acted on once rather than on every reload. */
+  const deepLinkDone = useRef(false)
 
   const say = useCallback((msg: string, bad = false) => {
     setToast({ msg, bad })
     setTimeout(() => setToast(null), 4000)
   }, [])
 
+  const loadThreads = useCallback(async () => {
+    const res = await authedFetch('/api/roommates/messages')
+    if (!res.ok) return
+    const json = await res.json().catch(() => null)
+    if (!json) return
+    setThreads(json.threads ?? [])
+    setUnread(json.unread ?? 0)
+  }, [])
+
   const load = useCallback(async () => {
-    const res = await authedFetch('/api/roommates/matches')
+    // The board and the conversations are independent reads, so they go out
+    // together; a slow mailbox must not hold up the matches.
+    const [res] = await Promise.all([authedFetch('/api/roommates/matches'), loadThreads()])
     if (!res.ok) { setLoading(false); return }
     setData(await res.json())
     setLoading(false)
-  }, [])
+  }, [loadThreads])
 
   useEffect(() => {
-    document.title = 'Roommate matching — My Portal | HomeHive'
+    document.title = 'Roommate matching — Member Portal | HomeHive'
   }, [])
 
   useEffect(() => {
@@ -143,6 +184,55 @@ export default function RoommatesPortalPage() {
     boot()
     return () => { cancelled = true }
   }, [router, load])
+
+  /**
+   * `?message=<profileId>` — arriving from the public board on `/roommates`.
+   *
+   * The board's Message button cannot know whether these two have already
+   * accepted each other, so it does not try: it names a student and leaves the
+   * decision here, where the connection state is known.
+   *
+   *   • already connected → open that conversation
+   *   • not yet           → open the request sheet, because a first approach is
+   *                         a request in this product and always has been. The
+   *                         deep link is a shortcut through the board, not a
+   *                         way around the consent step.
+   *   • not a match       → say so plainly. A student can reach this URL from a
+   *                         board that does not run the hard filters, and
+   *                         "nothing happened" would be the worst answer.
+   *
+   * The parameter is stripped afterwards so a refresh, or a back-button, does
+   * not reopen a sheet the student has already closed.
+   */
+  useEffect(() => {
+    if (loading || deepLinkDone.current || !data?.profile) return
+    const wanted = new URLSearchParams(window.location.search).get('message')
+    if (!wanted) return
+    deepLinkDone.current = true
+
+    const thread = threads.find(t => t.card.id === wanted)
+    const match = data.matches.find(m => m.profileId === wanted)
+
+    if (thread) {
+      setOpenThreadId(thread.connectionId)
+      setTab('messages')
+    } else if (match?.connection?.status === 'pending') {
+      setTab('requests')
+      say(match.connection.incoming
+        ? `${match.card.firstName} has already asked you — answer it here.`
+        : `You have already asked ${match.card.firstName}. They have been emailed.`)
+    } else if (match) {
+      setAskProfileId(wanted)
+      setTab('matches')
+    } else {
+      setTab('matches')
+      say('That student is not on your board — one of you answered something the other said was non-negotiable.', true)
+    }
+
+    const url = new URL(window.location.href)
+    url.searchParams.delete('message')
+    window.history.replaceState(null, '', url.toString())
+  }, [loading, data, threads, setTab, say])
 
   if (loading) {
     return (<><TenantStyles css={PAGE_CSS} /><PageSkeleton panel cards={3} /></>)
@@ -194,6 +284,7 @@ export default function RoommatesPortalPage() {
             { id: 'profile', label: 'My profile' },
             { id: 'matches', label: 'Matches', badge: data.matches.length },
             { id: 'requests', label: 'Requests', badge: pendingIn },
+            { id: 'messages', label: 'Messages', badge: unread },
           ]}
           active={tab}
           onChange={setTab}
@@ -210,11 +301,29 @@ export default function RoommatesPortalPage() {
         )}
 
         {tab === 'matches' && (
-          <MatchesTab data={data} reload={load} say={say} onGoToProfile={() => setTab('profile')} />
+          <MatchesTab
+            data={data}
+            reload={load}
+            say={say}
+            onGoToProfile={() => setTab('profile')}
+            askProfileId={askProfileId}
+            onAskHandled={() => setAskProfileId(null)}
+          />
         )}
 
         {tab === 'requests' && (
           <RequestsTab data={data} reload={load} say={say} />
+        )}
+
+        {tab === 'messages' && (
+          <MessagesTab
+            threads={threads}
+            openId={openThreadId}
+            onOpen={setOpenThreadId}
+            reload={loadThreads}
+            say={say}
+            onGoToMatches={() => setTab('matches')}
+          />
         )}
       </div>
 
@@ -509,15 +618,28 @@ function StrengthPanel({ strength }: { strength: ProfileStrength }) {
 // ─── Matches ──────────────────────────────────────────────────────────────────
 
 function MatchesTab({
-  data, reload, say, onGoToProfile,
+  data, reload, say, onGoToProfile, askProfileId, onAskHandled,
 }: {
   data: Payload
   reload: () => Promise<void>
   say: (msg: string, bad?: boolean) => void
   onGoToProfile: () => void
+  /** A student the `?message=` deep link asked us to open the sheet for. */
+  askProfileId: string | null
+  onAskHandled: () => void
 }) {
   const [asking, setAsking] = useState<MatchRow | null>(null)
   const noPhoto = !data.profile?.photo_url
+
+  // The deep link names a profile; the sheet needs the whole match row, which
+  // only exists once the board has loaded. Consumed immediately so closing the
+  // sheet does not immediately reopen it.
+  useEffect(() => {
+    if (!askProfileId) return
+    const match = data.matches.find(m => m.profileId === askProfileId)
+    if (match) setAsking(match)
+    onAskHandled()
+  }, [askProfileId, data.matches, onAskHandled])
 
   if (data.profile?.visibility === 'hidden') {
     return (
@@ -881,6 +1003,219 @@ function RequestsTab({
   )
 }
 
+// ─── Messages ─────────────────────────────────────────────────────────────────
+//
+// The conversation two students have *after* they have accepted each other.
+//
+// Until now the product stopped at the acceptance: both sides were emailed the
+// other's address and left to it. That works, and it also means the thing a
+// student came here to do finishes somewhere we cannot help with — no history,
+// no record of who said what, and a 19-year-old handing their personal email to
+// a stranger as the price of asking about a lease.
+//
+// The rule that shapes this screen: **a thread exists only where there is an
+// accepted connection.** There is no "message anyone" box, there is no way to
+// start a thread from here, and the server re-checks it on every read and every
+// send. New people are reached by asking — the Matches tab, the request sheet,
+// the acceptance. This tab is only the part that comes after.
+
+function MessagesTab({
+  threads, openId, onOpen, reload, say, onGoToMatches,
+}: {
+  threads: ThreadSummary[]
+  openId: string | null
+  onOpen: (id: string | null) => void
+  reload: () => Promise<void>
+  say: (msg: string, bad?: boolean) => void
+  onGoToMatches: () => void
+}) {
+  if (threads.length === 0) {
+    return (
+      <Empty icon="message" title="No conversations yet">
+        You can message a student once you have both accepted. Send a request
+        from your matches — when they say yes, the conversation opens here and
+        you both get each other&rsquo;s details.
+        <div style={{ marginTop: 16 }}>
+          <button className="tp-btn tp-btn-secondary" onClick={onGoToMatches}>See my matches</button>
+        </div>
+      </Empty>
+    )
+  }
+
+  const open = threads.find(t => t.connectionId === openId) ?? null
+
+  return (
+    <>
+      <div className="rm-threads">
+        {threads.map(t => (
+          <button className="rm-thread" key={t.connectionId} onClick={() => onOpen(t.connectionId)}>
+            <div className="rm-avatar sm">
+              {t.card.photoUrl
+                ? <img src={t.card.photoUrl} alt="" />
+                : <span className="rm-avatar-initial">{t.card.firstName[0]?.toUpperCase()}</span>}
+            </div>
+            <div className="rm-thread-body">
+              <div className="rm-thread-top">
+                <span className="rm-name">{t.card.contact?.fullName ?? t.card.displayName}</span>
+                <span className="rm-thread-when">{shortWhen(t.lastAt)}</span>
+              </div>
+              <div className={`rm-thread-last${t.unread > 0 ? ' unread' : ''}`}>
+                {t.lastMessage
+                  ? `${t.lastMessage.fromMe ? 'You: ' : ''}${t.lastMessage.body}`
+                  : 'You are connected — say hello.'}
+              </div>
+            </div>
+            {t.unread > 0 && <span className="rm-unread">{t.unread}</span>}
+          </button>
+        ))}
+      </div>
+
+      {open && (
+        <ThreadSheet
+          thread={open}
+          onClose={() => { onOpen(null); reload() }}
+          say={say}
+        />
+      )}
+    </>
+  )
+}
+
+/**
+ * One conversation.
+ *
+ * The thread is re-fetched when it opens rather than being assembled from the
+ * list payload: the list carries only the last message, and opening is also
+ * what marks the other side's messages read, which is a server decision.
+ *
+ * Sent messages are appended optimistically from the POST's own response — the
+ * row the server actually wrote, not a guess at it — so the bubble that appears
+ * is the bubble that exists.
+ */
+function ThreadSheet({
+  thread, onClose, say,
+}: {
+  thread: ThreadSummary
+  onClose: () => void
+  say: (msg: string, bad?: boolean) => void
+}) {
+  const [messages, setMessages] = useState<ThreadMessage[] | null>(null)
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const endRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    authedFetch(`/api/roommates/messages?connectionId=${encodeURIComponent(thread.connectionId)}`)
+      .then(async res => {
+        const json = await res.json().catch(() => ({}))
+        if (cancelled) return
+        if (!res.ok) { say(json.error || 'Could not open that conversation.', true); onClose(); return }
+        setMessages(json.messages ?? [])
+      })
+    return () => { cancelled = true }
+  }, [thread.connectionId, say, onClose])
+
+  // Jump to the newest message whenever the list grows — on open, and after
+  // every send. `auto` rather than `smooth`: on open there is nothing to
+  // animate from, and an animated scroll on a sheet that just appeared reads
+  // as a glitch.
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: 'end', behavior: 'auto' })
+  }, [messages])
+
+  const send = async () => {
+    const body = draft.trim()
+    if (!body || sending) return
+    setSending(true)
+    const res = await authedFetch('/api/roommates/messages', {
+      method: 'POST',
+      body: JSON.stringify({ connectionId: thread.connectionId, body }),
+    })
+    const json = await res.json().catch(() => ({}))
+    setSending(false)
+    if (!res.ok) { say(json.error || 'That did not send.', true); return }
+    setMessages(prev => [...(prev ?? []), json.message as ThreadMessage])
+    setDraft('')
+  }
+
+  const contact = thread.card.contact
+
+  return (
+    <TenantSheet
+      kicker="Conversation"
+      title={contact?.fullName ?? thread.card.displayName}
+      subtitle={[thread.card.major, thread.card.campus && `ASU ${thread.card.campus}`]
+        .filter(Boolean).join(' · ') || 'You are connected'}
+      onClose={onClose}
+      dismissible={!sending}
+      footer={
+        <div className="rm-composer">
+          <textarea
+            className="tp-textarea"
+            rows={2}
+            maxLength={2000}
+            placeholder={`Message ${thread.card.firstName}…`}
+            value={draft}
+            onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => {
+              // Enter sends, Shift+Enter breaks the line. This is a chat box and
+              // it should behave like every other one this audience uses.
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
+            }}
+          />
+          <button
+            className="tp-btn tp-btn-primary"
+            onClick={send}
+            disabled={sending || draft.trim().length === 0}
+          >
+            {sending ? 'Sending…' : 'Send'}
+          </button>
+        </div>
+      }
+    >
+      {/* Contact details sit at the top of the thread rather than on a separate
+          screen, because this is the one place both students have agreed. */}
+      {contact && (
+        <div className="rm-contact">
+          <a href={`mailto:${contact.email}`}>{contact.email}</a>
+          {contact.phone && <span>{contact.phone}</span>}
+        </div>
+      )}
+
+      {messages === null ? (
+        <p className="tp-hint">Loading…</p>
+      ) : messages.length === 0 ? (
+        <p className="tp-hint">
+          Nothing said yet. Worth agreeing early: the month you both want to move,
+          what each of you can pay, and whether you are after a room or a whole place.
+        </p>
+      ) : (
+        <div className="rm-bubbles">
+          {messages.map(m => (
+            <div className={`rm-bubble${m.fromMe ? ' mine' : ''}`} key={m.id}>
+              {m.isRequest && <div className="rm-bubble-kicker">With their request</div>}
+              <div className="rm-bubble-body">{m.body}</div>
+              <div className="rm-bubble-when">{shortWhen(m.at)}</div>
+            </div>
+          ))}
+          <div ref={endRef} />
+        </div>
+      )}
+    </TenantSheet>
+  )
+}
+
+/** A timestamp as a human reads one: time today, weekday this week, date past that. */
+function shortWhen(iso: string): string {
+  const then = new Date(iso)
+  if (Number.isNaN(then.getTime())) return ''
+  const days = (Date.now() - then.getTime()) / 86_400_000
+  if (days < 1) return then.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  if (days < 7) return then.toLocaleDateString('en-US', { weekday: 'short' })
+  return then.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
 // ─── Small shared controls ────────────────────────────────────────────────────
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -1055,6 +1390,48 @@ const PAGE_CSS = `
   .rm-savebar { display: flex; align-items: center; gap: 12px; margin-top: 24px;
     padding-top: 20px; border-top: 1px solid var(--line-2); }
 
+
+  /* ── Conversations ── */
+  /* Tokens only, from src/lib/tenantTheme.ts. Gold is a fill on dark alone in
+     this system, so an unread badge is the maroon --primary, not --accent. */
+  .rm-threads { display: flex; flex-direction: column; gap: 8px; }
+  .rm-thread { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
+    padding: 14px 16px; cursor: pointer; font-family: inherit; }
+  .rm-thread:hover { border-color: var(--primary-tint); background: var(--surface-2); }
+  .rm-avatar.sm { width: 40px; height: 40px; }
+  .rm-avatar.sm .rm-avatar-initial { font-size: 16px; }
+  .rm-thread-body { min-width: 0; flex: 1; }
+  .rm-thread-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .rm-thread-when { font-size: 11px; color: var(--ink-4); flex-shrink: 0; }
+  .rm-thread-last { font-size: 13px; color: var(--ink-4); margin-top: 2px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rm-thread-last.unread { color: var(--ink); font-weight: 600; }
+  .rm-unread { flex-shrink: 0; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+    background: var(--primary); color: #fff; font-size: 11px; font-weight: 700;
+    display: grid; place-items: center; }
+
+  .rm-contact { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 16px;
+    padding-bottom: 14px; border-bottom: 1px solid var(--line-2); font-size: 13px;
+    color: var(--ink-3); }
+  .rm-contact a { color: var(--primary); font-weight: 600; }
+
+  .rm-bubbles { display: flex; flex-direction: column; gap: 10px; }
+  .rm-bubble { max-width: 82%; align-self: flex-start; background: var(--surface-2);
+    border: 1px solid var(--line-2); border-radius: var(--r-lg); border-bottom-left-radius: var(--r-sm);
+    padding: 10px 13px; }
+  .rm-bubble.mine { align-self: flex-end; background: var(--primary-wash);
+    border-color: var(--primary-tint); border-bottom-left-radius: var(--r-lg);
+    border-bottom-right-radius: var(--r-sm); }
+  .rm-bubble-kicker { font-size: 10px; font-weight: 700; letter-spacing: .5px;
+    text-transform: uppercase; color: var(--ink-4); margin-bottom: 5px; }
+  .rm-bubble-body { font-size: 14px; line-height: 1.6; color: var(--ink); white-space: pre-wrap;
+    overflow-wrap: anywhere; }
+  .rm-bubble-when { font-size: 10.5px; color: var(--ink-4); margin-top: 5px; text-align: right; }
+
+  .rm-composer { display: flex; gap: 10px; align-items: flex-end; }
+  .rm-composer .tp-textarea { flex: 1; resize: none; }
+
   .rm-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
     background: var(--dark); color: var(--on-dark); font-size: 13px; font-weight: 500;
     padding: 12px 20px; border-radius: 999px; box-shadow: var(--shadow-lg); z-index: 200;
@@ -1065,5 +1442,6 @@ const PAGE_CSS = `
     .rm-two { grid-template-columns: 1fr; }
     .rm-grid { grid-template-columns: 1fr; }
     .rm-savebar { position: sticky; bottom: 0; background: var(--page); padding-bottom: 16px; }
+    .rm-bubble { max-width: 92%; }
   }
 `

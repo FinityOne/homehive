@@ -51,6 +51,11 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
       items: [
         { href: '/dashboard',       label: 'Overview',        icon: 'grid',       exact: true, primary: true },
         { href: '/dashboard/lease', label: 'My Lease & Rent', icon: 'home',       primary: true, short: 'Lease' },
+        // Conversations with landlords about places they asked about. High in
+        // the list because an unanswered reply is the one thing here that goes
+        // stale — a listing is still there tomorrow, a landlord waiting on an
+        // answer may not be.
+        { href: '/dashboard/messages', label: 'Messages',      icon: 'mail',       primary: true },
         { href: '/homes',           label: 'Browse Homes',    icon: 'search',     primary: true, short: 'Browse' },
         { href: '/dashboard/roommates', label: 'Roommate match', icon: 'heart',   primary: true, short: 'Match' },
         { href: '/groups',          label: 'My Groups',       icon: 'users',      primary: true, short: 'Groups' },
@@ -89,6 +94,12 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
         { href: '/landlord/promote',           label: 'Promote',          icon: 'megaphone',   exact: true, primary: true },
         { href: '/landlord/performance',       label: 'Performance',      icon: 'eye',         primary: true },
         { href: '/landlord/leads',             label: 'Leads',            icon: 'target',      primary: true },
+        // Next to Leads because it is the same demand arriving through a
+        // different door — a student who messages about a listing has made an
+        // inquiry, and the route writes the `leads` row to prove it. Primary:
+        // somebody waiting on a reply is the most time-sensitive thing a
+        // landlord has, so it belongs in the mobile bar.
+        { href: '/landlord/messages',          label: 'Messages',         icon: 'mail',        primary: true },
         { href: '/landlord/comments',          label: 'Comments',         icon: 'message' },
         { href: '/landlord/calendar',          label: 'Tours & Calendar', icon: 'calendar',    short: 'Tours' },
         { href: '/landlord/roommates',         label: 'Roommates',        icon: 'users' },
@@ -220,7 +231,7 @@ const NAV_GROUPS: Record<'tenant' | 'landlord' | 'admin', NavGroup[]> = {
 // ─── THEMES ───────────────────────────────────────────────────────────────────
 const THEMES = {
   /**
-   * The tenant portal chrome.
+   * The member portal chrome.
    *
    * These are the same values as the tokens in `src/lib/tenantTheme.ts`, which
    * is the stylesheet every tenant *page* now runs on. They were close but not
@@ -356,7 +367,12 @@ const THEMES = {
 }
 
 const PSW_DOT   = { tenant: '#FFC627', landlord: '#10b981', admin: '#146b7d' }
-const PSW_LABEL = { tenant: 'Tenant',  landlord: 'Landlord', admin: 'Admin' }
+// The switcher's visible names. The `tenant` KEY is internal — it is the
+// NAV_GROUPS/THEMES key and the role string in `profiles.role` — but what a
+// person reads is "Member": this portal is a student's account on HomeHive,
+// and most of the people in it are not anybody's tenant yet. They are looking
+// for a place, matching with roommates, or listing a sublet.
+const PSW_LABEL = { tenant: 'Member', landlord: 'Landlord', admin: 'Admin' }
 
 // ─── COMPONENT ────────────────────────────────────────────────────────────────
 export default function AppShell({ children }: { children: React.ReactNode }) {
@@ -531,7 +547,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       : getInitials(user.email, user.fullName)
   ) : null
 
-  const portalLabel = { tenant: 'Tenant', landlord: 'Landlord', admin: 'Admin' }
+  const portalLabel = { tenant: 'Member', landlord: 'Landlord', admin: 'Admin' }
 
   return (
     <>

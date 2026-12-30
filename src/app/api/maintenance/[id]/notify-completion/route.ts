@@ -22,7 +22,7 @@
  *
  * ── Who gets it ────────────────────────────────────────────────────────────
  *
- * Exactly the audience the tenant portal would show it to, decided by the same
+ * Exactly the audience the member portal would show it to, decided by the same
  * pure functions the read route uses (`leaseIsActive`, and the per-lease
  * scoping below). Not "the tenants of this property": someone whose lease
  * ended in July is not told about November's work, and work scoped to one

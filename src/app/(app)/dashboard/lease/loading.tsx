@@ -1,11 +1,11 @@
 'use client'
 
 /**
- * The tenant portal's waiting state, shown the moment a navigation into this
+ * The member portal's waiting state, shown the moment a navigation into this
  * section commits.
  *
  * It uses the portal's own skeleton rather than the generic one in
- * `@/components/loading`, because the tenant portal has exactly one visual
+ * `@/components/loading`, because the member portal has exactly one visual
  * language (`src/lib/tenantTheme.ts`, scoped under `.tp`) and a cool-grey
  * card scaffold dropped onto its cream field would be the second. The page
  * this stands in for renders the same component with the same props, so the

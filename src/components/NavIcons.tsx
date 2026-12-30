@@ -16,7 +16,7 @@ export type IconName =
   | 'receipt' | 'arrowUpCircle' | 'megaphone' | 'eye' | 'bell' | 'settings'
   | 'logOut' | 'menu' | 'chevronDown' | 'chevronRight' | 'arrowRight'
   | 'arrowLeft' | 'panelLeft' | 'swap' | 'dot' | 'refresh'
-  // Added for the tenant portal, which had been drawing these as emoji —
+  // Added for the member portal, which had been drawing these as emoji —
   // each one carrying its own colour and baseline, so a row of them never
   // read as one family. Same 24×24 grid and 1.75 stroke as everything above.
   | 'check' | 'checkCircle' | 'clock' | 'mapPin' | 'alert' | 'info' | 'bank'

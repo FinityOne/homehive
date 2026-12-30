@@ -8,7 +8,7 @@
  * ── What it will and will not write to ──────────────────────────────────────
  *
  *   1. **Active leases only.** `leaseIsActive`, on the Phoenix calendar — the
- *      same gate the tenant portal uses. A plan with no lease, a lease that has
+ *      same gate the member portal uses. A plan with no lease, a lease that has
  *      not started, and a tenancy that ended are all skipped, because arrears
  *      on a finished tenancy are a move-out reconciliation (see
  *      `inspections.ts`) and not something to chase daily. A UTC date would end

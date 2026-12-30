@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * One modal shape for the tenant portal, with the keyboard and screen-reader
+ * One modal shape for the member portal, with the keyboard and screen-reader
  * mechanics written once.
  *
  * The portal had two hand-rolled modals — the pay sheet and the late-fee

@@ -518,7 +518,7 @@ export function lateFeeRuleRisk(rule: LateFeeRuleLike | null | undefined): strin
  * It is deliberately the same arithmetic as `chargeBreakdown.lateFeeOutstanding`
  * in `lateFees.ts`, which is the landlord's view of the identical number. That
  * module reaches `@/lib/payments` and so cannot be imported into a route
- * handler; this file imports nothing, which is why the tenant portal and the
+ * handler; this file imports nothing, which is why the member portal and the
  * payment API share this copy. If you change one, change both.
  *
  * Works on a *settled* charge too, and that is the whole point. Every

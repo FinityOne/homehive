@@ -606,7 +606,7 @@ function Row({
             className={`btn-share${item.tenant_visible ? ' on' : ''}`}
             onClick={onToggleShare}
             title={item.tenant_visible
-              ? `Visible on the tenant portal. ${describeAudience(audience)}.`
+              ? `Visible on the member portal. ${describeAudience(audience)}.`
               : `Private to you. ${describeAudience(audience)}.`}
           >
             {item.tenant_visible ? '👁 Shared with residents' : 'Private'}

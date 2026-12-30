@@ -270,3 +270,110 @@ export const VISIBILITY_COPY: Record<Visibility, { label: string; detail: string
 export function isListed(row: Pick<RoommateProfileRow, 'status' | 'visibility'>): boolean {
   return row.status === 'active' && row.visibility === 'matches'
 }
+
+// ── THE PUBLIC DIRECTORY ─────────────────────────────────────────────────────
+// `/roommates` shows who is looking *before* anybody signs in. That audience is
+// the open internet — search engines, a landlord, a student's parents, anyone
+// who was sent the link — and it is strictly wider than the signed-in student
+// `publicCard` was written for. A wider audience gets a narrower card.
+//
+// The projection is built by *taking a `publicCard` apart*, never by reading
+// the row again. That is the whole trick: `publicCard` stays the one place that
+// decides what leaves a profile row, and the directory is provably a subset of
+// something already proved safe. A future column added to the row cannot appear
+// here unless somebody first decides it may appear on a card.
+//
+// What is held back on top of the surname, email and phone `publicCard`
+// already strips:
+//
+//   • **The photo.** A face on an authenticated board of people you matched
+//     with is the point of the feature. The same face on a public page is a
+//     searchable photograph of a 19-year-old next to their budget and their
+//     move-in date. The card says a photo exists; it does not serve it.
+//   • **The last initial.** "Jordan L." plus a major and a campus is a name on
+//     a public page. Inside the portal it is a person you matched with.
+//   • **The written intro.** `about_me` is a free-text paragraph, and the one
+//     field students reliably put identifying detail in — the building they
+//     live in now, their team, their job. The curated 90-character headline is
+//     shown instead.
+
+export type RoommateDirectoryCard = {
+  id: string
+  /** First name alone. No initial — see above. */
+  firstName: string
+  /** Whether a photo exists, so the card can say what signing in shows. */
+  hasPhoto: boolean
+  headline: string | null
+  gradSemester: string | null
+  major: string | null
+  campus: string | null
+  housingType: string | null
+  moveInMonth: string | null
+  budgetLabel: string | null
+  roommatesWanted: number | null
+  cleanliness: string | null
+  sleepSchedule: string | null
+  noisePreference: string | null
+  guestsFrequency: string | null
+  pets: string | null
+  smoking: string | null
+  interests: string[]
+  /** For "active today" — a coarse bucket, never a timestamp. */
+  activity: 'today' | 'week' | 'month' | 'older'
+}
+
+/**
+ * Project a row down to what the open internet may see.
+ *
+ * Takes the row, hands it straight to `publicCard` with `connected: false`, and
+ * keeps only the fields named above. `contact` is unreachable from here by
+ * construction — there is no argument that could release it.
+ */
+export function directoryCard(row: RoommateProfileRow): RoommateDirectoryCard {
+  const card = publicCard(row, false)
+  return {
+    id: card.id,
+    firstName: card.firstName,
+    hasPhoto: !!card.photoUrl,
+    headline: card.headline,
+    gradSemester: card.gradSemester,
+    major: card.major,
+    campus: card.campus,
+    housingType: card.housingType,
+    moveInMonth: card.moveInMonth,
+    budgetLabel: card.budgetLabel,
+    roommatesWanted: card.roommatesWanted,
+    cleanliness: card.cleanliness,
+    sleepSchedule: card.sleepSchedule,
+    noisePreference: card.noisePreference,
+    guestsFrequency: card.guestsFrequency,
+    pets: card.pets,
+    smoking: card.smoking,
+    interests: card.interests,
+    activity: activityBucket(row.last_active_at),
+  }
+}
+
+/**
+ * How recently a student was here, as a bucket.
+ *
+ * Bucketed rather than exact because "active today" is the only part of a
+ * timestamp a reader needs, and a precise `last_active_at` on a public page is
+ * a log of when a named student opens their laptop.
+ */
+export function activityBucket(lastActiveAt: string | null): RoommateDirectoryCard['activity'] {
+  if (!lastActiveAt) return 'older'
+  const days = (Date.now() - new Date(lastActiveAt).getTime()) / 86_400_000
+  if (!Number.isFinite(days)) return 'older'
+  if (days < 1) return 'today'
+  if (days < 7) return 'week'
+  if (days < 31) return 'month'
+  return 'older'
+}
+
+export const ACTIVITY_COPY: Record<RoommateDirectoryCard['activity'], string> = {
+  today: 'Active today',
+  week: 'Active this week',
+  month: 'Active this month',
+  older: 'Listed',
+}

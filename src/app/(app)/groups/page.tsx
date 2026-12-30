@@ -90,7 +90,7 @@ export default function MyGroupsPage() {
   /** A failed fetch is not the same fact as "you have no groups". */
   const [failed, setFailed] = useState(false)
 
-  useEffect(() => { document.title = 'My groups — My Portal | HomeHive' }, [])
+  useEffect(() => { document.title = 'My groups — Member Portal | HomeHive' }, [])
 
   useEffect(() => {
     const load = async () => {
