@@ -181,5 +181,39 @@ ok('… still states the 5-day rule',
 ok('… and stops naming a date that has passed',
   !bannerAfter.headline.includes('January 2'), bannerAfter.headline)
 
+// ── The due date is not what is moving ─────────────────────────────────────
+//
+// The rule is one careless reading away from "your rent is now due five days
+// earlier", which would have tenants paying a month early or writing in to ask
+// what happened to their lease. Both phases must lead with what is unchanged,
+// and must not hardcode a due date — they are shown to every tenant on the
+// platform and each lease sets its own.
+console.log('\nThe due date is not changing')
+
+for (const [label, n] of [['during the allowance', bannerNow], ['afterwards', bannerAfter]]) {
+  ok(`${label}: the assurance leads with the due date not changing`,
+    /due date is not changing/i.test(n.assurance), n.assurance)
+  ok(`${label}: it says only the start of a bank payment moves`,
+    /start a bank payment/i.test(n.assurance), n.assurance)
+  ok(`${label}: the detail repeats that rent is due on the same day`,
+    /still due on the same day/i.test(n.detail), n.detail)
+  ok(`${label}: the detail says the whole of that day is still theirs`,
+    /whole\s+of that day/i.test(n.detail), n.detail)
+  ok(`${label}: the detail says credit lands on submission, not clearing`,
+    /credited the day you submit it/i.test(n.detail), n.detail)
+  ok(`${label}: the rule is about starting a payment, not about the due date moving`,
+    /start it with your bank|started at least/i.test(n.headline), n.headline)
+  ok(`${label}: no hardcoded due date in any of it`,
+    !/\bdue on the 1st\b|\bthe 1st of\b/i.test(`${n.assurance} ${n.headline} ${n.detail}`))
+}
+
+// The email that offers a pay link has to agree with the banner.
+const openNote2 = achEmailNote('2027-03-01', at('2027-02-06'))
+ok('the open-window email says the rent is still due on its own date',
+  openNote2.includes('still due March 1'), openNote2)
+const graceNote2 = achEmailNote('2027-01-01', at('2026-12-31'))
+ok('the allowance email says the due date itself is not changing',
+  /due date itself is not changing/i.test(graceNote2), graceNote2)
+
 console.log(failures === 0 ? '\nAll bank-transfer window checks passed.\n' : `\n${failures} failed.\n`)
 process.exit(failures === 0 ? 0 : 1)

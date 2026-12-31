@@ -153,7 +153,7 @@ const METHODS: { id: PayMethod; icon: 'bank' | 'creditCard'; name: string; blurb
     id: 'ach',
     icon: 'bank',
     name: 'Bank account',
-    blurb: `Lower fee. Your rent is credited straight away and the transfer settles in ${ACH_CLEARING_WINDOW} — which is why it has to be sent at least ${ACH_LEAD_DAYS} days before the due date.`,
+    blurb: `Lower fee. Your rent is credited straight away and the transfer settles in ${ACH_CLEARING_WINDOW} — which is why it has to be started at least ${ACH_LEAD_DAYS} days before the due date. The due date itself does not change.`,
   },
   {
     id: 'card',
@@ -570,8 +570,8 @@ export default function PayRentModal({
               <Icon name="clock" size={16} style={{ marginTop: 1, flexShrink: 0 }} />
               <span>
                 <strong>Card only for this payment.</strong> {cardOnly ?? ach.reason}{' '}
-                Next month, submit a bank transfer at least {ACH_LEAD_DAYS} days before the due
-                date and you pay the lower 2% fee.
+                Your due date has not changed. Next month, start a bank transfer at least{' '}
+                {ACH_LEAD_DAYS} days before the due date and you pay the lower 2% fee.
               </span>
             </div>
           )}
