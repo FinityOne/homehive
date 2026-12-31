@@ -304,6 +304,65 @@ export function achCutoffDate(dueDate: string): string {
   return addDays(dueDate, -ACH_LEAD_DAYS)
 }
 
+// ─── THE FINAL ALLOWANCE ────────────────────────────────────────────────────
+//
+// The lead-time rule above is new, and it landed between a rent cycle and the
+// tenants it applies to: the notice went out on 6 December 2026, and by the
+// time January's rent came round the cutoff for it (27 December) had already
+// passed for anyone who had not read their email over the holidays. Enforcing
+// it on that cycle would push every bank payer onto a 5% card for a month they
+// had always paid at 2%, for a deadline they were told about three weeks
+// earlier.
+//
+// So the rule is suspended for one final cycle. Up to and including
+// ACH_GRACE_UNTIL, a charge that carries a due date may be paid by bank
+// transfer however close that date is — including one already past due, which
+// is the whole point: January's rent falls due on the 1st and the allowance
+// runs through the 2nd.
+//
+// Two things the allowance deliberately does NOT do:
+//
+//   • It does not open bank transfer for a **late fee**, or anything else with
+//     no due date. Those are owed now rather than merely soon, and the reason
+//     they are card-only is not clearing time — it is that one payment is one
+//     debit and there is nothing left to wait for. A basket containing one is
+//     still card only, grace or no grace.
+//   • It does not change when money counts as received. A transfer submitted
+//     inside the allowance is still credited on `submitted_at`, so a fee still
+//     freezes the moment the tenant presses pay and the bank's 2–5 days are
+//     still not theirs to be charged for. See `lateFeeAsOf`.
+//
+// This is a date, not a feature flag, because it expires by itself. After
+// ACH_GRACE_UNTIL every function here goes back to the standing rule with no
+// code change and nothing to remember to switch off.
+
+/**
+ * The last day the lead-time rule is waived, as a calendar date in
+ * `BILLING_TIME_ZONE`. Inclusive: a transfer submitted on this date is
+ * accepted.
+ */
+export const ACH_GRACE_UNTIL = '2027-01-02'
+
+/**
+ * The day the lead-time rule starts governing every payment, in the words the
+ * tenant-facing banner uses. The same date as the end of the allowance — a
+ * transfer sent on 2 January is accepted under the allowance, and from that
+ * day forward the 5-day rule is what every payment is held to.
+ */
+export const ACH_POLICY_EFFECTIVE_FROM = '2027-01-02'
+
+/** Is the one-time allowance still running, where the rent is due? */
+export function achGraceActive(now = new Date()): boolean {
+  return billingToday(now) <= ACH_GRACE_UNTIL
+}
+
+/** "January 2, 2027" — a policy date, spelled out with its year. */
+export function fmtPolicyDate(d: string): string {
+  return new Date(d + 'T12:00:00').toLocaleDateString('en-US', {
+    month: 'long', day: 'numeric', year: 'numeric',
+  })
+}
+
 /**
  * Calendar days from today to a due date, where the rent is due.
  *
@@ -317,7 +376,9 @@ export function daysUntilDue(dueDate: string, now = new Date()): number {
 /** May this one charge still be paid by bank transfer? */
 export function achAllowedForDueDate(dueDate: string | null | undefined, now = new Date()): boolean {
   // No due date means owed now — a late fee, or a charge with no date on it.
+  // The allowance does not reach these; see ACH_GRACE_UNTIL.
   if (!dueDate) return false
+  if (achGraceActive(now)) return true
   return daysUntilDue(dueDate, now) >= ACH_LEAD_DAYS
 }
 
@@ -332,6 +393,13 @@ export type AchEligibility = {
   daysUntil: number | null
   /** Why not, in the tenant's own terms. Null when it is allowed. */
   reason: string | null
+  /**
+   * Whether it is only allowed because of the one-time allowance — i.e. the
+   * standing 5-day rule would have refused this selection. The sheet and the
+   * lease page say so when this is true, because a tenant who is let through
+   * today and refused next month deserves to have been told which it was.
+   */
+  grace: boolean
 }
 
 /**
@@ -351,10 +419,12 @@ export function achEligibility(
   const undatedCount = dueDates.length - dated.length
   const soonest = dated[0] ?? null
 
-  // Anything with no due date is owed now, and that settles it.
+  // Anything with no due date is owed now, and that settles it — including
+  // during the one-time allowance, which only ever waives clearing time.
   if (undatedCount > 0) {
     return {
       allowed: false,
+      grace: false,
       soonestDueDate: soonest,
       cutoffDate: soonest ? achCutoffDate(soonest) : null,
       daysUntil: soonest ? daysUntilDue(soonest, now) : null,
@@ -366,19 +436,27 @@ export function achEligibility(
   }
 
   if (!soonest) {
-    return { allowed: false, soonestDueDate: null, cutoffDate: null, daysUntil: null,
+    return { allowed: false, grace: false, soonestDueDate: null, cutoffDate: null, daysUntil: null,
       reason: `Bank transfers can only be used at least ${ACH_LEAD_DAYS} days before a charge is due.` }
   }
 
   const daysUntil = daysUntilDue(soonest, now)
   const cutoffDate = achCutoffDate(soonest)
   if (daysUntil >= ACH_LEAD_DAYS) {
-    return { allowed: true, soonestDueDate: soonest, cutoffDate, daysUntil, reason: null }
+    return { allowed: true, grace: false, soonestDueDate: soonest, cutoffDate, daysUntil, reason: null }
+  }
+
+  // Inside the lead-time window, and only the allowance is letting it through.
+  // Flagged rather than silently permitted, so every surface can say which
+  // rule the tenant is being judged by.
+  if (achGraceActive(now)) {
+    return { allowed: true, grace: true, soonestDueDate: soonest, cutoffDate, daysUntil, reason: null }
   }
 
   const overdue = daysUntil < 0
   return {
     allowed: false,
+    grace: false,
     soonestDueDate: soonest,
     cutoffDate,
     daysUntil,
@@ -407,6 +485,16 @@ function fmtDueDate(d: string): string {
  * wording.
  */
 export function achEmailNote(dueDate: string | null | undefined, now = new Date()): string {
+  // While the final allowance runs, a dated charge inside the lead-time window
+  // is still payable from a bank account — and the note has to say both halves,
+  // because the sentence below would otherwise quote a cutoff that has passed.
+  if (dueDate && achGraceActive(now) && daysUntilDue(dueDate, now) < ACH_LEAD_DAYS) {
+    return `This is the last payment you can send from a bank account at short notice. Bank ` +
+      `transfers take ${ACH_CLEARING_WINDOW} to clear, so from ` +
+      `${fmtPolicyDate(ACH_POLICY_EFFECTIVE_FROM)} they must be submitted at least ` +
+      `${ACH_LEAD_DAYS} days before the due date. For this one we are accepting a bank transfer ` +
+      `up to ${fmtPolicyDate(ACH_GRACE_UNTIL)} — after that, card is the only way to pay it.`
+  }
   if (achAllowedForDueDate(dueDate, now)) {
     return `Paying from a bank account costs less (2% rather than 5%), but it takes ` +
       `${ACH_CLEARING_WINDOW} to clear, so it has to be submitted at least ${ACH_LEAD_DAYS} days ` +
@@ -420,9 +508,63 @@ export function achEmailNote(dueDate: string | null | undefined, now = new Date(
 
 /** The same rule in one short line, for a footer under a pay button. */
 export function achFooterNote(dueDate: string | null | undefined, now = new Date()): string {
+  if (dueDate && achGraceActive(now) && daysUntilDue(dueDate, now) < ACH_LEAD_DAYS) {
+    return `Final allowance: pay by bank transfer (2% fee) up to ${fmtPolicyDate(ACH_GRACE_UNTIL)}, ` +
+      `or card (5% fee). From then on a transfer must be sent ${ACH_LEAD_DAYS} days before the due date.`
+  }
   return achAllowedForDueDate(dueDate, now)
     ? `Pay by bank transfer (2% fee, until ${fmtDueDate(achCutoffDate(dueDate!))}) or card (5% fee).`
     : `Card only (5% fee) — bank transfers need ${ACH_LEAD_DAYS} days to clear and must be sent ${ACH_LEAD_DAYS} days before the due date.`
+}
+
+/**
+ * The disclaimer every tenant payment surface shows, in one place.
+ *
+ * The rule it states is `ACH_LEAD_DAYS`, so it cannot drift from what
+ * `achEligibility` enforces. It has two phases and the banner shows whichever
+ * is true on the day:
+ *
+ *   • **While the allowance runs** — the policy is announced *and* the final
+ *     allowance is spelled out with its last date. A tenant who reads only the
+ *     rule would conclude they cannot pay this month's rent from their bank,
+ *     which is the opposite of what is being offered.
+ *   • **Afterwards** — the standing rule on its own, which is the version that
+ *     lives on the page from `ACH_POLICY_EFFECTIVE_FROM` onwards.
+ *
+ * Returned as `{ headline, detail }` rather than one string so the banner can
+ * set the headline bold and centred without parsing a sentence apart.
+ */
+export type AchPolicyNotice = { headline: string; detail: string; grace: boolean }
+
+export function achPolicyNotice(now = new Date()): AchPolicyNotice {
+  const effective = fmtPolicyDate(ACH_POLICY_EFFECTIVE_FROM)
+  const rule =
+    `Bank (ACH) payments must be initiated with your bank at least ${ACH_LEAD_DAYS} days before ` +
+    `the rent due date.`
+
+  if (achGraceActive(now)) {
+    return {
+      grace: true,
+      headline: `${rule} This takes effect ${effective}.`,
+      detail:
+        `A bank transfer takes ${ACH_CLEARING_WINDOW} to clear, so it has to leave your account ` +
+        `early enough to reach your landlord by the due date. As a one-time courtesy we are ` +
+        `accepting bank payments for this month up to and including ` +
+        `${fmtPolicyDate(ACH_GRACE_UNTIL)} — after that, anything inside the ` +
+        `${ACH_LEAD_DAYS}-day window has to go by card. Your rent is still credited the day you ` +
+        `submit it, whichever you choose.`,
+    }
+  }
+
+  return {
+    grace: false,
+    headline: rule,
+    detail:
+      `A bank transfer takes ${ACH_CLEARING_WINDOW} to clear, so it has to leave your account ` +
+      `early enough to reach your landlord by the due date. Inside the ${ACH_LEAD_DAYS}-day ` +
+      `window, card is the only way to pay on time. Your rent is credited the day you submit it, ` +
+      `whichever you choose.`,
+  }
 }
 
 /**

@@ -38,12 +38,14 @@ import { loadStripe } from '@stripe/stripe-js'
 import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js'
 import {
   computeFee, fmtMoney, FEE_RATES, achEligibility, ACH_LEAD_DAYS, ACH_CLEARING_WINDOW,
+  ACH_GRACE_UNTIL, fmtPolicyDate,
   type PayMethod,
 } from '@/lib/rentPayments'
 import Icon from '@/components/NavIcons'
 import TenantSheet from '@/components/tenant/TenantSheet'
 import { stripePublishableKey } from '@/lib/stripeEnv'
 import StripeModeBanner from '@/components/StripeModeBanner'
+import AchPolicyBanner from '@/components/tenant/AchPolicyBanner'
 
 const PUBLISHABLE = stripePublishableKey()
 const stripePromise = PUBLISHABLE ? loadStripe(PUBLISHABLE) : null
@@ -474,6 +476,11 @@ export default function PayRentModal({
 
       {!clientSecret ? (
         <>
+          {/* Stated before the method cards, not after: the rule decides which
+              card the tenant may pick, so reading it afterwards is reading it
+              too late. */}
+          <AchPolicyBanner compact style={{ marginBottom: 14 }} />
+
           <div className="pr-sec" id="pr-method-label">How would you like to pay?</div>
           <div className="pr-methods" role="radiogroup" aria-labelledby="pr-method-label">
             {METHODS.map(m => {
@@ -485,6 +492,15 @@ export default function PayRentModal({
               // that silently disappears reads as a broken page, and they go
               // looking for it instead of paying.
               const off = m.id === 'ach' && !achOpen
+              // The blurb states the 5-day rule, which is exactly what is
+              // *not* being applied when the allowance let this selection
+              // through. Leaving it would tell the tenant the card they are
+              // about to pick is unavailable.
+              const blurb = m.id === 'ach' && ach.grace
+                ? `Lower fee, and accepted for this payment as a one-time allowance up to ` +
+                  `${fmtPolicyDate(ACH_GRACE_UNTIL)}. Your rent is credited the day you submit ` +
+                  `it and the transfer settles in ${ACH_CLEARING_WINDOW}.`
+                : m.blurb
               return (
                 <label
                   key={m.id}
@@ -507,7 +523,7 @@ export default function PayRentModal({
                         {off ? 'Unavailable' : `${FEE_RATES[m.id] * 100}% fee`}
                       </span>
                     </span>
-                    <span className="pr-method-sub">{off ? (cardOnly ?? ach.reason) : m.blurb}</span>
+                    <span className="pr-method-sub">{off ? (cardOnly ?? ach.reason) : blurb}</span>
                     {!off && (
                       <span className="pr-method-total tp-money">
                         {fmtMoney(q.total)} <em>total</em>

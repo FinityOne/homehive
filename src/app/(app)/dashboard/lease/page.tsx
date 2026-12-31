@@ -36,6 +36,7 @@ import {
 } from '@/lib/rentPayments'
 import { tenantCharges } from '@/lib/tenantCharges'
 import type { Payable } from '@/components/tenant/PayRentModal'
+import AchPolicyBanner from '@/components/tenant/AchPolicyBanner'
 import type { Receipt } from '@/components/tenant/ReceiptSheet'
 import StripeModeBanner from '@/components/StripeModeBanner'
 import Link from 'next/link'
@@ -620,6 +621,13 @@ export default function MyLeasePage() {
         </div>
 
         <StripeModeBanner style={{ marginBottom: 14 }} />
+
+        {/* The bank-transfer deadline, above the ledger rather than inside the
+            payment sheet: a tenant who pays from their bank on the 1st has to
+            read it while they still have time to act on it, not at the moment
+            the option is refused. Suppressed on a demo lease, where nothing is
+            collected and the rule describes nothing. */}
+        {!t.lease.is_demo && <AchPolicyBanner style={{ marginBottom: 14 }} />}
 
         {/* A demo lease carries no schedule at all, so the page would otherwise
             show a tenancy with an unexplained blank ledger. */}
