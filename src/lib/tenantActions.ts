@@ -30,6 +30,7 @@
 
 import {
   billingToday, isPastDue, fmtMoney, ACH_LEAD_DAYS, ACH_CLEARING_WINDOW,
+  achGraceActive, fmtPolicyDate, ACH_GRACE_UNTIL, ACH_POLICY_EFFECTIVE_FROM,
 } from '@/lib/rentPayments'
 
 /** How loudly an action is drawn, and in what order it sits. */
@@ -145,9 +146,14 @@ export function tenantActions(input: TenantActionInput, now = new Date()): Tenan
         // the due date, which is exactly the window where a bank transfer
         // stops being an option — so telling a tenant it "costs less" without
         // saying by when sends them to a method they can no longer use.
+        // The one-time allowance is in force for exactly this case — rent
+        // inside the lead-time window that may still go by bank — so the
+        // card must not send the tenant to a card they do not need.
         body: d >= ACH_LEAD_DAYS
           ? `Your next rent is due ${shortDate(input.nextDueDate)}. Paying from a bank account costs less than a card, but it takes ${ACH_CLEARING_WINDOW} to clear — submit it in the next ${d - ACH_LEAD_DAYS === 0 ? 'day' : `${d - ACH_LEAD_DAYS + 1} days`} or it has to go by card.`
-          : `Your next rent is due ${shortDate(input.nextDueDate)}. Bank transfers take ${ACH_CLEARING_WINDOW} to clear and had to be sent ${ACH_LEAD_DAYS} days ahead, so this one goes by card.`,
+          : achGraceActive(now)
+            ? `Your next rent is due ${shortDate(input.nextDueDate)}. Bank transfers take ${ACH_CLEARING_WINDOW} to clear, so from ${fmtPolicyDate(ACH_POLICY_EFFECTIVE_FROM)} they have to be sent ${ACH_LEAD_DAYS} days ahead — but for this one we are still accepting a bank transfer up to ${fmtPolicyDate(ACH_GRACE_UNTIL)}.`
+            : `Your next rent is due ${shortDate(input.nextDueDate)}. Bank transfers take ${ACH_CLEARING_WINDOW} to clear and had to be sent ${ACH_LEAD_DAYS} days ahead, so this one goes by card.`,
         cta: { label: 'Pay early', href: '/dashboard/lease?tab=payments' },
       })
     }
