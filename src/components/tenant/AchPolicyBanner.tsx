@@ -71,7 +71,20 @@ export default function AchPolicyBanner({
             Important — bank payments
           </span>
         )}
-        {notice.headline}
+        {/* What is *not* changing, first. A tenant who reads the rule below in
+            isolation concludes their rent is now due five days earlier; this
+            line is here so they never get that far. */}
+        <span style={{ display: 'block' }}>{notice.assurance}</span>
+        <span
+          style={{
+            display: 'block',
+            marginTop: 4,
+            fontWeight: 600,
+            opacity: 0.95,
+          }}
+        >
+          {notice.headline}
+        </span>
       </div>
       {!compact && (
         <p style={{ margin: '7px auto 0', maxWidth: 560, fontSize: 12.5, lineHeight: 1.6, opacity: 0.92 }}>

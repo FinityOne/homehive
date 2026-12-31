@@ -491,15 +491,17 @@ export function achEmailNote(dueDate: string | null | undefined, now = new Date(
   if (dueDate && achGraceActive(now) && daysUntilDue(dueDate, now) < ACH_LEAD_DAYS) {
     return `This is the last payment you can send from a bank account at short notice. Bank ` +
       `transfers take ${ACH_CLEARING_WINDOW} to clear, so from ` +
-      `${fmtPolicyDate(ACH_POLICY_EFFECTIVE_FROM)} they must be submitted at least ` +
-      `${ACH_LEAD_DAYS} days before the due date. For this one we are accepting a bank transfer ` +
+      `${fmtPolicyDate(ACH_POLICY_EFFECTIVE_FROM)} they must be started at least ` +
+      `${ACH_LEAD_DAYS} days before the due date — your due date itself is not changing, only ` +
+      `when a bank transfer has to begin. For this one we are accepting a bank transfer ` +
       `up to ${fmtPolicyDate(ACH_GRACE_UNTIL)} — after that, card is the only way to pay it.`
   }
   if (achAllowedForDueDate(dueDate, now)) {
     return `Paying from a bank account costs less (2% rather than 5%), but it takes ` +
-      `${ACH_CLEARING_WINDOW} to clear, so it has to be submitted at least ${ACH_LEAD_DAYS} days ` +
-      `before the due date — by ${fmtDueDate(achCutoffDate(dueDate!))} for this one. After that, ` +
-      `card is the only way to pay it on time.`
+      `${ACH_CLEARING_WINDOW} to clear, so it has to be started at least ${ACH_LEAD_DAYS} days ` +
+      `before the due date — by ${fmtDueDate(achCutoffDate(dueDate!))} for this one. Your rent is ` +
+      `still due ${fmtDueDate(dueDate!)}; that is just when a transfer has to leave your bank. ` +
+      `After that, card is the only way to pay it on time.`
   }
   return `Bank transfer is no longer available for this${dueDate ? '' : ' balance'}: a transfer takes ` +
     `${ACH_CLEARING_WINDOW} to clear, so it has to be submitted at least ${ACH_LEAD_DAYS} days before ` +
@@ -531,39 +533,68 @@ export function achFooterNote(dueDate: string | null | undefined, now = new Date
  *   • **Afterwards** — the standing rule on its own, which is the version that
  *     lives on the page from `ACH_POLICY_EFFECTIVE_FROM` onwards.
  *
- * Returned as `{ headline, detail }` rather than one string so the banner can
- * set the headline bold and centred without parsing a sentence apart.
+ * **`assurance` leads, and it is the most important sentence here.** "Bank
+ * payments must be initiated 5 days before the rent due date" is, read quickly,
+ * a sentence about the *due date* — and a tenant who concludes their rent is
+ * now due on the 27th will either pay a month early in a panic or write to ask
+ * what happened to their lease. Nothing about the due date is changing: it is
+ * whatever their lease says, the whole of that day is still theirs
+ * (`isPastDue`), and a transfer is still credited the day they submit it
+ * (`lateFeeAsOf`). Only the day they *start* a bank payment moves earlier, and
+ * only because the bank takes `ACH_CLEARING_WINDOW` to move the money. The
+ * banner says that first, in bold, above the rule.
+ *
+ * Deliberately phrased without naming a date — due dates come from each lease's
+ * payment plan, and this string is shown to every tenant on the platform.
+ *
+ * Returned in pieces rather than as one string so the banner can set the
+ * leading lines bold and centred without parsing a sentence apart.
  */
-export type AchPolicyNotice = { headline: string; detail: string; grace: boolean }
+export type AchPolicyNotice = {
+  /** Bold, first: what is *not* changing. See above. */
+  assurance: string
+  /** Bold: the rule itself, and the date it takes effect. */
+  headline: string
+  /** The supporting paragraph. */
+  detail: string
+  grace: boolean
+}
 
 export function achPolicyNotice(now = new Date()): AchPolicyNotice {
   const effective = fmtPolicyDate(ACH_POLICY_EFFECTIVE_FROM)
   const rule =
-    `Bank (ACH) payments must be initiated with your bank at least ${ACH_LEAD_DAYS} days before ` +
-    `the rent due date.`
+    `If you pay by bank (ACH), start it with your bank at least ${ACH_LEAD_DAYS} days before ` +
+    `your rent due date.`
+  const assurance =
+    `Your rent due date is not changing — only the day you start a bank payment.`
 
   if (achGraceActive(now)) {
     return {
       grace: true,
+      assurance,
       headline: `${rule} This takes effect ${effective}.`,
       detail:
-        `A bank transfer takes ${ACH_CLEARING_WINDOW} to clear, so it has to leave your account ` +
-        `early enough to reach your landlord by the due date. As a one-time courtesy we are ` +
-        `accepting bank payments for this month up to and including ` +
-        `${fmtPolicyDate(ACH_GRACE_UNTIL)} — after that, anything inside the ` +
-        `${ACH_LEAD_DAYS}-day window has to go by card. Your rent is still credited the day you ` +
-        `submit it, whichever you choose.`,
+        `Rent is still due on the same day it has always been due, and you still have the whole ` +
+        `of that day. The only difference is that a bank transfer takes ${ACH_CLEARING_WINDOW} ` +
+        `to clear, so it has to leave your account a few days early to arrive in time — paying ` +
+        `by card needs no notice at all. As a one-time courtesy we are accepting bank payments ` +
+        `for this month up to and including ${fmtPolicyDate(ACH_GRACE_UNTIL)}; after that, ` +
+        `anything inside the ${ACH_LEAD_DAYS}-day window has to go by card. Either way your rent ` +
+        `is credited the day you submit it, not the day it clears.`,
     }
   }
 
   return {
     grace: false,
+    assurance,
     headline: rule,
     detail:
-      `A bank transfer takes ${ACH_CLEARING_WINDOW} to clear, so it has to leave your account ` +
-      `early enough to reach your landlord by the due date. Inside the ${ACH_LEAD_DAYS}-day ` +
-      `window, card is the only way to pay on time. Your rent is credited the day you submit it, ` +
-      `whichever you choose.`,
+      `Rent is still due on the same day it has always been due, and you still have the whole ` +
+      `of that day. The only difference is that a bank transfer takes ${ACH_CLEARING_WINDOW} to ` +
+      `clear, so it has to leave your account a few days early to arrive in time — paying by ` +
+      `card needs no notice at all. Inside the ${ACH_LEAD_DAYS}-day window, card is the only way ` +
+      `to pay on time. Either way your rent is credited the day you submit it, not the day it ` +
+      `clears.`,
   }
 }
 
