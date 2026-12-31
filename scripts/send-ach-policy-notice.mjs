@@ -111,12 +111,18 @@ for (const plan of plans ?? []) {
     const email = (pt.email ?? '').trim()
     if (!email) { skipped.noEmail += 1; continue }
 
-    // Their next rent that is still owed, today's included: that is the one
-    // the new deadline applies to first.
+    // The soonest rent this tenant still owes — overdue rows included.
+    //
+    // The date floor that used to be here (`due_date >= today`) was right for
+    // the original announcement and wrong for this one. A tenant carrying rent
+    // that is already past due has a payment due in the only sense that
+    // matters, and the one-time allowance reaches them too: while it runs, a
+    // dated charge is payable by bank transfer *however* far past due it is
+    // (see ACH_GRACE_UNTIL). Excluding them would withhold the exception from
+    // exactly the people most likely to need it.
     const next = (plan.scheduled_payments ?? [])
       .filter(s =>
         s.plan_tenant_id === pt.id
-        && s.due_date >= today
         && !['paid', 'processing', 'voided'].includes(s.status)
         && num(s.amount) - num(s.paid_amount) > 0)
       .sort((a, b) => a.due_date.localeCompare(b.due_date))[0] ?? null
@@ -144,11 +150,23 @@ for (const plan of plans ?? []) {
 }
 
 let list = [...targets.values()].sort((a, b) => a.email.localeCompare(b.email))
+
+// Rule 5: only tenants with rent actually outstanding.
+//
+// This send is about a deadline for paying a specific charge, so a tenant with
+// nothing on the schedule has nothing to act on and no date to be given. They
+// are not wronged by the omission: the standing version of this message is in
+// the payment sheet and in every rent reminder they will get when a charge does
+// appear. Counted rather than silently dropped, so the roster explains itself.
+const noBalance = list.filter(t => !t.nextDueDate)
+list = list.filter(t => t.nextDueDate)
+
 if (ONLY) list = list.filter(t => t.email.toLowerCase() === ONLY)
 
 console.log(`\nBank-transfer policy notice — ${ACH_LEAD_DAYS}-day cutoff`)
 console.log(`Billing day: ${today}`)
 console.log(`Skipped: ${JSON.stringify(skipped)}`)
+console.log(`No rent outstanding (not written to): ${noBalance.length}`)
 console.log(`Recipients: ${list.length}${ONLY ? ` (filtered to ${ONLY})` : ''}\n`)
 
 for (const t of list) {

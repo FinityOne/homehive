@@ -35,7 +35,8 @@
  * `rentPayments` so it cannot disagree with what the payment API enforces.
  */
 import {
-  fmtMoney, achCutoffDate, ACH_LEAD_DAYS, ACH_CLEARING_WINDOW,
+  fmtMoney, achCutoffDate, achGraceActive, fmtPolicyDate, billingToday,
+  ACH_LEAD_DAYS, ACH_CLEARING_WINDOW, ACH_GRACE_UNTIL, ACH_POLICY_EFFECTIVE_FROM,
 } from './rentPayments'
 
 export type BuiltEmail = { subject: string; html: string; text: string }
@@ -58,6 +59,12 @@ export type AchPolicyEmailInput = {
   payUrl: string
   landlordName?: string | null
   landlordEmail?: string | null
+  /**
+   * The moment the email is written, which decides whether the one-time
+   * allowance is still open. Injected so a preview and a test can ask for
+   * either version; the sender leaves it alone.
+   */
+  now?: Date
 }
 
 const esc = (s: string) =>
@@ -74,22 +81,49 @@ const fmtShort = (d: string) =>
 export function buildAchPolicyEmail(input: AchPolicyEmailInput): BuiltEmail {
   const {
     tenantName, propertyName, unitLabel, nextDueDate, nextDueAmount,
-    payUrl, landlordName, landlordEmail,
+    payUrl, landlordName, landlordEmail, now = new Date(),
   } = input
 
   const firstName = tenantName.trim().split(/\s+/)[0] || 'there'
   const where = unitLabel ? `${propertyName} · ${unitLabel}` : propertyName
   const cutoff = nextDueDate ? achCutoffDate(nextDueDate) : null
 
-  const subject = cutoff
-    ? `Paying rent by bank transfer — send it by ${fmtShort(cutoff)}`
-    : `A change to paying rent by bank transfer`
+  // Is the standing cutoff for *this* tenant's next rent already behind us,
+  // with the one-time allowance the only reason they can still use their bank?
+  // That is the whole situation this send exists to explain: quoting their
+  // real cutoff would quote a date in the past.
+  const graceOpen = achGraceActive(now)
+  const onAllowance = Boolean(cutoff && graceOpen && cutoff < billingToday(now))
+  const bankDeadline = onAllowance ? ACH_GRACE_UNTIL : cutoff
+
+  const effective = fmtPolicyDate(ACH_POLICY_EFFECTIVE_FROM)
+
+  const subject = onAllowance
+    ? `Your rent due date isn't changing — but bank payments need ${ACH_LEAD_DAYS} days from ${fmtShort(ACH_POLICY_EFFECTIVE_FROM)}`
+    : cutoff
+      ? `Paying rent by bank transfer — send it by ${fmtShort(cutoff)}`
+      : `A change to paying rent by bank transfer`
+
+  // Lead with what is *not* changing. "Bank payments must start 5 days before
+  // the due date" is one careless reading away from "my rent is due earlier",
+  // and a tenant who concludes that either pays a month early or writes in.
+  const assurance =
+    `Your rent amount and your due date are not changing. The only thing that moves is ` +
+    `when a bank payment has to start.`
 
   const rule =
-    `From now on, a bank transfer (ACH) has to be submitted at least ${ACH_LEAD_DAYS} days ` +
-    `before rent is due. A transfer takes ${ACH_CLEARING_WINDOW} to reach your landlord, so ` +
-    `sending it inside those ${ACH_LEAD_DAYS} days means the money arrives after the due date. ` +
-    `Within ${ACH_LEAD_DAYS} days of the due date, card is the only option.`
+    `From ${effective}, a bank transfer (ACH) has to be started with your bank at least ` +
+    `${ACH_LEAD_DAYS} days before your rent is due. A transfer takes ${ACH_CLEARING_WINDOW} ` +
+    `to reach your landlord, so starting it inside those ${ACH_LEAD_DAYS} days means the money ` +
+    `arrives after the due date. Within ${ACH_LEAD_DAYS} days of the due date, card is the only ` +
+    `option — and a card needs no notice at all.`
+
+  const allowance = onAllowance
+    ? `For this month we are making a one-time exception, so you are not caught out by a rule ` +
+      `that is new: we will accept a bank transfer for your current rent up to and including ` +
+      `${fmtPolicyDate(ACH_GRACE_UNTIL)}. After that date the ${ACH_LEAD_DAYS}-day rule applies ` +
+      `to every payment.`
+    : null
 
   const unchanged = [
     'Nothing else about your rent changes:',
@@ -100,16 +134,23 @@ export function buildAchPolicyEmail(input: AchPolicyEmailInput): BuiltEmail {
   ]
 
   const text = [
-    'Paying rent by bank transfer: a new deadline',
+    onAllowance
+      ? 'Paying rent by bank transfer: what is changing, and what is not'
+      : 'Paying rent by bank transfer: a new deadline',
     '',
     `Hi ${firstName},`,
     '',
+    assurance,
+    '',
     rule,
-    ...(nextDueDate && cutoff ? [
+    ...(allowance ? ['', allowance] : []),
+    ...(nextDueDate && bankDeadline ? [
       '',
       `For your next rent at ${where}:`,
       `• Due ${fmtLong(nextDueDate)}${nextDueAmount ? ` — ${fmtMoney(nextDueAmount)}` : ''}`,
-      `• Last day to pay it by bank transfer: ${fmtLong(cutoff)}`,
+      onAllowance
+        ? `• Last day to pay it by bank transfer: ${fmtLong(bankDeadline)} (one-time exception)`
+        : `• Last day to pay it by bank transfer: ${fmtLong(bankDeadline)}`,
       `• After that: card only, and it is credited the same day`,
     ] : []),
     '',
@@ -137,15 +178,33 @@ export function buildAchPolicyEmail(input: AchPolicyEmailInput): BuiltEmail {
   <div style="background:#fff;border-radius:0 0 14px 14px;padding:28px 24px 30px;">
 
     <div style="font-size:19px;font-weight:700;color:#0f172a;letter-spacing:-0.3px;">
-      Paying rent by bank transfer: a new deadline
+      ${onAllowance
+        ? 'Paying rent by bank transfer: what is changing, and what is not'
+        : 'Paying rent by bank transfer: a new deadline'}
     </div>
     <div style="font-size:13px;color:#64748b;margin-top:3px;">${esc(where)}</div>
 
     <div style="font-size:14px;color:#334155;line-height:1.65;margin-top:20px;">
-      Hi ${esc(firstName)}, ${esc(rule)}
+      Hi ${esc(firstName)},
     </div>
 
-    ${nextDueDate && cutoff ? `
+    <!-- What is NOT changing, first and in bold. See the assurance string. -->
+    <div style="margin-top:14px;background:#f8fafc;border-left:3px solid #0f172a;border-radius:0 8px 8px 0;padding:13px 16px;font-size:14px;font-weight:700;color:#0f172a;line-height:1.6;">
+      ${esc(assurance)}
+    </div>
+
+    <div style="font-size:14px;color:#334155;line-height:1.65;margin-top:16px;">
+      ${esc(rule)}
+    </div>
+
+    ${allowance ? `
+    <!-- The exception, called an exception. A tenant reading a new rule needs
+         to know in the same breath that this month is covered. -->
+    <div style="margin-top:16px;background:#fffbeb;border:1px solid #fcd34d;border-radius:9px;padding:14px 16px;font-size:13.5px;color:#78350f;line-height:1.7;">
+      <strong>This month is covered.</strong><br />${esc(allowance)}
+    </div>` : ''}
+
+    ${nextDueDate && bankDeadline ? `
     <!-- The two dates, which is the whole actionable content of the email. -->
     <div style="margin-top:20px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px 20px;">
       <div style="font-size:11px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:#64748b;">
@@ -160,10 +219,10 @@ export function buildAchPolicyEmail(input: AchPolicyEmailInput): BuiltEmail {
         </tr>
         <tr>
           <td style="padding:7px 0;border-top:1px solid #e2e8f0;font-size:13px;color:#475569;">
-            Last day for a bank transfer
+            Last day for a bank transfer${onAllowance ? '<br /><span style="font-size:11px;color:#94a3b8;">one-time exception</span>' : ''}
           </td>
           <td style="padding:7px 0;border-top:1px solid #e2e8f0;text-align:right;font-size:13.5px;font-weight:700;color:#b45309;white-space:nowrap;">
-            ${esc(fmtLong(cutoff))}
+            ${esc(fmtLong(bankDeadline))}
           </td>
         </tr>
         <tr>
