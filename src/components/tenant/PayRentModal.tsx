@@ -201,6 +201,20 @@ export default function PayRentModal({
    * do nothing about.
    */
   const [cardOnly, setCardOnly] = useState<string | null>(null)
+  /**
+   * "Also use this for future rent."
+   *
+   * Ticking it makes the method the tenant is paying with right now their
+   * auto-pay method: the intent is created with a Customer and
+   * `setup_future_usage`, and the enrolment itself happens server-side once the
+   * payment actually goes through. Asking here is the difference between a
+   * feature people use and one they would have to go and find — but it is off
+   * by default, because a standing instruction must be opted into, never
+   * collected by a pre-ticked box.
+   */
+  const [saveForAutopay, setSaveForAutopay] = useState(false)
+  /** The server's reason the tick could not be honoured. The payment still went. */
+  const [autopayBlocked, setAutopayBlocked] = useState<string | null>(null)
   const [clientSecret, setClientSecret] = useState<string | null>(null)
   /** The server's own pricing, once it has priced it. Authoritative. */
   const [priced, setPriced] = useState<ServerQuote | null>(null)
@@ -306,6 +320,7 @@ export default function PayRentModal({
       body: JSON.stringify({
         method: payMethod,
         items: payables.map(p => ({ kind: p.kind, id: p.id, amount: payingOn(p) })),
+        saveForAutopay,
       }),
     }).catch(() => null)
     const json = res ? await res.json().catch(() => ({})) : {}
@@ -318,6 +333,11 @@ export default function PayRentModal({
       setError(json.error || 'Could not start the payment.')
       return
     }
+    setAutopayBlocked(
+      saveForAutopay && json.autopayRequested === false
+        ? String(json.autopayBlocked ?? 'Auto-pay couldn\'t be set up, but your payment will still go through.')
+        : null,
+    )
     setPriced({
       rent: Number(json.rent ?? 0),
       lateFee: Number(json.lateFee ?? 0),
@@ -534,6 +554,35 @@ export default function PayRentModal({
               )
             })}
           </div>
+
+          {/* ── Auto-pay, offered where the decision naturally arises ───────
+              Only when there is rent in this basket. A tenant paying a late
+              fee on its own is not setting up a standing rent instruction, and
+              offering it there would imply auto-pay collects fees — it never
+              does. Unticked by default: a standing charge is opted into. */}
+          {rent > 0 && (
+            <label className="pr-autopay">
+              <input
+                type="checkbox"
+                checked={saveForAutopay}
+                onChange={e => setSaveForAutopay(e.target.checked)}
+              />
+              <span className="pr-autopay-bd">
+                <span className="pr-autopay-top">
+                  Also use {payMethod === 'ach' ? 'this bank account' : 'this card'} for future rent
+                </span>
+                <span className="pr-autopay-sub">
+                  {payMethod === 'ach'
+                    ? `We'll start each transfer ${ACH_LEAD_DAYS} days before rent is due so it lands on time. `
+                    : `We'll charge it on each rent due date. `}
+                  Only rent is ever collected automatically — never a late fee. You can turn it
+                  off in one click, any time.
+                </span>
+              </span>
+            </label>
+          )}
+
+          {autopayBlocked && <div className="pr-note warn">{autopayBlocked}</div>}
 
           <div className="pr-totals">
             {/* A fee-only payment has no rent in it. Showing "Rent &
@@ -814,6 +863,21 @@ const CSS = `
      being colour-blind, and being printed. */
   .pr-radio:focus-visible + .pr-method-ic { outline: 2px solid var(--primary);
     outline-offset: 2px; }
+
+  /* ── Auto-pay opt-in ──
+     Deliberately quieter than the method cards above it: this is an offer made
+     alongside the payment, not a third thing to choose between. */
+  .pr-autopay { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 14px;
+    padding: 11px 12px; border: 1px solid var(--line-2); border-radius: 10px;
+    background: rgba(0,0,0,.015); cursor: pointer; }
+  .pr-autopay input { margin-top: 2px; flex-shrink: 0; }
+  .pr-autopay-bd { flex: 1; min-width: 0; }
+  .pr-autopay-top { display: block; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+  .pr-autopay-sub { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 3px;
+    line-height: 1.55; }
+  .pr-note { font-size: 12px; line-height: 1.55; padding: 9px 11px; border-radius: 9px;
+    margin-bottom: 14px; }
+  .pr-note.warn { background: #fffbeb; border-left: 3px solid #f59e0b; color: #92400e; }
 
   .pr-totals { border-top: 1px solid var(--line-2); padding-top: 12px; margin-bottom: 14px; }
   .pr-tot { display: flex; justify-content: space-between; gap: 12px; font-size: 13px;

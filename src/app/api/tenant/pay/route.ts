@@ -19,6 +19,7 @@ import {
 } from '@/lib/rentPayments'
 import { stripeSecretKey, stripeMode } from '@/lib/stripeEnv'
 import { loadTenantIdentity, tenantNames, payerBelongsToTenant } from '@/lib/tenantIdentity'
+import { resolveAutopayPayer, ensureStripeCustomer } from '@/lib/autopayServer'
 
 function getStripe() { return new Stripe(stripeSecretKey()) }
 
@@ -438,6 +439,47 @@ export async function POST(req: NextRequest) {
 
   const stripe = getStripe()
 
+  // ── "Also use this for future rent" ───────────────────────────────────────
+  //
+  // When the tenant ticks the auto-pay box in the sheet, the method they are
+  // paying with right now is the one that gets saved. That needs two things on
+  // the intent: a Customer to save it against, and `setup_future_usage:
+  // 'off_session'` to vault it with permission to be charged while they are
+  // away — the same permission `/api/tenant/autopay/setup` asks for with a
+  // SetupIntent.
+  //
+  // Doing it here rather than sending the tenant through a second form is the
+  // whole point: typing a card in twice to turn on auto-pay is how nobody turns
+  // on auto-pay. Enrolment itself still happens in POST /api/tenant/autopay
+  // once this payment actually goes through — a ticked box on an intent that
+  // was never confirmed must not switch auto-pay on.
+  //
+  // A tenant with no lease end date cannot be enrolled (`autopayEndsOn`), so
+  // the box is resolved against the same rule the portal uses rather than
+  // trusted from the browser. If it cannot be honoured, the payment still
+  // proceeds — refusing rent because auto-pay could not be set up would be a
+  // bad trade — and `autopayRequested: false` comes back so the sheet says so.
+  const wantsAutopay = body.saveForAutopay === true
+  let autopayCustomerId: string | null = null
+  let autopayBlocked: string | null = null
+
+  if (wantsAutopay) {
+    const { payer, block } = await resolveAutopayPayer(supabaseAdmin, user, null)
+    if (block || !payer) {
+      autopayBlocked = block?.error ?? 'No rent account found for you.'
+    } else if (!payer.endsOn) {
+      autopayBlocked = 'Your lease has no end date on file, so auto-pay can\'t be set up yet. ' +
+        'Ask your landlord to add one.'
+    } else {
+      try {
+        autopayCustomerId = await ensureStripeCustomer(stripe, supabaseAdmin, payer, user)
+      } catch (e) {
+        console.error('[tenant/pay] autopay customer failed', e)
+        autopayBlocked = 'We couldn\'t set up auto-pay, but your payment will still go through.'
+      }
+    }
+  }
+
   // Two tabs, or a double-click on a slow connection, would otherwise create two
   // intents for the same rent and charge the tenant twice. Keying on who is
   // paying, what they selected and how means a repeat of the *same* request
@@ -450,6 +492,11 @@ export async function POST(req: NextRequest) {
     user.id,
     method,
     String(fee.totalCents),
+    // Whether the method is being vaulted changes the intent's own parameters,
+    // so it has to change the key. Without it, a tenant who pays once and then
+    // retries with the auto-pay box ticked gets handed back the first intent,
+    // which has no Customer and saves nothing.
+    autopayCustomerId ? 'autopay' : 'once',
     // The fee is in the key as well as the rent: paying a charge's rent and
     // paying its late fee are different payments on the same id, and a key that
     // ignored the fee would hand back the wrong intent for the second one.
@@ -459,6 +506,9 @@ export async function POST(req: NextRequest) {
   const params: Stripe.PaymentIntentCreateParams = {
     amount: fee.totalCents,
     currency: 'usd',
+    ...(autopayCustomerId
+      ? { customer: autopayCustomerId, setup_future_usage: 'off_session' as const }
+      : {}),
     // ACH debit settles in days; card is instant. Restricting the type keeps the
     // surcharge honest — the tenant is charged the rate they were quoted.
     payment_method_types: method === 'ach' ? ['us_bank_account'] : ['card'],
@@ -489,6 +539,10 @@ export async function POST(req: NextRequest) {
       // on these rows was settled long ago by a different payment.
       lateFeeIds: feeOnlyRows.map(r => r.id).join(','),
       lateFeeAmounts: feeOnlyRows.map(r => r.lateFee.toFixed(2)).join(','),
+      // The tenant asked for this method to become their auto-pay method.
+      // Read by the confirm step, which enrols them once the payment actually
+      // goes through. Nothing that decides money reads it.
+      autopayRequested: autopayCustomerId ? '1' : '',
     },
   }
 
@@ -509,6 +563,10 @@ export async function POST(req: NextRequest) {
   return Response.json({
     clientSecret: intent.client_secret,
     base: fee.base,
+    // Whether the ticked auto-pay box could be honoured, and why not if it
+    // could not. The sheet says so rather than quietly dropping the request.
+    autopayRequested: !!autopayCustomerId,
+    autopayBlocked,
     // Itemised so the sheet can show rent and late fees as separate lines; a
     // tenant asked for more than their rent is owed an explanation of why.
     rent: rentBase,
