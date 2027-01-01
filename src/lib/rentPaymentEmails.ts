@@ -660,6 +660,15 @@ ${SHELL_CLOSE}`
 // ─── Admin copy ───────────────────────────────────────────────────────────────
 
 /**
+ * Subject-line marker on every admin-only payment email.
+ *
+ * Exported so the one place that sends these can assert on it rather than
+ * re-spell it: the tag is the only thing separating the business copy from the
+ * landlord's in a crowded inbox.
+ */
+export const ADMIN_SUBJECT_TAG = '[Admin]'
+
+/**
  * What the platform made on one rent payment.
  *
  * The landlord's email is about rent. This one is about the business: the same
@@ -711,12 +720,16 @@ export function buildAdminPaymentEmail(input: {
     : event === 'processing' ? 'submitted (ACH clearing)'
     : 'failed'
 
+  // Prefixed [Admin] because this email is a near-twin of the landlord's: same
+  // payment, same property, same money. The prefix is what tells the reader,
+  // before they open it, that they are holding the platform's copy — the one
+  // carrying net revenue that a landlord must never be shown.
   const subject =
     event === 'paid'
-      ? `Payment ${fmtMoney(total)} · net ${fmtMoney(net)} — ${propertyName}`
+      ? `${ADMIN_SUBJECT_TAG} Payment ${fmtMoney(total)} · net ${fmtMoney(net)} — ${propertyName}`
       : event === 'processing'
-      ? `Payment clearing ${fmtMoney(total)} · net ${fmtMoney(net)} — ${propertyName}`
-      : `Payment FAILED ${fmtMoney(total)} — ${propertyName}`
+      ? `${ADMIN_SUBJECT_TAG} Payment clearing ${fmtMoney(total)} · net ${fmtMoney(net)} — ${propertyName}`
+      : `${ADMIN_SUBJECT_TAG} Payment FAILED ${fmtMoney(total)} — ${propertyName}`
 
   // A failed debit collected nothing: no revenue, and Stripe charges no fee.
   const earned = event === 'failed' ? 0 : net
