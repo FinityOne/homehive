@@ -9,7 +9,7 @@ const SECTIONS = [
     links: [
       { label: 'Browse homes',    href: '/homes'        },
       { label: 'Find roommates',  href: '/roommates'    },
-      { label: 'Lease guides',    href: '/student-guide'},
+      { label: 'Housing guides',  href: '/blog'         },
       { label: 'Trust & safety',  href: '/how-it-works' },
       { label: 'Refer a friend',  href: '/refer'        },
     ],

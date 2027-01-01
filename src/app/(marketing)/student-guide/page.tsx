@@ -58,6 +58,12 @@ export default function StudentGuidePage() {
         /* HERO */
         .guide-hero { padding: 56px 0 48px; border-bottom: 1px solid var(--hh-border-faint); margin-bottom: 48px; }
         .guide-hero-inner { max-width: 720px; }
+        /* The nav's Guides link points at /blog now, with this page pinned to
+           the top of it. Anyone who arrives here from a search result rather
+           than from that card needs the way back to the rest of the library,
+           because no top-level word leads to it any more. */
+        .guide-back { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; color: var(--hh-text-muted); text-decoration: none; margin-bottom: 18px; }
+        .guide-back:hover { color: var(--hh-primary); }
         .guide-eyebrow { display: inline-flex; align-items: center; gap: 7px; background: rgba(255,198,39,0.12); color: var(--hh-accent-strong); font-size: 11px; font-weight: 600; letter-spacing: 0.8px; text-transform: uppercase; padding: 5px 12px; border-radius: 20px; margin-bottom: 20px; }
         .guide-title { font-family: var(--hh-font-display); font-size: 48px; font-weight: 300; color: var(--hh-text); letter-spacing: -1.5px; line-height: 1.1; margin-bottom: 16px; }
         .guide-title em { font-style: italic; color: var(--hh-primary); }
@@ -170,6 +176,12 @@ export default function StudentGuidePage() {
         {/* HERO */}
         <div className="guide-hero">
           <div className="guide-hero-inner">
+            <a href="/blog" className="guide-back">
+              <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                <path d="M12 7H2M7 2 2 7l5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              All guides
+            </a>
             <div className="guide-eyebrow">ASU Off-Campus Housing Guide 2026–2027</div>
             <h1 className="guide-title">The complete guide to living<br />off-campus near <em>ASU.</em></h1>
             <p className="guide-sub">Everything you need to know about finding, affording, and thriving in off-campus housing near Arizona State University in Tempe. Written for freshmen, seniors, grad students, and international students alike.</p>
