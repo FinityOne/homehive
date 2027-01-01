@@ -17,35 +17,79 @@ function getInitials(email: string, fullName?: string): string {
   return email[0].toUpperCase()
 }
 
-// The desktop bar shows every public destination, flat. The "More" dropdown
+// The desktop bar shows every public *destination*, flat. The "More" dropdown
 // this replaced hid half the site behind a caret and a row of 15px icons —
 // decoration at that size, and a second click between a visitor and the page
-// they came for. Eight words in a row is the whole public site, legible at a
+// they came for. One row of words is the whole readable site, legible at a
 // glance, with no state to open.
+//
+// What the bar holds is pages you READ. The two things you DO — say what you
+// are looking for, or list a place — are flows, and they live in the Get
+// started menu at the right (START_OPTIONS below). That split is why the row
+// is shorter than it was: a link and a flow were competing for the same word.
 //
 // `/pricing` is on the bar because it is the question a landlord arrives
 // holding. It was reachable only from the footer and two in-page buttons, so
 // anyone who wanted to know what this costs had to go looking for it.
 //
-// Order is the two audiences in sequence: what a student does (browse, ask,
-// match), what anyone reads (how it works, guides, blog), what a host needs
+// Order is the two audiences in sequence: what a student does (browse,
+// match), what anyone reads (how it works, guides), what a host needs
 // (pricing, the pitch). The bar stays text-only — at 15px beside a word an
 // icon is noise, and Airbnb, Zillow and Redfin all leave their top-level
 // words bare. The phone drawer below keeps its icons, where a full-width row
 // needs one.
 // `short` is the same link in fewer words, swapped in by CSS on narrow
-// desktop widths. Eight words fit a laptop only if the longest one gives way,
+// desktop widths. The row fits a laptop only if the longest word gives way,
 // and the alternative — dropping a link below some width — is the dropdown
 // again, one media query at a time.
-const NAV_LINKS: { href: string; label: string; short?: string }[] = [
-  { href: '/homes',         label: 'Browse'              },
-  { href: '/looking',       label: 'Looking for a place', short: 'Looking' },
-  { href: '/roommates',     label: 'Roommates'           },
-  { href: '/how-it-works',  label: 'How it works'        },
-  { href: '/student-guide', label: 'Guides'              },
-  { href: '/blog',          label: 'Blog'                },
-  { href: '/pricing',       label: 'Pricing'             },
-  { href: '/for-landlords', label: 'For hosts'           },
+//
+// Six words, down from eight. Two pairs were asking the same question twice:
+//
+//   * "Guides" and "Blog" were two doors onto one library. /blog IS the
+//     library — "Journal" in its own title, "guides" in its own description —
+//     and /student-guide is the longest guide in it. Two top-level words for
+//     one body of reading made a visitor choose between them before knowing
+//     what either held. One word now, pointing at the hub, with the long
+//     guide pinned to the top of it. `also` keeps the link lit on the guide's
+//     own page, which keeps its URL and its rankings.
+//   * "Browse" and "Looking for a place" were one job at two levels of
+//     effort: look at what is listed, or say what you want and be matched.
+//     The second is a *flow* with a form at the end of it, not a destination
+//     to read, so it moved to the Get started menu on the right, beside the
+//     other flow — listing a place — where a visitor picks which of the two
+//     things they came to do.
+const NAV_LINKS: { href: string; label: string; short?: string; also?: string[] }[] = [
+  { href: '/homes',         label: 'Browse'       },
+  { href: '/roommates',     label: 'Roommates'    },
+  { href: '/how-it-works',  label: 'How it works' },
+  { href: '/blog',          label: 'Guides',      also: ['/student-guide'] },
+  { href: '/pricing',       label: 'Pricing'      },
+  { href: '/for-landlords', label: 'For hosts'    },
+]
+
+// ─── THE TWO FLOWS (top right) ───────────────────────────────────────────────
+// The bar used to end in one CTA — "List your place" — which named half of
+// what the site is for, and the half the smaller audience wants. A student
+// arriving without a home in mind had no equivalent action; the nearest thing
+// was a centre-rail link competing with seven other words.
+//
+// Both jobs now sit behind one control, because they are genuinely two
+// different flows and a visitor knows which is theirs before they know
+// anything else about the site. Two options, never three: this is the door,
+// not a menu of the site.
+const START_OPTIONS: { href: string; label: string; sub: string; icon: IconName }[] = [
+  {
+    href: '/looking',
+    label: "I'm looking for a place",
+    sub: 'Tell us what you need — we match you to homes near ASU',
+    icon: 'compass',
+  },
+  {
+    href: '/list-your-place',
+    label: 'I have a place to rent out',
+    sub: 'List it free and reach ASU students in minutes',
+    icon: 'key',
+  },
 ]
 
 // ─── THE PHONE MENU ──────────────────────────────────────────────────────────
@@ -67,7 +111,7 @@ const FIND_MENU: MenuRow[] = [
   { href: '/looking',       label: "Can't find it? Tell us",   sub: 'Say what you need and we match you to places',  icon: 'compass' },
   { href: '/saved',         label: 'Saved homes',              sub: 'Your shortlist, with the rent split worked out', icon: 'heart'   },
   { href: '/roommates',     label: 'Find a roommate',          sub: 'Split a place with someone you picked',         icon: 'users'   },
-  { href: '/student-guide', label: 'What renting here costs',  sub: 'Neighbourhoods, budgets, move-in checklist',    icon: 'book'    },
+  { href: '/blog',          label: 'What renting here costs',  sub: 'Neighbourhoods, budgets, leases, subletting',   icon: 'book'    },
   { href: '/how-it-works',  label: 'How HomeHive works',       sub: 'Tour, sign and pay rent — free for students',   icon: 'checkCircle' },
 ]
 
@@ -81,14 +125,17 @@ const LIST_MENU: MenuRow[] = [
 // A link reads as current on its own page and on anything beneath it: the
 // reading sections have article pages under them, and a post that lit up no
 // link at all was how the bar looked identical on every page of the blog.
-function isCurrent(pathname: string, href: string): boolean {
-  return pathname === href || pathname.startsWith(`${href}/`)
+// `also` covers the pages a merged link answers for but does not point at —
+// Guides points at /blog and is still the right lit word on /student-guide.
+function isCurrent(pathname: string, href: string, also: string[] = []): boolean {
+  return [href, ...also].some(h => pathname === h || pathname.startsWith(`${h}/`))
 }
 
 export default function Nav() {
   const [scrolled,     setScrolled]     = useState(false)
   const [mobileOpen,   setMobileOpen]   = useState(false)
   const [profileOpen,  setProfileOpen]  = useState(false)
+  const [startOpen,    setStartOpen]    = useState(false)
   const [search,       setSearch]       = useState('')
   const [savedCount,   setSavedCount]   = useState(0)
 
@@ -135,6 +182,7 @@ export default function Nav() {
     const closeAll = () => {
       setMobileOpen(false)
       setProfileOpen(false)
+      setStartOpen(false)
     }
     window.addEventListener('popstate', closeAll)
     return () => window.removeEventListener('popstate', closeAll)
@@ -165,11 +213,13 @@ export default function Nav() {
     return () => subscription.unsubscribe()
   }, [])
 
-  // A click anywhere else, or Escape, closes the account menu — the only
-  // menu left on the bar now that the links are all flat.
+  // A click anywhere else, or Escape, closes the two menus the bar has: the
+  // account, and Get started. The links themselves are still flat — neither
+  // of these holds a destination, they hold who you are and what you came to
+  // do.
   useEffect(() => {
-    if (!profileOpen) return
-    const close = () => setProfileOpen(false)
+    if (!profileOpen && !startOpen) return
+    const close = () => { setProfileOpen(false); setStartOpen(false) }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
     document.addEventListener('click', close)
     document.addEventListener('keydown', onKey)
@@ -177,12 +227,13 @@ export default function Nav() {
       document.removeEventListener('click', close)
       document.removeEventListener('keydown', onKey)
     }
-  }, [profileOpen])
+  }, [profileOpen, startOpen])
 
   const handleSignOut = async () => {
     await supabase.auth.signOut()
     setUser(null)
     setProfileOpen(false)
+    setStartOpen(false)
     setMobileOpen(false)
     window.location.href = '/'
   }
@@ -403,6 +454,72 @@ export default function Nav() {
           box-shadow: 0 6px 18px -8px rgba(74,15,34,0.55);
         }
         .nav-cta:active { transform: translateY(0); box-shadow: none; }
+        .nav-cta.open { background: var(--hh-hive-800); }
+        .nav-cta-caret {
+          display: inline-flex;
+          transition: transform 0.18s;
+          opacity: 0.8;
+          margin-right: -2px;
+        }
+        .nav-cta.open .nav-cta-caret { transform: rotate(180deg); }
+
+        /* ─── GET STARTED MENU ───────────────────────────────────── */
+        /* Two rows, each one a whole sentence about a different flow. The
+           panel is wider than the button because the difference between the
+           flows is the point — a bare "Looking / Listing" pair would make a
+           student guess which of the two forms they are about to open. */
+        .start-wrap { position: relative; }
+        .start-menu {
+          position: absolute;
+          top: calc(100% + 10px);
+          right: 0;
+          width: 352px;
+          background: #fff;
+          border: 1px solid var(--hh-border);
+          border-radius: 16px;
+          box-shadow: 0 18px 48px -14px rgba(31,21,23,0.26), 0 2px 8px rgba(31,21,23,0.05);
+          padding: 7px;
+          z-index: 260;
+          animation: startIn 0.16s ease-out;
+        }
+        @keyframes startIn {
+          from { opacity: 0; transform: translateY(-6px); }
+          to   { opacity: 1; transform: translateY(0); }
+        }
+        .start-opt {
+          display: flex;
+          align-items: flex-start;
+          gap: 12px;
+          padding: 13px 13px;
+          border-radius: 11px;
+          text-decoration: none;
+          transition: background 0.15s;
+        }
+        .start-opt:hover { background: var(--hh-bg-alt); }
+        .start-opt + .start-opt { margin-top: 2px; }
+        .start-opt-icon {
+          flex-shrink: 0;
+          width: 34px; height: 34px;
+          border-radius: 10px;
+          display: flex; align-items: center; justify-content: center;
+          background: var(--hh-hive-50);
+          color: var(--hh-primary);
+        }
+        .start-opt-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+        .start-opt-label {
+          font-size: 14.5px; font-weight: 600; color: var(--hh-text);
+          letter-spacing: -0.012em; line-height: 1.25;
+        }
+        .start-opt-sub {
+          font-size: 12.5px; color: var(--hh-text-muted);
+          line-height: 1.45; letter-spacing: -0.004em;
+        }
+        .start-opt-chevron {
+          flex-shrink: 0; color: var(--hh-ink-300);
+          display: flex; align-items: center; align-self: center;
+          transition: transform 0.15s, color 0.15s;
+        }
+        .start-opt:hover .start-opt-chevron { color: var(--hh-primary); transform: translateX(2px); }
 
         /* ─── PROFILE AVATAR ─────────────────────────────────────── */
         .profile-wrap { position: relative; }
@@ -842,8 +959,8 @@ export default function Nav() {
             />
           </form>
           )}
-          {NAV_LINKS.map(({ href, label, short }) => {
-            const current = isCurrent(pathname, href)
+          {NAV_LINKS.map(({ href, label, short, also }) => {
+            const current = isCurrent(pathname, href, also)
             return (
               <a
                 key={href}
@@ -876,7 +993,7 @@ export default function Nav() {
 
           {/* Auth */}
           {user ? (
-            <div className="profile-wrap" onClick={e => { e.stopPropagation(); setProfileOpen(o => !o) }}>
+            <div className="profile-wrap" onClick={e => { e.stopPropagation(); setStartOpen(false); setProfileOpen(o => !o) }}>
               <div className={`profile-avatar${profileOpen ? ' open' : ''}`} style={{ overflow: 'hidden', padding: 0 }}>
                 {user.avatarUrl
                   ? <img src={user.avatarUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: '50%' }} />
@@ -953,12 +1070,43 @@ export default function Nav() {
             <a href="/login" className="nav-signin">Sign in</a>
           )}
 
-          {/* Primary CTA */}
-          {/* The label is the action, so it opens the form that performs it
-              rather than the pitch page about it. /for-landlords is still
-              linked from the form's first screen for anyone who wants the
-              pitch first. */}
-          <a href="/list-your-place" className="nav-cta">List your place</a>
+          {/* Primary CTA — the door to both flows.
+              Each option opens the form that performs the job rather than the
+              pitch page about it; /for-landlords is still on the bar, and is
+              linked from the listing form's first screen, for anyone who
+              wants the pitch first. */}
+          <div className="start-wrap" onClick={e => { e.stopPropagation(); setProfileOpen(false); setStartOpen(o => !o) }}>
+            <button
+              type="button"
+              className={`nav-cta${startOpen ? ' open' : ''}`}
+              aria-haspopup="menu"
+              aria-expanded={startOpen}
+            >
+              Get started
+              <span className="nav-cta-caret">
+                <Icon name="chevronDown" size={15} strokeWidth={2.2} />
+              </span>
+            </button>
+
+            {startOpen && (
+              <div className="start-menu" role="menu" onClick={e => e.stopPropagation()}>
+                {START_OPTIONS.map(({ href, label, sub, icon }) => (
+                  <a key={href} href={href} role="menuitem" className="start-opt">
+                    <span className="start-opt-icon">
+                      <Icon name={icon} size={17} strokeWidth={1.9} />
+                    </span>
+                    <span className="start-opt-text">
+                      <span className="start-opt-label">{label}</span>
+                      <span className="start-opt-sub">{sub}</span>
+                    </span>
+                    <span className="start-opt-chevron">
+                      <Icon name="chevronRight" size={16} strokeWidth={2} />
+                    </span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Phone bar: logo, the search pill, and the one menu control.

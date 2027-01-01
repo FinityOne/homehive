@@ -182,6 +182,25 @@ export default async function BlogPage({
         .bl-feat-read { font-size: 12px; color: rgba(255,255,255,0.4); }
         .bl-feat-cta { margin-top: 18px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--hh-accent); }
 
+        /* ── The pinned guide ──────────────────────────────────────────────
+           The nav used to carry "Guides" and "Blog" as two words for one
+           library. Now there is one word, and it points here — so the long
+           guide the other word used to point at has to be the first thing on
+           this page, not a card buried among forty. It is one row rather than
+           a card in the grid because it is not one of forty: it is the thing
+           you read before any of them. */
+        .bl-pinned { display: flex; align-items: center; gap: 26px; background: var(--hh-bg); border: 1px solid var(--hh-border-faint); border-left: 3px solid var(--hh-primary); border-radius: 14px; padding: 26px 28px; text-decoration: none; color: inherit; transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s; }
+        .bl-pinned:hover { transform: translateY(-2px); box-shadow: 0 10px 30px rgba(31,21,23,0.09); border-color: var(--hh-border); border-left-color: var(--hh-primary); }
+        .bl-pinned-main { flex: 1; min-width: 0; }
+        .bl-pinned-pill { display: inline-flex; align-items: center; font-size: 10px; font-weight: 700; letter-spacing: 0.9px; text-transform: uppercase; padding: 3px 9px; border-radius: 4px; margin-bottom: 11px; background: var(--hh-hive-50); color: var(--hh-hive-800); }
+        .bl-pinned-title { font-family: var(--hh-font-display); font-size: clamp(21px, 2.6vw, 26px); font-weight: 600; color: var(--hh-text); line-height: 1.22; letter-spacing: -0.4px; margin-bottom: 9px; }
+        .bl-pinned-sub { font-size: 14px; color: var(--hh-text-muted); line-height: 1.65; max-width: 620px; }
+        .bl-pinned-chapters { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 7px; }
+        .bl-pinned-chapters li { font-size: 11.5px; font-weight: 500; color: var(--hh-text-2); background: #fff; border: 1px solid var(--hh-border-faint); border-radius: 999px; padding: 4px 11px; }
+        .bl-pinned-go { flex-shrink: 0; display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; color: var(--hh-primary); white-space: nowrap; }
+        .bl-pinned:hover .bl-pinned-go svg { transform: translateX(3px); }
+        .bl-pinned-go svg { transition: transform 0.15s; }
+
         /* ── Article cards ── */
         .bl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
         /* Cards sit on the white bands, so they take the cream surface — the
@@ -201,6 +220,7 @@ export default async function BlogPage({
         .bl-group:last-child { margin-bottom: 0; }
 
         @media (max-width: 920px) {
+          .bl-pinned { flex-direction: column; align-items: flex-start; gap: 18px; }
           .bl-topics { grid-template-columns: 1fr 1fr; }
           .bl-grid { grid-template-columns: 1fr 1fr; }
           .bl-featured { grid-template-columns: 1fr; }
@@ -232,6 +252,44 @@ export default async function BlogPage({
           ))}
         </nav>
       </div>
+
+      {/* ── Start here: the long guide ──────────────────────────────────
+          Hidden on the lister and agent filters — it is written for someone
+          moving in, and on those views it would sit above the thing they
+          filtered for. */}
+      {(audience === 'all' || audience === 'renter') && (
+        <section className="bl-band bl-band--cream" style={{ paddingBottom: 0 }}>
+          <div className="bl-inner">
+            <Link href="/student-guide" className="bl-pinned">
+              <div className="bl-pinned-main">
+                <span className="bl-pinned-pill">Start here · The long read</span>
+                <h2 className="bl-pinned-title">The ASU off-campus housing guide</h2>
+                <p className="bl-pinned-sub">
+                  Everything below in one sitting: which neighbourhoods suit which campus, what
+                  a month actually costs once utilities and parking are in, how to split a place
+                  with roommates, and what to do in the week you move in.
+                </p>
+                <ul className="bl-pinned-chapters">
+                  <li>Neighborhoods</li>
+                  <li>Budgeting</li>
+                  <li>Commuting</li>
+                  <li>Roommates</li>
+                  <li>Tempe life</li>
+                  <li>By year</li>
+                  <li>International</li>
+                  <li>Move-in checklist</li>
+                </ul>
+              </div>
+              <span className="bl-pinned-go">
+                Read the guide
+                <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                  <path d="M2 7h10M7 2l5 5-5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+            </Link>
+          </div>
+        </section>
+      )}
 
       {/* ── Browse by topic ────────────────────────────────────────────────
           The primary way in. Each card is a genre hub with its own page, and
