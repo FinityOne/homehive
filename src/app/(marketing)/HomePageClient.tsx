@@ -1,7 +1,7 @@
 'use client'
 
 import '@/styles/brand-tokens.css'
-import { Suspense, useState, useEffect, useCallback, useMemo } from 'react'
+import { Suspense, useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { getProperties, type Property } from '@/lib/properties'
@@ -30,19 +30,26 @@ import { SERVICE_CITIES, SERVICE_AREA_LABEL } from '@/lib/serviceArea'
  * a 390px screen they were eight scrolls of reading between the visitor and
  * the inventory.
  *
- * What is left, in order, is the inventory and nothing else: a slider of the
- * featured homes with the current one named and a button into it, one
- * hairline of proof, then the shelf — with the first card breaking the fold
- * on a 390×844 screen so the page visibly *has* listings before anybody
- * scrolls. Three thumb-flicks gets to the end of the shelf.
+ * What is left, in order: a 75svh band with one photograph, one sentence and
+ * one button into /homes, one hairline of proof, then the shelf. The band is
+ * sized to three quarters of the screen precisely so the whole of it is
+ * readable at once *and* the top of the first listing card shows under it —
+ * the page visibly has homes on it before anybody scrolls, and a line under
+ * the button says so.
+ *
+ * The band used to be a slider of the featured homes, naming the one on
+ * screen and sending you into it. That was the shelf's job done twice, four
+ * lines apart, and it put three touchable things on the photograph. The homes
+ * are listed once now, in the shelf; the hero's job is to say where this is
+ * and point at them.
  *
  * There is deliberately no search field and no filter chips here. Both were
  * asked to be removed: on a page whose whole body is listings they were a
  * second and third thing to decide before seeing anything, and /homes — which
  * every route out of here lands on — carries the real search and the real
- * filters. The hero's single action is "View details" on the home you are
- * already looking at, which is why that button, and nothing else in the band,
- * wears the honey fill.
+ * filters. The band's single action is "Browse homes near ASU", which is why
+ * that button, and nothing else on the page's dark band, wears the honey
+ * fill.
  *
  * The landlord side is not deleted from the site, only from this page: the
  * hamburger menu's second group and the footer both carry it. This page sells
@@ -125,12 +132,10 @@ function ListingCard({ h, today, eager = false }: { h: Property; today: string; 
 }
 
 // ─── HERO PHOTO ──────────────────────────────────────────────────────────────
-/** The featured homes the hero rotates through. */
+/** The featured homes the band may stand on; only the first is drawn. */
 export function pickHeroSlides(list: Property[]): Property[] {
   return heroSlides(list, 'delrio-house')
 }
-
-const HERO_ROTATE_MS = 7000
 
 function HeroPhoto({ home, eager }: { home: Property; eager: boolean }) {
   const img = home.images?.[0]
@@ -146,71 +151,36 @@ function HeroPhoto({ home, eager }: { home: Property; eager: boolean }) {
 }
 
 /**
- * Crossfading layers, not a translating track: the copy is written ON the
- * photograph and sliding it sideways would drag the headline with it. Every
- * slide is in the DOM from first paint so the markup still names each
- * featured home to a crawler.
+ * ONE BAND, ONE PHOTOGRAPH, ONE BUTTON.
+ *
+ * This used to rotate through the featured homes, name the one on screen and
+ * send you into it. That was the shelf's job done twice: the same homes, in
+ * the same order, four lines further down the page — and it left the band with
+ * three competing things to touch (a credit, a "View details", a row of dots)
+ * before a visitor had decided anything at all.
+ *
+ * So the photograph is now a still, it carries no controls, and the band's
+ * only action is the one action this page wants: browse. Under it, a quiet
+ * line pointing down at the featured shelf, because the homes are the next
+ * thing on the page and a visitor should know that without guessing.
  */
-function HeroSlider({ homes, children }: { homes: Property[]; children: React.ReactNode }) {
-  const [index, setIndex] = useState(0)
-  const count = homes.length
-
-  useEffect(() => {
-    if (count < 2) return
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-    const id = window.setInterval(() => setIndex(i => (i + 1) % count), HERO_ROTATE_MS)
-    return () => window.clearInterval(id)
-  }, [count])
-
-  const go = useCallback((n: number) => setIndex(((n % count) + count) % count), [count])
-  const current = homes[Math.min(index, count - 1)]
-
+function HeroBand({ photo, children }: { photo: Property | null; children: React.ReactNode }) {
   return (
     <section className="hero">
-      {homes.map((h, i) => (
-        <div key={h.slug} className={`hero-slide${i === index ? ' is-current' : ''}`} aria-hidden={i !== index}>
-          <HeroPhoto home={h} eager={i === 0} />
-        </div>
-      ))}
-
+      {photo
+        ? <HeroPhoto home={photo} eager />
+        : <div className="hero-bg"><div className="hero-scrim" aria-hidden="true" /></div>}
       <div className="hero-inner">
         {children}
 
-        {/* The home in the photograph, named — and the one thing to do with
-            it. With no search field and no filter chips in the band, this
-            button is the hero's single action, so it wears the honey fill. */}
-        <div className="hero-foot">
-          <div className="hero-credit">
-            <span className="hero-credit-name">{current.name}</span>
-            <span className="hero-credit-price">${current.price?.toLocaleString()}/mo</span>
-          </div>
-          <Link href={`/homes/${current.slug}`} prefetch className="hero-cta">
-            <span>View details</span>
-            <span aria-hidden="true">→</span>
-          </Link>
-          {count > 1 && (
-            <div className="hero-steps">
-              <button type="button" className="hero-arrow" aria-label="Previous featured home" onClick={() => go(index - 1)}>
-                <span aria-hidden="true">‹</span>
-              </button>
-              <div className="hero-dots" role="group" aria-label="Featured homes">
-                {homes.map((h, i) => (
-                  <button
-                    key={h.slug}
-                    type="button"
-                    className={`hero-dot${i === index ? ' is-current' : ''}`}
-                    aria-label={`Show ${h.name}`}
-                    aria-current={i === index}
-                    onClick={() => go(i)}
-                  />
-                ))}
-              </div>
-              <button type="button" className="hero-arrow" aria-label="Next featured home" onClick={() => go(index + 1)}>
-                <span aria-hidden="true">›</span>
-              </button>
-            </div>
-          )}
-        </div>
+        {/* Not a second button: a hint that the page continues, and what is
+            under it. Quiet type, no fill, and at the foot of the band rather
+            than in the centred stack — it is pointing at the edge of the
+            photograph, which is where the listings start. */}
+        <a href="#listings" className="hero-scroll">
+          <span>Featured homes below</span>
+          <span className="hero-scroll-chev" aria-hidden="true">↓</span>
+        </a>
       </div>
     </section>
   )
@@ -434,7 +404,11 @@ function HomePageInner({
   // `properties.length` still counts all of it — the link under the shelf
   // would be lying if it counted only the featured ones.
   const shelf = useMemo(() => featuredHomes(properties), [properties])
-  const slides = useMemo(() => pickHeroSlides(properties), [properties])
+  // One still behind the band. The hero no longer rotates — the same homes
+  // are the shelf underneath it — so only the first of these is ever drawn,
+  // and when nothing is featured the band keeps its shape on bare maroon
+  // rather than borrowing an unfeatured listing it does not claim.
+  const heroPhoto = useMemo(() => pickHeroSlides(properties)[0] ?? null, [properties])
 
   // One "today" per render, in Phoenix — the day boundary every date in this
   // product is decided on, so every card agrees on what "now" is.
@@ -446,19 +420,21 @@ function HomePageInner({
   )
 
   /*
-   * The headline names the audience before it names the product.
+   * THE BAND SAYS ONE THING AND ASKS FOR ONE THING.
    *
-   * It used to read "Housing near ASU, found in minutes." — true, and ASU set
-   * in the same 30px as everything else, so the one word that tells a visitor
-   * this page is for *them* was the least visible thing in the band. A student
-   * landing from a group-chat link decides in about a second whether a housing
-   * site is a national catalogue or their campus; the answer should not require
-   * reading a sentence.
+   * What was here: a 72px "ASU" stacked over a label line over a second
+   * sentence — three type sizes doing the work of one, with the headline's
+   * descenders crowding the letters above and below it, and the one word a
+   * visitor needed ("housing") set smaller than the decoration.
    *
-   * So ASU is now the display element and the sentence is the subordinate
-   * clause under it. The three letters are an <abbr> with the expansion on it,
-   * which a screen reader and a crawler both read as "Arizona State
-   * University" while the page shows three letters at 72px.
+   * Now the sentence is the headline and ASU sits inside it, in gold, at the
+   * same size as the words around it: it is still the first thing the eye
+   * lands on because of the colour, without the page shouting an acronym at
+   * somebody who already knows where they go to school. One supporting line
+   * under it naming what is actually listed, then the button.
+   *
+   * ASU stays an <abbr> with the expansion on it, so a screen reader and a
+   * crawler both read "Arizona State University".
    *
    * Gold, on the dark scrim only. The rule it must never break is the other
    * direction: gold text on a light band is 1.6:1.
@@ -469,13 +445,27 @@ function HomePageInner({
         <span className="hero-live-dot" aria-hidden="true" />
         {loading ? 'Verified homes near ASU · Tempe' : `${properties.length} verified ${properties.length === 1 ? 'home' : 'homes'} near ASU`}
       </div>
+
+      {/* One sentence, wrapped by `text-wrap: balance` rather than by a hard
+          break: a <br /> here makes the first line unbreakable, and at 390px
+          its min-content width is wider than the screen — which pushed the
+          whole band sideways out of the photograph. */}
       <h1 className="hero-h1">
-        <span className="hero-for">Off-campus housing for</span>
-        <abbr className="hero-asu" title="Arizona State University">ASU</abbr>
-        <span className="hero-said">
-          Near the Tempe campus, <em>found in minutes.</em>
-        </span>
+        Off-campus housing for{' '}
+        <abbr className="hero-asu" title="Arizona State University">ASU</abbr>,{' '}
+        <em>found in minutes.</em>
       </h1>
+
+      <p className="hero-sub">
+        Houses, apartments, subleases and lease takeovers around the Tempe
+        campus, listed by the people who own them.
+      </p>
+
+      {/* The band's one action, and the only filled thing on the photograph. */}
+      <Link href="/homes" prefetch className="hero-cta">
+        <span>Browse homes near ASU</span>
+        <span aria-hidden="true">→</span>
+      </Link>
     </div>
   )
 
@@ -513,107 +503,98 @@ function HomePageInner({
           .nye-bar { font-size: 12.5px; padding: 8px 14px }
         }
 
-        /* ── HERO ─────────────────────────────────────────────────────────
-           Sized so the top of the first listing card is visible on a 390×844
-           phone: the photograph is the welcome, not the destination. It used
-           to be min(84vh,620px) on a phone, which filled the screen and told
-           a visitor the site had nothing under it.
+        /* ── HERO ─────────────────────────────────────────────
+           Three quarters of the viewport, deliberately: the whole band —
+           badge, headline, line, button, the hint — lands inside one screen
+           with nothing clipped, and the quarter left over is the top of the
+           shelf, which is the proof that the page has homes on it.
+
+           svh, not vh, so a phone's collapsing address bar cannot make this
+           taller than the screen it is measured against. The floor stops it
+           collapsing on a short laptop window; the ceiling stops a 1440px-tall
+           monitor turning it into a poster.
 
            Outside .wrap on purpose, so the photo runs edge to edge without
            any 100vw arithmetic — that trick measures the viewport *including*
            the scrollbar and is what once let this page scroll sideways. */
         .hero { position: relative; isolation: isolate; overflow: hidden;
-          min-height: 420px; display: flex; background: var(--hh-hive-900); }
-        .hero-slide { position: absolute; inset: 0; opacity: 0; transition: opacity 0.7s ease; pointer-events: none; }
-        .hero-slide.is-current { opacity: 1; pointer-events: auto; }
-        @media (prefers-reduced-motion: reduce) { .hero-slide { transition: none } }
+          min-height: 75vh; min-height: 75svh;
+          display: flex; background: var(--hh-hive-900); }
 
         .hero-bg { position: absolute; inset: 0; }
         .hero-bg img { width: 100%; height: 100%; object-fit: cover; display: block; }
         .hero-scrim { position: absolute; inset: 0;
           background:
-            linear-gradient(to top, rgba(28,8,16,0.82) 0%, rgba(28,8,16,0.38) 44%, rgba(28,8,16,0.30) 70%, rgba(28,8,16,0.55) 100%),
-            radial-gradient(ellipse 80% 60% at 50% 44%, rgba(28,8,16,0.50) 0%, rgba(28,8,16,0.12) 70%, rgba(28,8,16,0) 100%); }
+            linear-gradient(to top, rgba(28,8,16,0.82) 0%, rgba(28,8,16,0.42) 48%, rgba(28,8,16,0.36) 72%, rgba(28,8,16,0.58) 100%),
+            radial-gradient(ellipse 80% 62% at 50% 46%, rgba(28,8,16,0.54) 0%, rgba(28,8,16,0.14) 70%, rgba(28,8,16,0) 100%); }
 
         .hero-inner { position: relative; z-index: 2; width: 100%; max-width: 1200px; margin: 0 auto;
-          padding: 30px 16px 14px; display: flex; flex-direction: column; justify-content: center; gap: 18px; }
-        .hero-head { flex: 1; width: 100%; max-width: 760px; margin: 0 auto;
-          display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+          padding: 32px 16px 26px; display: flex; flex-direction: column; justify-content: center; gap: 18px; }
+        /* One column, one rhythm. Every gap in the band is set here rather
+           than as a margin on each child, so the stack stays even when a
+           piece of it changes length. */
+        .hero-head { flex: 1; width: 100%; max-width: 680px; margin: 0 auto;
+          display: flex; flex-direction: column; align-items: center; justify-content: center;
+          text-align: center; gap: 18px; }
 
         .hero-live { display: inline-flex; align-items: center; gap: 7px; background: rgba(255,255,255,0.94);
           border: 1px solid rgba(255,255,255,0.5); border-radius: 100px; padding: 5px 12px 5px 9px;
-          font-size: 11.5px; font-weight: 600; color: var(--hh-ink-900); backdrop-filter: blur(8px); margin-bottom: 12px; }
+          font-size: 11.5px; font-weight: 600; color: var(--hh-ink-900); backdrop-filter: blur(8px); }
         .hero-live-dot { position: relative; width: 6px; height: 6px; border-radius: 50%; background: var(--hh-status-live); flex-shrink: 0; }
         .hero-live-dot::after { content: ''; position: absolute; inset: -4px; border-radius: 50%;
           border: 1px solid var(--hh-status-live); animation: livePulse 2.4s ease-out infinite; }
         @keyframes livePulse { 0% { transform: scale(0.6); opacity: 0.9 } 70%,100% { transform: scale(1.5); opacity: 0 } }
         @media (prefers-reduced-motion: reduce) { .hero-live-dot::after { animation: none; opacity: 0.35 } }
 
-        /* No bottom margin: with the search field gone the headline is the last
-           thing in the head block, and a trailing margin would push the whole
-           centred band off its optical centre. */
-        .hero-h1 { font-family: var(--hh-font-display); font-size: 30px; font-weight: 350; line-height: 1.04;
-          letter-spacing: -0.03em; color: #fff; margin: 0; text-wrap: balance;
-          text-shadow: 0 2px 18px rgba(28,8,16,0.4);
-          display: flex; flex-direction: column; align-items: center; gap: 2px; }
+        /* One size for the whole sentence. line-height is 1.12 rather than
+           1.04: at this weight the display face's descenders were touching
+           the line under them, which is what made the old stack look cramped
+           however much margin sat around it. */
+        .hero-h1 { font-family: var(--hh-font-display); font-size: clamp(29px, 8.4vw, 36px); font-weight: 350; line-height: 1.12;
+          letter-spacing: -0.025em; color: #fff; margin: 0; text-wrap: balance;
+          text-shadow: 0 2px 18px rgba(28,8,16,0.4); }
         /* Gold, not maroon: maroon italic on a dark scrim is near-invisible.
            The rule it must never break is the other direction — gold text
            never goes on a LIGHT band, where it is 1.6:1. */
         .hero-h1 em { color: var(--hh-accent); font-style: italic; }
 
-        /* ── THE AUDIENCE, NAMED ──────────────────────────────────────────
-           Three letters, as big as the band can carry. The line above is set
-           small and wide so it reads as a label rather than competing with
-           them, and the sentence below carries the actual promise.
+        /* In the sentence, at the sentence's size. The abbr carries no
+           text-decoration: a dotted underline under display type reads as a
+           rendering fault, and the title attribute still announces it. */
+        .hero-asu { color: var(--hh-accent); font-weight: 600; text-decoration: none;
+          border: none; cursor: inherit; letter-spacing: -0.01em; }
 
-           The abbr carries no text-decoration: the default dotted underline
-           under 72px letters reads as a rendering fault, and the title
-           attribute is still there for anything that announces it. */
-        .hero-for { font-family: var(--hh-font-ui); font-size: 11.5px; font-weight: 600;
-          letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255,255,255,0.82);
-          text-shadow: none; }
-        .hero-asu { font-family: var(--hh-font-display); font-size: 72px; font-weight: 700;
-          line-height: 0.92; letter-spacing: -0.035em; color: var(--hh-accent);
-          text-decoration: none; border: none; cursor: default;
-          text-shadow: 0 3px 26px rgba(28,8,16,0.55); }
-        .hero-said { font-size: 21px; font-weight: 350; line-height: 1.12; margin-top: 4px; }
-
-        /* ── HERO FOOT ── */
-        .hero-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-        .hero-credit { display: inline-flex; align-items: center; gap: 8px; min-width: 0;
-          background: rgba(22,14,18,0.55); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(10px);
-          border-radius: 100px; padding: 7px 14px; color: #fff; text-decoration: none; font-size: 12.5px; }
+        .hero-sub { font-family: var(--hh-font-ui); font-size: 14.5px; line-height: 1.55;
+          color: rgba(255,255,255,0.88); max-width: 46ch; margin: 0;
+          text-shadow: 0 1px 10px rgba(28,8,16,0.45); }
 
         /* The band's one action. Gold FILLS with ink on top — never gold text,
-           and never a second filled thing beside it. */
-        .hero-cta { flex-shrink: 0; display: inline-flex; align-items: center; gap: 7px;
-          height: 38px; padding: 0 18px; border-radius: 100px; background: var(--hh-accent);
-          color: var(--hh-ink-900); font-family: var(--hh-font-ui); font-size: 14px; font-weight: 700;
+           and never a second filled thing beside it. Full width on a phone,
+           where a centred pill with a thumb under it is the easiest target on
+           the screen; its natural width from 700px up. */
+        .hero-cta { display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+          width: 100%; max-width: 340px; height: 50px; padding: 0 26px; border-radius: 100px;
+          background: var(--hh-accent); color: var(--hh-ink-900);
+          font-family: var(--hh-font-ui); font-size: 16px; font-weight: 700;
           letter-spacing: -0.01em; text-decoration: none; white-space: nowrap;
-          box-shadow: 0 10px 26px -12px rgba(28,8,16,0.7);
-          transition: background 0.15s, transform 0.12s; }
-        .hero-cta:hover { background: var(--hh-accent-strong); color: #fff }
-        .hero-cta:active { transform: scale(0.98) }
+          box-shadow: 0 14px 34px -14px rgba(28,8,16,0.85);
+          transition: background 0.15s, transform 0.12s, box-shadow 0.15s; }
+        .hero-cta:hover { background: var(--hh-accent-strong); color: #fff;
+          box-shadow: 0 18px 40px -14px rgba(28,8,16,0.9) }
+        .hero-cta:active { transform: scale(0.985) }
+        .hero-cta:focus-visible { outline: 3px solid #fff; outline-offset: 3px }
 
-        /* Stepping the slider without having to hit a 7px dot. Glass, not
-           gold: moving between photographs is navigation, not the action.
-           Beside the dots rather than halfway up the photo, where at phone
-           width an arrow lands on top of the headline. */
-        .hero-steps { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
-        .hero-arrow { width: 32px; height: 32px; padding: 0; border-radius: 50%; cursor: pointer;
-          display: grid; place-items: center;
-          background: rgba(22,14,18,0.5); border: 1px solid rgba(255,255,255,0.26);
-          backdrop-filter: blur(8px); color: #fff; font-size: 19px; line-height: 1;
-          transition: background 0.15s; }
-        .hero-arrow:hover { background: rgba(22,14,18,0.76) }
-        .hero-arrow:focus-visible { outline: 2px solid #fff; outline-offset: 2px }
-        .hero-credit-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .hero-credit-price { color: var(--hh-accent-soft); font-weight: 600; flex-shrink: 0; }
-        .hero-dots { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-        .hero-dot { width: 7px; height: 7px; padding: 0; border: none; border-radius: 50%; cursor: pointer;
-          background: rgba(255,255,255,0.45); transition: background 0.15s, width 0.15s; }
-        .hero-dot.is-current { background: #fff; width: 18px; border-radius: 100px; }
-        .hero-dot:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+        /* The hint, not a button: no fill, no border, small type. It nudges
+           rather than competes, and the arrow is the only thing that moves. */
+        .hero-scroll { align-self: center; display: inline-flex; align-items: center; gap: 7px;
+          font-size: 12.5px; font-weight: 600; letter-spacing: 0.02em;
+          color: rgba(255,255,255,0.82); text-decoration: none;
+          padding: 4px 6px; transition: color 0.15s; }
+        .hero-scroll:hover { color: #fff }
+        .hero-scroll:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 8px }
+        .hero-scroll-chev { display: inline-block; animation: heroNudge 2.2s ease-in-out infinite }
+        @keyframes heroNudge { 0%,100% { transform: translateY(0) } 50% { transform: translateY(3px) } }
+        @media (prefers-reduced-motion: reduce) { .hero-scroll-chev { animation: none } }
 
         /* ── PROOF (a hairline, not a band) ── */
         .proof { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 4px;
@@ -742,15 +723,13 @@ function HomePageInner({
         /* ── TABLET AND UP ──────────────────────────────────────────────── */
         @media (min-width: 700px) {
           .wrap { padding: 0 24px }
-          .hero { min-height: min(62vh, 520px) }
-          .hero-inner { padding: 48px 24px 20px; gap: 26px }
-          .hero-h1 { font-size: clamp(38px, 4.6vw, 56px) }
-          .hero-for { font-size: 13px; letter-spacing: 0.2em }
-          .hero-asu { font-size: clamp(104px, 13vw, 150px) }
-          .hero-said { font-size: clamp(26px, 3vw, 36px); margin-top: 8px }
-          .hero-live { font-size: 12px; margin-bottom: 16px }
-          .hero-cta { height: 44px; padding: 0 24px; font-size: 15px }
-          .hero-arrow { width: 36px; height: 36px; font-size: 21px }
+          .hero-inner { padding: 48px 24px 40px }
+          .hero-head { max-width: 760px; gap: 22px }
+          .hero-h1 { font-size: clamp(44px, 5vw, 62px) }
+          .hero-live { font-size: 12px }
+          .hero-sub { font-size: 16px; line-height: 1.6 }
+          .hero-cta { width: auto; height: 56px; padding: 0 34px; font-size: 17px }
+          .hero-scroll { font-size: 13px }
           .proof { padding: 16px 24px 4px; font-size: 13px }
           .shelf-head { padding: 10px 0 16px }
           .shelf-title { font-size: 26px }
@@ -773,8 +752,16 @@ function HomePageInner({
           .voices-note { font-size: 12px }
         }
         @media (min-width: 1100px) {
-          .hero-h1 { font-size: 56px }
-          .hero-asu { font-size: 150px }
+          .hero-h1 { font-size: 62px }
+        }
+        /* A short window — a laptop at 1280×720, a browser with devtools
+           open — is where 75svh stops being generous and starts being tight.
+           Below 620px of viewport the band gives up the ratio and takes the
+           height the words actually need. */
+        @media (max-height: 620px) {
+          .hero { min-height: 0 }
+          .hero-inner { padding-top: 26px; padding-bottom: 24px }
+          .hero-head { gap: 14px }
         }
       `}</style>
 
@@ -788,18 +775,7 @@ function HomePageInner({
         </div>
       )}
 
-      {slides.length > 0 ? (
-        <HeroSlider homes={slides}>{heroHead}</HeroSlider>
-      ) : (
-        /* Nothing featured: the band keeps its shape rather than collapsing
-           the headline onto bare cream, and deliberately does NOT fall back
-           to an unfeatured listing — the shelf below says these are the
-           featured homes and a hero contradicting it is worse than none. */
-        <section className="hero">
-          <div className="hero-bg"><div className="hero-scrim" aria-hidden="true" /></div>
-          <div className="hero-inner">{heroHead}</div>
-        </section>
-      )}
+      <HeroBand photo={heroPhoto}>{heroHead}</HeroBand>
 
       <ProofLine homeCount={loading ? 0 : properties.length} renterCount={renterCount} />
 
