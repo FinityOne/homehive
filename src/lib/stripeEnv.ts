@@ -47,12 +47,32 @@ const looksLive = (key: string | undefined) => !!key && /_live_/.test(key)
  */
 function resolve(name: string, testVal?: string, liveVal?: string, fallback?: string): string {
   const mode = stripeMode()
-  const chosen = (mode === 'live' ? liveVal : testVal) ?? fallback
+
+  // A variable that exists but holds an empty string counts as NOT SET.
+  //
+  // This is not hypothetical and it is not a rounding error: on Vercel
+  // production `STRIPE_SECRET_KEY` has existed for 274 days with a value of
+  // length zero, while `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` is a real
+  // `pk_live_…`. The dashboard shows both as "Encrypted", so the account looks
+  // configured and the client half works, which is what let it sit there.
+  //
+  // `??` alone would not catch it — it only falls through on null/undefined —
+  // so an empty `STRIPE_SECRET_KEY_LIVE` would beat a perfectly good
+  // `STRIPE_SECRET_KEY` fallback and throw anyway. Blanking a variable is also
+  // how someone "removes" a key in the Vercel UI without deleting the row, so
+  // this is the likely shape of the next outage too.
+  const set = (v?: string) => (v && v.trim().length > 0 ? v : undefined)
+  const chosen = set(mode === 'live' ? liveVal : testVal) ?? set(fallback)
 
   if (!chosen) {
+    const suffixed = `${name}_${mode.toUpperCase()}`
     throw new Error(
-      `Stripe ${mode} mode: ${name}_${mode.toUpperCase()} is not set (and no ${name} fallback). ` +
-      `Add it to ${mode === 'live' ? 'the Vercel production environment' : '.env.local'}.`
+      `Stripe ${mode} mode: neither ${suffixed} nor ${name} holds a value ` +
+      `(an empty variable counts as unset). ` +
+      (mode === 'live'
+        ? `Set ${suffixed} — or ${name} — in the Vercel production environment, ` +
+          `then redeploy: Vercel only picks up a changed variable on a new build.`
+        : `Add it to .env.local.`)
     )
   }
   if (mode === 'test' && looksLive(chosen)) {
@@ -106,7 +126,11 @@ export function stripePublishableKey(): string | null {
     ? process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY_LIVE
     : process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY_TEST
   const fallback = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
-  const key = chosen ?? fallback ?? null
+  // Blank counts as unset here too — same reason as `resolve` above. An empty
+  // suffixed key would otherwise shadow a working unsuffixed one and blank the
+  // payment UI, which fails far more visibly but for the same reason.
+  const notBlank = (v?: string) => (v && v.trim().length > 0 ? v : null)
+  const key = notBlank(chosen) ?? notBlank(fallback)
 
   // Client-side we warn instead of throwing — a broken key shouldn't blank the
   // page, and the payment UI already handles a missing key gracefully.
