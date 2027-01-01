@@ -207,13 +207,21 @@ export type LateFeeRuleLike = {
 const isoDate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
-function addDays(date: string, days: number): string {
+/**
+ * Exported so auto-pay counts back from a due date with the *same* arithmetic
+ * the ACH deadline counts forward with. `autopayChargeDate` is `due − 5` and
+ * `achEligibility` allows `today ≤ due − 5`; two independent implementations of
+ * that subtraction is how auto-pay would start a debit one day past the cutoff
+ * and have its own payment route refuse it.
+ */
+export function addDays(date: string, days: number): string {
   const d = new Date(date + 'T00:00:00')
   d.setDate(d.getDate() + days)
   return isoDate(d)
 }
 
-function daysBetweenDates(from: string, to: string): number {
+/** Whole days from one calendar date to another. Exported for the same reason. */
+export function daysBetweenDates(from: string, to: string): number {
   return Math.round(
     (new Date(to + 'T00:00:00').getTime() - new Date(from + 'T00:00:00').getTime()) / 86_400_000
   )

@@ -21,6 +21,7 @@ import { createClient } from '@supabase/supabase-js'
 import { NextRequest } from 'next/server'
 import { stripeSecretKey } from '@/lib/stripeEnv'
 import { settleRentPayment, revertRentPayment, statusForIntent, idsFromMetadata } from '@/lib/rentSettlement'
+import { enrolFromPaymentIntent } from '@/lib/autopayServer'
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -59,6 +60,26 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: 'That payment isn\'t yours.' }, { status: 403 })
   }
 
+  // ── The auto-pay box, honoured now that the payment has actually gone ─────
+  //
+  // `/api/tenant/pay` vaulted the method (`setup_future_usage: 'off_session'`)
+  // and marked the intent; enrolling waits until here because a ticked box on
+  // an abandoned or declined payment must not switch auto-pay on. The enrolment
+  // is best-effort and never fails this response: the tenant's rent has been
+  // paid, and telling them the payment failed because a standing instruction
+  // could not be written would be a far worse answer. The portal card shows the
+  // true state either way.
+  let autopay: { enrolled: boolean; error?: string } | null = null
+  if (pi.metadata?.autopayRequested === '1' && (pi.status === 'succeeded' || pi.status === 'processing')) {
+    try {
+      const enrolled = await enrolFromPaymentIntent(supabaseAdmin, user, pi)
+      autopay = enrolled
+    } catch (e) {
+      console.error('[tenant/pay/confirm] autopay enrolment failed', e)
+      autopay = { enrolled: false, error: 'Your payment went through, but auto-pay could not be switched on.' }
+    }
+  }
+
   const status = statusForIntent(pi.status)
 
   if (status) {
@@ -68,13 +89,14 @@ export async function POST(req: NextRequest) {
     if (applied.conflicts.length > 0 && applied.scheduled === 0 && applied.special === 0) {
       return Response.json({
         status: 'duplicate',
+        autopay,
         // Logged as an error server-side. Settling a payment emails the
         // landlord, but nothing settled here — a duplicate charge sends no
         // alert of its own, so don't promise the tenant one.
         message: 'This rent was already paid — this looks like a duplicate charge. Contact your landlord for a refund.',
       })
     }
-    return Response.json({ status, applied: { scheduled: applied.scheduled, special: applied.special } })
+    return Response.json({ status, autopay, applied: { scheduled: applied.scheduled, special: applied.special } })
   }
 
   // `requires_payment_method` after an attempt means the charge was declined or

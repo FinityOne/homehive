@@ -67,6 +67,9 @@ type MyAmendment = {
 }
 
 const PayRentModal = dynamic(() => import('@/components/tenant/PayRentModal'), { ssr: false })
+// Deferred for the same reason the pay sheet is: it pulls in `@stripe/stripe-js`,
+// and a tenant reading their lease should not download a payment SDK to do it.
+const AutoPayCard = dynamic(() => import('@/components/tenant/AutoPayCard'), { ssr: false })
 const LateFeeDetailSheet = dynamic(
   () => import('@/components/tenant/LateFeeDetailSheet'), { ssr: false },
 )
@@ -1099,6 +1102,13 @@ export default function MyLeasePage() {
                 </div>
               </div>
             )}
+
+            {/* Auto-pay sits between what is owed now and what has been paid,
+                because that is where the question arises: a tenant looking at
+                a balance is the tenant deciding whether to stop looking at
+                balances. Its own loader, so a slow Stripe round-trip never
+                holds up the rent list. */}
+            <AutoPayCard authToken={token} onChanged={load} />
 
             <div className="tp-card">
               <div className="tp-card-hd">
